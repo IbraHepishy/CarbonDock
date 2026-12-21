@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import importlib.util
+import math
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+from carbondock.chemistry.binding_site import compute_series_box
+from carbondock.chemistry.pockets import (
+    PocketInfo,
+    detect_pockets_builtin,
+    detect_pockets_pykvfinder,
+    parse_fpocket_output,
+    rank_pockets_for_ligands,
+    score_pocket_for_ligand,
+)
+from carbondock.chemistry.structure import StructureInfo
+from carbondock.cli import main as cli_main
+from carbondock.core.models import BoxMode, DockingBox, LigandDescriptors, LigandItem
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _write_hollow_sphere_pdb(path: Path) -> None:
+    """Create a synthetic spherical protein shell around (0, 0, 0) with a central cavity."""
+    lines: list[str] = []
+    serial = 1
+    res_seq = 1
+    # Place dense shell atoms at radius 8.5..10.5 A using spherical grid
+    for theta_deg in range(0, 181, 20):
+        theta = math.radians(theta_deg)
+        sin_t = math.sin(theta)
+        cos_t = math.cos(theta)
+        phi_step = 25 if sin_t > 0.2 else 90
+        for phi_deg in range(0, 360, phi_step):
+            phi = math.radians(phi_deg)
+            for r in (8.5, 10.5):
+                x = r * sin_t * math.cos(phi)
+                y = r * sin_t * math.sin(phi)
+                z = r * cos_t
+                lines.append(
+                    f"ATOM  {serial:5d}  CA  ALA A{res_seq:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00 20.00           C\n"
+                )
+                serial += 1
+            res_seq += 1
+    lines.append("END\n")
+    path.write_text("".join(lines), encoding="utf-8")
+
+
+class PocketDetectionTests(unittest.TestCase):
+    def test_builtin_pocket_detector_finds_central_cavity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb_path = Path(tmp) / "hollow_sphere.pdb"
+            _write_hollow_sphere_pdb(pdb_path)
+
+            pockets = detect_pockets_builtin(pdb_path, step=1.5, min_volume=50.0)
+            self.assertGreaterEqual(len(pockets), 1)
+            top = pockets[0]
+            self.assertEqual(top.backend, "builtin")
+            self.assertGreater(top.volume, 50.0)
+            self.assertLess(abs(top.center[0]), 2.5)
+            self.assertLess(abs(top.center[1]), 2.5)
+            self.assertLess(abs(top.center[2]), 2.5)
+            self.assertGreater(len(top.residues), 0)
+
+    def test_pykvfinder_backend_with_mocked_module(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb_path = Path(tmp) / "dummy.pdb"
+            pdb_path.write_text(
+                "ATOM      1  CA  ASP A 112       1.000   2.000   3.000  1.00 20.00           C\nEND\n",
+                encoding="utf-8",
+            )
+
+            # 4x4x4 grid: voxel label 2 (KAA) at (2,2,2), label 3 (KAB) at (1,1,1)
+            grid = [[[0 for _ in range(4)] for _ in range(4)] for _ in range(4)]
+            grid[2][2][2] = 2
+            grid[2][2][3] = 2
+            grid[1][1][1] = 3
+
+            class FakeResults:
+                volume = {"KAA": 420.0, "KAB": 180.0}
+                area = {"KAA": 310.0, "KAB": 140.0}
+                avg_depth = {"KAA": 8.5, "KAB": 4.2}
+                max_depth = {"KAA": 14.0, "KAB": 7.0}
+                avg_hydropathy = {"KAA": 0.4, "KAB": -0.2}
+                cavities = grid
+                vertices = [
+                    [10.0, 20.0, 30.0],
+                    [12.0, 20.0, 30.0],
+                    [10.0, 22.0, 30.0],
+                    [10.0, 20.0, 32.0],
+                ]
+                residues = {
+                    "KAA": [["112", "A", "ASP"], ["204", "A", "HIS"]],
+                    "KAB": [["50", "B", "LEU"]],
+                }
+
+            fake_mod = types.ModuleType("pyKVFinder")
+            fake_mod.run_workflow = lambda *args, **kwargs: FakeResults()  # type: ignore[attr-defined]
+            fake_mod.__spec__ = importlib.util.spec_from_loader("pyKVFinder", loader=None)
+
+            with patch.dict(sys.modules, {"pyKVFinder": fake_mod}):
+                pockets = detect_pockets_pykvfinder(pdb_path, step=0.5)
+
+            self.assertEqual(len(pockets), 2)
+            self.assertEqual(pockets[0].pocket_id, "KAA")
+            self.assertEqual(pockets[0].backend, "pyKVFinder")
+            self.assertAlmostEqual(pockets[0].volume, 420.0)
+            # Label 2 voxels at (2,2,2) and (2,2,3) with step=0.5 & origin=(10,20,30) -> (11.0, 21.0, 31.25)
+            self.assertAlmostEqual(pockets[0].center[0], 11.0, places=2)
+            self.assertAlmostEqual(pockets[0].center[1], 21.0, places=2)
+            self.assertAlmostEqual(pockets[0].center[2], 31.25, places=2)
+            self.assertEqual(pockets[0].residues, ["A:ASP:112", "A:HIS:204"])
+
+    def test_parse_fpocket_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "prot_out"
+            pockets_dir = out_dir / "pockets"
+            pockets_dir.mkdir(parents=True)
+
+            (out_dir / "prot_info.txt").write_text(
+                "Pocket 1 :\n"
+                "\tScore : \t0.750\n"
+                "\tDruggability Score : \t0.812\n"
+                "\tVolume : \t512.4\n"
+                "\n"
+                "Pocket 2 :\n"
+                "\tScore : \t0.320\n"
+                "\tDruggability Score : \t0.210\n"
+                "\tVolume : \t240.0\n",
+                encoding="utf-8",
+            )
+            (pockets_dir / "pocket1_atm.pdb").write_text(
+                "ATOM      1  CA  TYR A  90      12.000  14.000  16.000  1.00  0.00           C\n"
+                "ATOM      2  CG  PHE A  95      14.000  16.000  18.000  1.00  0.00           C\n",
+                encoding="utf-8",
+            )
+            (pockets_dir / "pocket2_atm.pdb").write_text(
+                "ATOM      1  CA  VAL B  10       2.000   4.000   6.000  1.00  0.00           C\n",
+                encoding="utf-8",
+            )
+
+            pockets = parse_fpocket_output(out_dir)
+            self.assertEqual(len(pockets), 2)
+            self.assertEqual(pockets[0].pocket_id, "pocket1")
+            self.assertEqual(pockets[0].backend, "fpocket")
+            self.assertAlmostEqual(pockets[0].druggability_score or 0.0, 0.812)
+            self.assertAlmostEqual(pockets[0].volume, 512.4)
+            self.assertAlmostEqual(pockets[0].center[0], 13.0)
+            self.assertEqual(pockets[0].residues, ["A:TYR:90", "A:PHE:95"])
+
+    def test_score_and_rank_pockets_for_ligand(self) -> None:
+        small = PocketInfo("small", 1, "builtin", (0.0, 0.0, 0.0), (8.0, 8.0, 8.0), volume=150.0)
+        ideal = PocketInfo("ideal", 2, "builtin", (5.0, 5.0, 5.0), (14.0, 12.0, 12.0), volume=1100.0)
+        huge = PocketInfo("huge", 3, "builtin", (10.0, 0.0, 0.0), (30.0, 28.0, 25.0), volume=5000.0)
+
+        # 25 heavy atoms -> est_vol = 450 A^3
+        # small ratio=0.33 (Too small), ideal ratio=2.44 (Good fit), huge ratio=11.11 (Large cavity)
+        score_pocket_for_ligand(small, heavy_atoms=25, radius_of_gyration=4.2)
+        score_pocket_for_ligand(ideal, heavy_atoms=25, radius_of_gyration=4.2)
+        score_pocket_for_ligand(huge, heavy_atoms=25, radius_of_gyration=4.2)
+
+        self.assertEqual(small.ligand_fit_status, "Too small")
+        self.assertEqual(ideal.ligand_fit_status, "Good fit")
+        self.assertEqual(huge.ligand_fit_status, "Large cavity")
+        self.assertIsNotNone(ideal.recommended_box_size)
+        self.assertGreaterEqual(ideal.recommended_box_size[0], 20.0)
+
+        lig = LigandItem(
+            id="lig1",
+            name="lig1",
+            source_path=Path("lig1.pdb"),
+            format="pdb",
+            descriptors=LigandDescriptors(heavy_atoms=25, radius_of_gyration=4.2),
+        )
+        ranked = rank_pockets_for_ligands([small, huge, ideal], ligands=[lig])
+        self.assertEqual(ranked[0].pocket_id, "ideal")
+        self.assertEqual(ranked[0].rank, 1)
+
+    def test_binding_site_auto_detect_and_cli_detect_pockets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb_path = Path(tmp) / "hollow_sphere.pdb"
+            _write_hollow_sphere_pdb(pdb_path)
+            info = StructureInfo(pdb_path)
+            lig = LigandItem(
+                id="lig1",
+                name="lig1",
+                source_path=pdb_path,
+                format="pdb",
+                descriptors=LigandDescriptors(heavy_atoms=22, radius_of_gyration=3.8),
+            )
+            boxes = compute_series_box(
+                info,
+                DockingBox(mode=BoxMode.AUTOMATIC),
+                [lig],
+                auto_detect_pocket=True,
+            )
+            self.assertIn("lig1", boxes)
+            b = boxes["lig1"]
+            self.assertIsNotNone(b.center)
+            self.assertLess(abs(b.center[0]), 2.5)
+
+        tut_4uwh = REPO_ROOT / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb"
+        if tut_4uwh.is_file():
+            rc = cli_main(["detect-pockets", str(tut_4uwh), "--backend", "builtin", "--top", "3"])
+            self.assertEqual(rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,398 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from carbondock.chemistry.filters import (
+    FilterCriteria,
+    _normalize_mol2_text,
+    compute_descriptors,
+    evaluate_filter,
+    perceive_smiles,
+)
+from carbondock.chemistry.ligand_prep import ingest_ligands, prepare_ligand_batch, validate_ligand_file
+from carbondock.chemistry.structure import (
+    StructureInfo,
+    sanitize_ligand_pdbqt,
+    sanitize_receptor_pdbqt,
+)
+from carbondock.core.models import LigandDescriptors, LigandStatus, Project
+from carbondock.core.paths import ToolRegistry
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+_MINI_SDF = """\
+{title}
+  Mrv2014 01012000002D
+
+  2  1  0  0  0  0            999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.5000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0  0  0  0
+M  END
+$$$$
+"""
+
+_MINI_MOL2 = """\
+@<TRIPOS>MOLECULE
+{title}
+ 2 1 0 0 0
+SMALL
+NO_CHARGES
+
+@<TRIPOS>ATOM
+      1 C1          0.0000    0.0000    0.0000 C.3       1 LIG       0.0000
+      2 O1          1.4300    0.0000    0.0000 O.3       1 LIG       0.0000
+@<TRIPOS>BOND
+     1     1     2    1
+"""
+
+
+class TestLigandPrep(unittest.TestCase):
+    def test_evaluate_filter(self) -> None:
+        crit = FilterCriteria(max_mw=500.0, max_heavy_atoms=50)
+        ok, reasons = evaluate_filter(
+            LigandDescriptors(heavy_atoms=20, mw=320.0, logp=2.5, hbd=2, hba=4, lipinski_violations=0),
+            crit,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reasons, [])
+
+        ok_bad, reasons_bad = evaluate_filter(
+            LigandDescriptors(heavy_atoms=65, mw=610.0, lipinski_violations=2),
+            crit,
+        )
+        self.assertFalse(ok_bad)
+        self.assertEqual(len(reasons_bad), 3)
+
+    def test_ingest_splits_multi_sdf_mol2_smi_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            sdf = tdir / "series.sdf"
+            sdf.write_text(
+                _MINI_SDF.format(title="mol_alpha") + _MINI_SDF.format(title="mol_beta"),
+                encoding="utf-8",
+            )
+            mol2 = tdir / "series.mol2"
+            mol2.write_text(
+                _MINI_MOL2.format(title="m2_one") + _MINI_MOL2.format(title="m2_two"),
+                encoding="utf-8",
+            )
+            smi = tdir / "series.smi"
+            smi.write_text("# comment\nCCO ethanol\nc1ccccc1 benzene\n", encoding="utf-8")
+            csv_file = tdir / "series.csv"
+            csv_file.write_text("name,smiles\naspirin,CC(=O)Oc1ccccc1C(=O)O\ncaffeine,Cn1cnc2n(C)c(=O)n(C)c(=O)c12\n", encoding="utf-8")
+
+            out_dir = tdir / "ligands"
+            items = ingest_ligands([sdf, mol2, smi, csv_file], out_dir)
+            self.assertEqual(len(items), 8)
+            names = [i.name for i in items]
+            self.assertEqual(names, ["mol_alpha", "mol_beta", "m2_one", "m2_two", "ethanol", "benzene", "aspirin", "caffeine"])
+            self.assertEqual(items[4].smiles, "CCO")
+            self.assertEqual(items[6].smiles, "CC(=O)Oc1ccccc1C(=O)O")
+            for item in items:
+                self.assertTrue(item.source_path.is_file())
+
+    def test_prepare_ligand_batch_with_obabel_and_tutorial_fixtures(self) -> None:
+        if ToolRegistry().find_executable("obabel") is None:
+            self.skipTest("obabel binary not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            smi = tdir / "hits.smi"
+            smi.write_text("CC(=O)Oc1ccccc1C(=O)O aspirin\nCCO ethanol\n", encoding="utf-8")
+
+            sdf = tdir / "mini.sdf"
+            sdf.write_text(_MINI_SDF.format(title="methanol_2d"), encoding="utf-8")
+
+            tut_mol2 = REPO_ROOT / "Doc/Tutorials/V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/lig1.mol2"
+            tut_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+            tut_pdbqt = REPO_ROOT / "Doc/Tutorials/V_Additional_Tutorials/3.Input_a_customized_AD4_parameter_file/lig.pdbqt"
+
+            proj = Project(name="BatchPrep", location=tdir)
+            items = ingest_ligands([smi, sdf, tut_mol2, tut_pdb, tut_pdbqt], proj.ligands_dir)
+            self.assertEqual(len(items), 6)
+            for item in items:
+                proj.add_ligand(item)
+
+            prepare_ligand_batch(items, proj, ph=7.4, protonate=True, max_workers=2)
+            for item in items:
+                self.assertEqual(item.status, LigandStatus.READY, f"{item.name} failed: {item.error}")
+                self.assertIsNotNone(item.prepared_pdb)
+                self.assertTrue(item.prepared_pdb.is_file())
+                self.assertIsNotNone(item.prepared_pdbqt)
+                self.assertTrue(item.prepared_pdbqt.is_file())
+                self.assertGreater(item.descriptors.heavy_atoms, 0)
+                self.assertGreater(item.descriptors.radius_of_gyration, 0.0)
+                pdbqt_txt = item.prepared_pdbqt.read_text(encoding="utf-8")
+                self.assertIn("ROOT", pdbqt_txt)
+                self.assertNotIn("COMPND", pdbqt_txt)
+                self.assertNotIn("AUTHOR", pdbqt_txt)
+                if item.name == "methanol_2d":
+                    z_vals = [abs(a.z) for a in StructureInfo(item.prepared_pdb).atoms]
+                    self.assertTrue(any(z > 1e-4 for z in z_vals), "2D SDF should have non-zero 3D Z coords")
+
+    def test_normalize_mol2_text_two_letter_elements(self) -> None:
+        sample = """\
+@<TRIPOS>MOLECULE
+chloro_test
+ 6 0 0 0 0
+SMALL
+@<TRIPOS>ATOM
+      1 C1          0.0000    0.0000    0.0000 C.ar      1 LIG     0.0000
+      2 N1          1.2000    0.0000    0.0000 N.am      1 LIG     0.0000
+      3 CL1         2.4000    0.0000    0.0000 CL        1 LIG     0.0000
+      4 BR1         3.6000    0.0000    0.0000 BR        1 LIG     0.0000
+      5 SI1         4.8000    0.0000    0.0000 SI.3      1 LIG     0.0000
+      6 NA1         6.0000    0.0000    0.0000 NA        1 LIG     0.0000
+@<TRIPOS>BOND
+"""
+        normalized = _normalize_mol2_text(sample)
+        self.assertIn(" C.ar ", normalized)
+        self.assertIn(" N.am ", normalized)
+        self.assertIn(" Cl ", normalized)
+        self.assertIn(" Br ", normalized)
+        self.assertIn(" Si.3 ", normalized)
+        self.assertIn(" Na ", normalized)
+        self.assertNotIn(" CL ", normalized)
+        self.assertNotIn(" BR ", normalized)
+        self.assertNotIn(" SI.3 ", normalized)
+        self.assertNotIn(" NA ", normalized)
+
+    def test_sanitize_ligand_and_receptor_pdbqt_strips_vina_incompatible_tags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            lig_qt = tdir / "lig.pdbqt"
+            lig_qt.write_text(
+                "COMPND    BAX\n"
+                "AUTHOR    GENERATED BY OPEN BABEL 3.1.1\n"
+                "REMARK  VINA TEST\n"
+                "ROOT\n"
+                "ATOM      1  C1  LIG L   1       0.000   0.000   0.000  0.00  0.00     0.000 C\n"
+                "ENDROOT\n"
+                "BRANCH   1   2\n"
+                "HETATM    2  O1  LIG L   1       1.200   0.000   0.000  0.00  0.00     0.000 OA\n"
+                "ENDBRANCH   1   2\n"
+                "TORSDOF 1\n"
+                "CONECT    1    2\n"
+                "MASTER        0\n"
+                "END\n",
+                encoding="utf-8",
+            )
+            sanitize_ligand_pdbqt(lig_qt)
+            cleaned_lig = lig_qt.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                [line.split()[0] for line in cleaned_lig],
+                ["REMARK", "ROOT", "ATOM", "ENDROOT", "BRANCH", "HETATM", "ENDBRANCH", "TORSDOF"],
+            )
+
+            rec_qt = tdir / "rec.pdbqt"
+            rec_qt.write_text(
+                "COMPND    4ASD\n"
+                "AUTHOR    OPEN BABEL\n"
+                "REMARK  RECEPTOR\n"
+                "ROOT\n"
+                "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00     0.000 C\n"
+                "TER\n"
+                "HETATM    2 ZN    ZN Z   1       2.000   0.000   0.000  1.00  0.00     2.000 Zn\n"
+                "END\n",
+                encoding="utf-8",
+            )
+            sanitize_receptor_pdbqt(rec_qt)
+            cleaned_rec = rec_qt.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                [line.split()[0] for line in cleaned_rec],
+                ["REMARK", "ATOM", "TER", "HETATM"],
+            )
+
+    def test_pdb_and_2d_sdf_descriptor_accuracy(self) -> None:
+        if ToolRegistry().find_executable("obabel") is None:
+            self.skipTest("obabel binary not available")
+
+        tut_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        smi = perceive_smiles(tut_pdb)
+        self.assertIsNotNone(smi)
+        assert smi is not None
+        self.assertTrue("C#N" in smi or "N#C" in smi, f"Expected nitrile in SMILES: {smi}")
+        self.assertIn("Cl", smi)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            sdf_2d = tdir / "flat_2d.sdf"
+            sdf_2d.write_text(_MINI_SDF.format(title="methanol_2d"), encoding="utf-8")
+
+            # 2D SDF without 3D structure_path must not populate bogus 2D radius_of_gyration
+            desc_2d_only = compute_descriptors(ligand_path=sdf_2d)
+            self.assertEqual(desc_2d_only.radius_of_gyration, 0.0)
+
+            # With RDKit available, PDB descriptors must match neutral SMILES ground truth
+            try:
+                from rdkit import Chem  # noqa: F401
+            except ImportError:
+                return
+
+            desc_pdb = compute_descriptors(ligand_path=tut_pdb)
+            desc_smi = compute_descriptors(smiles=smi)
+            self.assertIsNotNone(desc_pdb.mw)
+            self.assertIsNotNone(desc_smi.mw)
+            assert desc_pdb.mw is not None and desc_smi.mw is not None
+            # Neutral L-778,123 (C22H20ClN5O) MW ~ 405.9 Da (single-bond bug inflated it > 425 Da)
+            self.assertLess(desc_pdb.mw, 410.0)
+            self.assertAlmostEqual(desc_pdb.mw, desc_smi.mw, delta=0.05)
+            assert desc_pdb.logp is not None and desc_smi.logp is not None
+            self.assertAlmostEqual(desc_pdb.logp, desc_smi.logp, delta=0.05)
+            self.assertEqual(desc_pdb.hbd, desc_smi.hbd)
+            self.assertEqual(desc_pdb.hba, desc_smi.hba)
+            assert desc_pdb.tpsa is not None and desc_smi.tpsa is not None
+            self.assertAlmostEqual(desc_pdb.tpsa, desc_smi.tpsa, delta=0.05)
+            self.assertEqual(desc_pdb.rot_bonds, desc_smi.rot_bonds)
+            self.assertGreater(desc_pdb.radius_of_gyration, 0.0)
+
+    def test_standardize_salt_stripping_tautomer_and_ph_protonation(self) -> None:
+        if ToolRegistry().find_executable("obabel") is None:
+            self.skipTest("obabel binary not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            smi_file = tdir / "std_test.smi"
+            smi_file.write_text(
+                "CCN(CC)CC.Cl triethylamine_hcl\n"
+                "c1ccccc1C(=O)O benzoic_acid\n"
+                "Oc1ccccn1 hydroxypyridine\n"
+                "O=c1cccc[nH]1 pyridone\n",
+                encoding="utf-8",
+            )
+            proj = Project(name="StdPrep", location=tdir)
+            items = ingest_ligands([smi_file], proj.ligands_dir)
+            for item in items:
+                proj.add_ligand(item)
+
+            prepare_ligand_batch(
+                items,
+                proj,
+                ph=7.4,
+                protonate=True,
+                strip_salts=True,
+                standardize_tautomers=True,
+                max_workers=1,
+            )
+            by_name = {i.name: i for i in items}
+            for item in items:
+                self.assertEqual(item.status, LigandStatus.READY, f"{item.name} failed: {item.error}")
+
+            # 1) Salt stripping: triethylamine HCl must drop Cl counterion -> 7 heavy atoms
+            tea = by_name["triethylamine_hcl"]
+            assert tea.prepared_pdb is not None and tea.prepared_pdbqt is not None
+            self.assertEqual(tea.descriptors.heavy_atoms, 7)
+            self.assertFalse(
+                any(a.element.upper() == "CL" for a in StructureInfo(tea.prepared_pdb).atoms),
+                "Cl counterion must be stripped",
+            )
+            self.assertNotIn("Cl", tea.prepared_pdbqt.read_text(encoding="utf-8"))
+
+            # 2) pH 7.4 protonation propagated to PDBQT (benzoate deprotonated -> no AD4 HD polar H)
+            benz = by_name["benzoic_acid"]
+            assert benz.prepared_pdbqt is not None
+            qt_types = [
+                line.split()[-1]
+                for line in benz.prepared_pdbqt.read_text(encoding="utf-8").splitlines()
+                if line.startswith(("ATOM", "HETATM"))
+            ]
+            self.assertNotIn("HD", qt_types)
+
+            # 3) Tautomer canonicalization when RDKit is installed:
+            # 2-hydroxypyridine and 2-pyridone must converge to the exact same canonical SMILES
+            try:
+                from rdkit import Chem  # noqa: F401
+            except ImportError:
+                return
+            self.assertEqual(
+                by_name["hydroxypyridine"].smiles,
+                by_name["pyridone"].smiles,
+            )
+
+    def test_validate_ligand_rejects_proteins_and_accepts_ligands(self) -> None:
+        tut_dir = REPO_ROOT / "Doc" / "Tutorials"
+        mixed_dir = tut_dir / "I_Simple_Docking" / "2.Box_Hetero" / "2.1.re-Docking"
+        if not mixed_dir.is_dir():
+            self.skipTest("Tutorial fixtures not present")
+
+        # Real protein / complex PDBs must be rejected
+        for rel in (
+            "I_Simple_Docking/2.Box_Hetero/2.1.re-Docking/4uwh.pdb",
+            "I_Simple_Docking/2.Box_Hetero/2.1.re-Docking/complex.pdb",
+            "V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/rec.pdb",
+        ):
+            ok, reason = validate_ligand_file(tut_dir / rel)
+            self.assertFalse(ok, f"Expected protein rejection for {rel}")
+            self.assertIsNotNone(reason)
+
+        # Real small-molecule ligands must be accepted
+        for rel in (
+            "I_Simple_Docking/2.Box_Hetero/2.1.re-Docking/ligand.pdb",
+            "II_Off-Target_Docking/sar405.pdb",
+            "III_Scoring/FPP_CVLS.pdb",
+            "V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/lig1.mol2",
+        ):
+            ok, reason = validate_ligand_file(tut_dir / rel)
+            self.assertTrue(ok, f"Unexpected rejection for ligand {rel}: {reason}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+
+            # Rigid receptor PDBQT (protein residues without ROOT/TORSDOF)
+            rec_pdbqt = tdir / "rec.pdbqt"
+            rec_pdbqt.write_text(
+                "\n".join(
+                    f"ATOM  {i:5d}  CA  ALA A{i:4d}       1.000   2.000   3.000  1.00  0.00     0.000 C "
+                    for i in range(1, 8)
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            ok, reason = validate_ligand_file(rec_pdbqt)
+            self.assertFalse(ok)
+            self.assertIn("receptor PDBQT", reason or "")
+
+            # Valid ligand PDBQT with ROOT/TORSDOF
+            lig_pdbqt = tdir / "lig.pdbqt"
+            lig_pdbqt.write_text(
+                "ROOT\n"
+                "HETATM    1  C1  LIG A   1       1.000   2.000   3.000  1.00  0.00     0.000 C \n"
+                "ENDROOT\n"
+                "TORSDOF 0\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(validate_ligand_file(lig_pdbqt)[0])
+
+            # PROTEIN-type MOL2 must be rejected
+            prot_mol2 = tdir / "prot.mol2"
+            prot_mol2.write_text(
+                "@<TRIPOS>MOLECULE\n"
+                "MY_PROT\n"
+                "1 0 0 0 0\n"
+                "PROTEIN\n"
+                "NO_CHARGES\n"
+                "@<TRIPOS>ATOM\n"
+                "1 CA 0.0 0.0 0.0 C.3 1 ALA1 0.0\n",
+                encoding="utf-8",
+            )
+            ok, reason = validate_ligand_file(prot_mol2)
+            self.assertFalse(ok)
+            self.assertIn("PROTEIN", reason or "")
+
+            # ingest_ligands raises ValueError when ONLY protein files are supplied without rejected list
+            with self.assertRaises(ValueError):
+                ingest_ligands([mixed_dir / "4uwh.pdb"], tdir / "only_prot")
+
+            # ingest_ligands skips proteins and keeps ligands when given a mixed folder + rejected=[]
+            rejected: list[tuple[Path, str]] = []
+            items = ingest_ligands([mixed_dir], tdir / "mixed_out", rejected=rejected)
+            self.assertEqual([i.name for i in items], ["ligand"])
+            rejected_names = {p.name for p, _ in rejected}
+            self.assertIn("4uwh.pdb", rejected_names)
+            self.assertIn("complex.pdb", rejected_names)
+
+
+if __name__ == "__main__":
+    unittest.main()

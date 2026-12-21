@@ -1,0 +1,31 @@
+# Linux / macOS Conda environment with prebuilt docking binaries (Vina, AutoDock4).
+# smina (bioconda boost conflicts with modern rdkit) and gnina (large CUDA/PyTorch footprint)
+# are intentionally omitted; install either separately if needed and locate it in CarbonDock's
+# GUI Environment tab / browse prompt or CLI (`carbondock-cli set-tool smina <path>`).
+name: carbondock
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.11
+  - pyside6>=6.6
+  - biopython>=1.83
+  - rdkit>=2024.3
+  - openbabel>=3.1.1
+  - pymol-open-source
+  - vina>=1.2.5
+  - autodock-vina
+  - autodock
+  - numpy>=1.26
+  - pandas>=2.2
+  - lxml>=5.0
+  - xlsxwriter>=3.2
+  - pytest>=8.0
+  - pip
+  - pip:
+      - meeko>=0.5
+      - pdb2pqr>=3.6
+      - pyKVFinder>=0.6
+      - plip>=2.3.0
+      - -e .

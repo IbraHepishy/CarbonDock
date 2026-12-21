@@ -1,0 +1,66 @@
+name: Release Native Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-installer:
+    name: Build Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Conda with constructor
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          auto-update-conda: true
+          python-version: "3.11"
+          channels: conda-forge
+          channel-priority: strict
+          activate-environment: carbondock-build
+
+      - name: Install build tooling
+        shell: bash -el {0}
+        run: |
+          conda install -y -c conda-forge constructor wheel setuptools pip
+
+      - name: Build native installer with offline wheels
+        shell: bash -el {0}
+        run: |
+          python packaging/build_constructor.py --offline-wheels --output-dir dist/installers
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: carbondock-installer-${{ matrix.os }}
+          path: dist/installers/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-installer
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish installers to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

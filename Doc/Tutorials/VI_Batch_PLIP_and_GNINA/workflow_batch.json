@@ -1,0 +1,22 @@
+{
+  "project_name": "Tutorial_VI_Batch_Series",
+  "location": "./runs",
+  "program": "AutoDock Vina",
+  "mode": "batch",
+  "ph": 7.4,
+  "target": "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb",
+  "ligands": [
+    "Doc/Tutorials/VI_Batch_PLIP_and_GNINA/sample_series.smi"
+  ],
+  "box": {
+    "mode": "hetero",
+    "selection": "A:JXM:1876"
+  },
+  "box_strategy": "largest_ligand",
+  "filter": {
+    "max_mw": 550.0,
+    "max_logp": 6.0,
+    "max_heavy_atoms": 60
+  },
+  "run_plip": true
+}

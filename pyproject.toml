@@ -1,0 +1,88 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "carbondock"
+version = "1.0.0"
+description = "CarbonDock: Cross-platform molecular docking with AutoDock Vina, AutoDock4/4Zn, Smina, GNINA, batch ligand series, and native PLIP analysis"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE.txt" }
+authors = [
+    { name = "Ibrahim Hepishy" },
+]
+keywords = [
+    "molecular-docking",
+    "autodock",
+    "autodock-vina",
+    "smina",
+    "gnina",
+    "plip",
+    "cheminformatics",
+    "pyside6",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
+dependencies = []
+
+[project.optional-dependencies]
+gui = [
+    "PySide6>=6.6",
+]
+chem = [
+    "biopython>=1.83",
+    "rdkit>=2024.3",
+    "meeko>=0.5",
+    "pdb2pqr>=3.6",
+    "openbabel-wheel>=3.1.1",
+    "vina>=1.2.5",
+    "pyKVFinder>=0.6",
+    "numpy>=1.26",
+]
+plip = [
+    "plip>=2.3.0",
+    "lxml>=5.0",
+    "pandas>=2.2",
+    "xlsxwriter>=3.2",
+]
+all = [
+    "carbondock[gui,chem,plip]",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+carbondock = "carbondock.__main__:main"
+carbondock-cli = "carbondock.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/IbraHepishy/CarbonDock"
+Repository = "https://github.com/IbraHepishy/CarbonDock"
+Issues = "https://github.com/IbraHepishy/CarbonDock/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+carbondock = ["data/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]

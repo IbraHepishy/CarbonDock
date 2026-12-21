@@ -1,0 +1,432 @@
+"""Headless command-line interface for CarbonDock."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import platform
+import sys
+import tempfile
+
+from carbondock import __version__
+from carbondock.analysis.analytics import export_ifp_heatmap_svg
+from carbondock.analysis.complex_builder import build_complex_pdb
+from carbondock.analysis.plip_export import (
+    export_report_csv,
+    export_report_json,
+    export_report_xlsx,
+    export_series_csv,
+    export_series_xlsx,
+    pose_export_prefix,
+    series_export_prefix,
+)
+from carbondock.analysis.plip_models import PLIPReport, parse_plip_xml
+from carbondock.analysis.plip_service import _has_xlsxwriter
+from carbondock.analysis.rmsd import compute_heavy_atom_rmsd
+from carbondock.chemistry.filters import compute_descriptors
+from carbondock.chemistry.ligand_prep import ingest_ligands, prepare_ligand_batch
+from carbondock.chemistry.pdb_fetch import fetch_pdb_from_rcsb, is_pdb_code
+from carbondock.chemistry.pockets import detect_and_rank_pockets
+from carbondock.chemistry.receptor_prep import prepare_receptor
+from carbondock.chemistry.structure import StructureInfo
+from carbondock.core.citations import export_citations_txt
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.models import LigandItem, LigandStatus, PoseResult, Project, Receptor
+from carbondock.core.paths import KNOWN_TOOLS, ToolRegistry, check_python_dependencies, has_python_vina
+from carbondock.core.runner import TaskRunner, TaskSpec
+from carbondock.core.workflow import run_headless_workflow
+
+
+def _cmd_check_env() -> int:
+    print(f"CarbonDock {__version__}")
+    print(f"Python: {sys.version.split()[0]} ({platform.system()} {platform.machine()})")
+    print("\nExternal tools:")
+    registry = ToolRegistry.from_config(CarbonDockConfig.load())
+    py_deps = check_python_dependencies()
+    py_vina = has_python_vina()
+    for name, path in registry.discover_all().items():
+        if path is not None:
+            status = str(path)
+        elif name == "vina" and py_vina:
+            status = f"Python API (vina {py_deps.get('vina') or 'installed'})"
+        else:
+            status = "NOT FOUND"
+        print(f"  {name:<12}: {status}")
+
+    print("\nPython dependencies:")
+    for pkg, ver in py_deps.items():
+        status = ver if ver is not None else "missing"
+        print(f"  {pkg:<12}: {status}")
+    return 0
+
+
+def _cmd_set_tool(name: str, path: Path) -> int:
+    if name not in KNOWN_TOOLS:
+        print(f"Error: unknown tool '{name}'. Known tools: {', '.join(KNOWN_TOOLS)}", file=sys.stderr)
+        return 1
+    resolved = path.expanduser().resolve()
+    if not resolved.is_file():
+        print(f"Error: file not found: {resolved}", file=sys.stderr)
+        return 1
+    cfg = CarbonDockConfig.load()
+    cfg.tool_paths[name] = str(resolved)
+    cfg_path = cfg.save()
+    print(f"Saved {name}: {resolved}")
+    print(f"Config: {cfg_path}")
+    return 0
+
+
+def _cmd_scan_tools(directory: Path) -> int:
+    resolved_dir = directory.expanduser().resolve()
+    if not resolved_dir.is_dir():
+        print(f"Error: directory not found: {resolved_dir}", file=sys.stderr)
+        return 1
+    cfg = CarbonDockConfig.load()
+    registry = ToolRegistry.from_config(cfg)
+    found = registry.scan_directory(resolved_dir)
+    if not found:
+        print(f"No matching CarbonDock tools found in {resolved_dir}")
+        return 0
+    for name, tool_path in sorted(found.items()):
+        cfg.tool_paths[name] = str(tool_path)
+        print(f"  {name:<12}: {tool_path}")
+    cfg_path = cfg.save()
+    print(f"Saved {len(found)} tool path(s) to {cfg_path}")
+    return 0
+
+
+def _cmd_inspect(pdb_file: Path) -> int:
+    if not pdb_file.is_file():
+        print(f"Error: file not found: {pdb_file}", file=sys.stderr)
+        return 1
+    info = StructureInfo(pdb_file)
+    print(f"File           : {info.path}")
+    print(f"Format         : {'PDBQT' if info.is_pdbqt else 'PDB'}")
+    print(f"Total atoms    : {len(info.atoms)}")
+    print(f"Heavy atoms    : {info.heavy_atom_count()}")
+    print(f"Chains         : {', '.join(info.chains) if info.chains else '-'}")
+    print(f"Protein res    : {len(info.protein_residues)}")
+    print(f"Hetero res     : {info.het_residues}")
+    print(f"Zn atoms       : {info.zn_atoms}")
+    print(f"Other metals   : {info.metals}")
+    if info.heavy_atom_count() > 0:
+        print(f"Rg (heavy)     : {info.radius_of_gyration():.3f} A")
+        print(f"Optimal box    : {info.optimal_box_size()} A")
+    return 0
+
+
+def _cmd_prep_ligands(
+    inputs: list[Path],
+    out_dir: Path,
+    ph: float,
+    protonate: bool,
+    workers: int,
+) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proj = Project(name=out_dir.name, location=out_dir.parent)
+    items = ingest_ligands(inputs, proj.ligands_dir)
+    for item in items:
+        proj.add_ligand(item)
+
+    cfg = CarbonDockConfig.load()
+    prepare_ligand_batch(
+        items,
+        project=proj,
+        ph=ph,
+        protonate=protonate,
+        strip_salts=cfg.protonation.strip_salts,
+        standardize_tautomers=cfg.protonation.standardize_tautomers,
+        max_workers=workers,
+        tools=ToolRegistry.from_config(cfg),
+    )
+    ok_count = sum(1 for i in items if i.status == LigandStatus.READY)
+    fail_count = sum(1 for i in items if i.status == LigandStatus.FAILED)
+    for item in items:
+        if item.status == LigandStatus.READY:
+            print(
+                f"[OK] {item.id} ({item.name}) -> {item.prepared_pdbqt} "
+                f"(HA={item.descriptors.heavy_atoms}, Rg={item.descriptors.radius_of_gyration:.2f} A)"
+            )
+        else:
+            print(f"[FAIL] {item.id} ({item.name}): {item.error}", file=sys.stderr)
+    print(f"\nPrepared {ok_count}/{len(items)} ligands ({fail_count} failed).")
+    return 0 if fail_count == 0 else 1
+
+
+def _cmd_prep_receptor(pdb_file: Path, out_dir: Path, ph: float, forcefield: str, keep_metals: bool) -> int:
+    if not pdb_file.is_file():
+        if is_pdb_code(str(pdb_file)):
+            pdb_file = fetch_pdb_from_rcsb(str(pdb_file), out_dir)
+            print(f"Fetched PDB   : {pdb_file}")
+        else:
+            print(f"Error: file not found (and not a valid 4-char PDB ID): {pdb_file}", file=sys.stderr)
+            return 1
+    rec = Receptor(name=pdb_file.stem, source_path=pdb_file, keep_metals=keep_metals)
+    prepare_receptor(rec, output_dir=out_dir, ph=ph, forcefield=forcefield)
+    print(f"Receptor PDB  : {rec.prepared_pdb}")
+    print(f"Receptor PDBQT: {rec.prepared_pdbqt}")
+    print(f"Zn atoms      : {rec.zn_atoms}")
+    print(f"Other metals  : {rec.metals}")
+    return 0
+
+
+def _cmd_build_complex(receptor_pdb: Path, ligand_pose: Path, out_pdb: Path) -> int:
+    if not receptor_pdb.is_file():
+        print(f"Error: receptor file not found: {receptor_pdb}", file=sys.stderr)
+        return 1
+    if not ligand_pose.is_file():
+        print(f"Error: ligand pose file not found: {ligand_pose}", file=sys.stderr)
+        return 1
+    written = build_complex_pdb(receptor_pdb, ligand_pose, out_pdb)
+    info = StructureInfo(written)
+    print(f"Built complex : {written} ({len(info.atoms)} atoms)")
+    return 0
+
+
+def _cmd_export_plip(xml_files: list[Path], out_dir: Path) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proj = Project(name="PLIP_Export", location=out_dir.parent)
+    reports: list[PLIPReport] = []
+    for idx, xml_path in enumerate(xml_files, start=1):
+        if not xml_path.is_file():
+            print(f"Error: XML file not found: {xml_path}", file=sys.stderr)
+            return 1
+        lig_id = f"lig_{idx:04d}"
+        rep = parse_plip_xml(xml_path, ligand_id=lig_id, ligand_name=xml_path.stem)
+        reports.append(rep)
+        stem = pose_export_prefix(rep.receptor_name, rep.ligand_name, lig_id, rep.pose_id)
+        export_report_json(rep, out_dir / f"{stem}_plip.json")
+        export_report_csv(rep, out_dir / f"{stem}_plip.csv")
+        if _has_xlsxwriter():
+            export_report_xlsx(rep, out_dir / f"{stem}_plip.xlsx")
+        proj.add_ligand(
+            LigandItem(
+                id=lig_id,
+                name=rep.ligand_name or xml_path.stem,
+                source_path=xml_path,
+                format="xml",
+                status=LigandStatus.COMPLETED,
+                target_poses=[PoseResult(pose_id=1, affinity_kcal=0.0)],
+            )
+        )
+
+    prefix = series_export_prefix(None, reports)
+    summary_csv, ifp_csv = export_series_csv(proj, reports, out_dir, prefix=prefix)
+    print(f"Series summary CSV: {summary_csv}")
+    print(f"IFP matrix CSV    : {ifp_csv}")
+    wrote_xlsx = False
+    if _has_xlsxwriter():
+        xlsx_path = export_series_xlsx(proj, reports, out_dir / f"{prefix}_summary.xlsx")
+        wrote_xlsx = True
+        print(f"Series workbook   : {xlsx_path}")
+    cit_path = export_citations_txt(None, out_dir / f"{prefix}_citations.txt", reports=reports, include_xlsx=wrote_xlsx)
+    print(f"Citations TXT     : {cit_path}")
+    return 0
+
+
+def _cmd_rmsd(reference: Path, pose: Path) -> int:
+    val = compute_heavy_atom_rmsd(reference, pose)
+    print(f"Heavy-atom RMSD: {val:.4f} A")
+    return 0
+
+
+def _cmd_ifp_heatmap(xml_files: list[Path], out_svg: Path, top_n: int) -> int:
+    reports: list[PLIPReport] = []
+    for idx, xml_path in enumerate(xml_files, start=1):
+        if not xml_path.is_file():
+            print(f"Error: XML file not found: {xml_path}", file=sys.stderr)
+            return 1
+        reports.append(parse_plip_xml(xml_path, ligand_id=f"lig_{idx:04d}", ligand_name=xml_path.stem))
+    written = export_ifp_heatmap_svg(reports, out_svg, top_n_features=top_n)
+    print(f"IFP heatmap SVG: {written}")
+    return 0
+
+
+def _cmd_run(workflow_json: Path, prep_only: bool) -> int:
+    if not workflow_json.is_file():
+        print(f"Error: workflow spec not found: {workflow_json}", file=sys.stderr)
+        return 1
+    registry = ToolRegistry.from_config(CarbonDockConfig.load())
+    proj = run_headless_workflow(workflow_json, prep_only=prep_only, tools=registry)
+    print(f"Project  : {proj.work_dir}")
+    print(f"Manifest : {proj.manifest_path}")
+    print(f"Ligands  : {len(proj.ligands)}")
+    return 0
+
+
+def _cmd_detect_pockets(receptor_pdb: Path, ligand: Path | None, backend: str, top: int) -> int:
+    if not receptor_pdb.is_file():
+        print(f"Error: receptor file not found: {receptor_pdb}", file=sys.stderr)
+        return 1
+
+    registry = ToolRegistry.from_config(CarbonDockConfig.load())
+    ligands: list[LigandItem] = []
+    if ligand is not None:
+        if not ligand.is_file():
+            print(f"Error: ligand file not found: {ligand}", file=sys.stderr)
+            return 1
+        with tempfile.TemporaryDirectory(prefix="carbondock_pocket_lig_") as tmp:
+            tmp_dir = Path(tmp)
+            items = ingest_ligands([ligand], tmp_dir)
+            obabel = registry.find_executable("obabel")
+            runner = TaskRunner() if obabel is not None else None
+            for idx, item in enumerate(items, start=1):
+                item.descriptors = compute_descriptors(item.source_path, item.smiles, obabel_bin=obabel)
+                if item.descriptors.heavy_atoms <= 0 and obabel is not None and runner is not None:
+                    tmp_pdb = tmp_dir / f"lig_{idx}.pdb"
+                    res = runner.run(
+                        TaskSpec(
+                            name=f"obabel:{item.name}",
+                            command=[str(obabel), str(item.source_path), "-O", str(tmp_pdb)],
+                            cwd=tmp_dir,
+                        )
+                    )
+                    if res.ok and tmp_pdb.is_file():
+                        item.descriptors = compute_descriptors(tmp_pdb, item.smiles, obabel_bin=obabel)
+            ligands.extend(items)
+
+    pockets = detect_and_rank_pockets(
+        receptor_pdb,
+        ligands=ligands or None,
+        backend=backend,
+        tools=registry,
+        max_pockets=max(1, top),
+    )
+    if not pockets:
+        print("No binding pockets detected.")
+        return 0
+
+    print(f"Detected {len(pockets)} pocket(s) for {receptor_pdb.name}:")
+    for p in pockets[:top]:
+        fit = (
+            f" | Fit: {p.ligand_fit_status} ({p.ligand_fit_score:.1f}%)"
+            if p.ligand_fit_score is not None
+            else ""
+        )
+        box = p.recommended_box_size or p.dimensions
+        res_str = ", ".join(p.residues[:6]) + (" ..." if len(p.residues) > 6 else "")
+        print(
+            f"  #{p.rank:<2d} {p.pocket_id:<8s} [{p.backend}] "
+            f"vol={p.volume:7.1f} A^3  center=({p.center[0]:.2f}, {p.center[1]:.2f}, {p.center[2]:.2f})  "
+            f"box=({box[0]:.1f}, {box[1]:.1f}, {box[2]:.1f}){fit}"
+        )
+        if res_str:
+            print(f"      residues: {res_str}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="carbondock-cli",
+        description="CarbonDock — Cross-Platform Molecular Docking CLI",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("check-env", help="Inspect Python dependencies and external docking binaries")
+
+    set_tool_p = sub.add_parser("set-tool", help="Register a custom path for a missing external tool")
+    set_tool_p.add_argument("name", help=f"Tool name ({', '.join(KNOWN_TOOLS)})")
+    set_tool_p.add_argument("path", type=Path, help="Path to the executable or parameter file")
+
+    scan_p = sub.add_parser("scan-tools", help="Scan a folder for external docking/chemistry tools and save them")
+    scan_p.add_argument("directory", type=Path, help="Directory to scan")
+
+    inspect_p = sub.add_parser("inspect", help="Inspect a PDB or PDBQT structure file")
+    inspect_p.add_argument("pdb_file", type=Path, help="Path to a .pdb or .pdbqt file")
+
+    dpock = sub.add_parser("detect-pockets", help="Detect receptor binding pockets and score ligand fit")
+    dpock.add_argument("receptor_pdb", type=Path, help="Path to receptor .pdb or .pdbqt")
+    dpock.add_argument("--ligand", type=Path, default=None, help="Optional ligand file to score pocket fit")
+    dpock.add_argument(
+        "--backend",
+        choices=["auto", "pykvfinder", "fpocket", "builtin"],
+        default="auto",
+        help="Pocket detection backend (default: auto)",
+    )
+    dpock.add_argument("--top", type=int, default=5, help="Maximum number of ranked pockets to show (default: 5)")
+
+    plig = sub.add_parser("prep-ligands", help="Ingest and prepare single or batch ligands into PDBQT")
+    plig.add_argument("inputs", nargs="+", type=Path, help="Ligand files or directories")
+    plig.add_argument("--out", required=True, type=Path, help="Output project directory")
+    plig.add_argument("--ph", type=float, default=7.4, help="Target protonation pH (default: 7.4)")
+    plig.add_argument("--no-protonate", action="store_true", help="Disable pH-based protonation")
+    plig.add_argument("--workers", type=int, default=1, help="Parallel worker count")
+
+    prec = sub.add_parser("prep-receptor", help="Prepare a receptor PDB/PDBQT or RCSB PDB ID for docking")
+    prec.add_argument("pdb_file", type=Path, help="Path to receptor .pdb/.pdbqt or 4-character RCSB PDB ID")
+    prec.add_argument("--out", required=True, type=Path, help="Output directory")
+    prec.add_argument("--ph", type=float, default=7.4, help="Target protonation pH (default: 7.4)")
+    prec.add_argument("--ff", default="AMBER", help="Forcefield for PDB2PQR (default: AMBER)")
+    prec.add_argument("--keep-metals", action="store_true", help="Keep non-Zn metal ions")
+
+    bcomp = sub.add_parser("build-complex", help="Assemble a normalized protein-ligand complex PDB")
+    bcomp.add_argument("receptor_pdb", type=Path, help="Receptor PDB/PDBQT path")
+    bcomp.add_argument("ligand_pose", type=Path, help="Ligand pose PDB/PDBQT path")
+    bcomp.add_argument("--out", required=True, type=Path, help="Output complex PDB path")
+
+    eplip = sub.add_parser("export-plip", help="Export PLIP XML reports to JSON/CSV/IFP/XLSX")
+    eplip.add_argument("xml_files", nargs="+", type=Path, help="PLIP report.xml paths")
+    eplip.add_argument("--out", required=True, type=Path, help="Output directory")
+
+    rmsd_p = sub.add_parser("rmsd", help="Compute heavy-atom RMSD between reference and pose")
+    rmsd_p.add_argument("reference", type=Path, help="Reference ligand PDB/SDF/MOL2")
+    rmsd_p.add_argument("pose", type=Path, help="Docked pose PDB/SDF/MOL2")
+
+    hmap = sub.add_parser("ifp-heatmap", help="Generate an SVG Interaction Fingerprint heatmap")
+    hmap.add_argument("xml_files", nargs="+", type=Path, help="PLIP report.xml paths")
+    hmap.add_argument("--out", required=True, type=Path, help="Output SVG path")
+    hmap.add_argument("--top", type=int, default=25, help="Max interaction columns (default: 25)")
+
+    run_p = sub.add_parser("run", help="Run a headless JSON batch docking + PLIP workflow")
+    run_p.add_argument("workflow_json", type=Path, help="Path to workflow JSON spec")
+    run_p.add_argument("--prep-only", action="store_true", help="Only prepare inputs and boxes")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "check-env":
+        return _cmd_check_env()
+    if args.command == "set-tool":
+        return _cmd_set_tool(args.name, args.path)
+    if args.command == "scan-tools":
+        return _cmd_scan_tools(args.directory)
+    if args.command == "inspect":
+        return _cmd_inspect(args.pdb_file)
+    if args.command == "detect-pockets":
+        return _cmd_detect_pockets(args.receptor_pdb, args.ligand, args.backend, args.top)
+    if args.command == "prep-ligands":
+        return _cmd_prep_ligands(
+            args.inputs,
+            out_dir=args.out,
+            ph=args.ph,
+            protonate=not args.no_protonate,
+            workers=args.workers,
+        )
+    if args.command == "prep-receptor":
+        return _cmd_prep_receptor(
+            args.pdb_file,
+            out_dir=args.out,
+            ph=args.ph,
+            forcefield=args.ff,
+            keep_metals=args.keep_metals,
+        )
+    if args.command == "build-complex":
+        return _cmd_build_complex(args.receptor_pdb, args.ligand_pose, args.out)
+    if args.command == "export-plip":
+        return _cmd_export_plip(args.xml_files, args.out)
+    if args.command == "rmsd":
+        return _cmd_rmsd(args.reference, args.pose)
+    if args.command == "ifp-heatmap":
+        return _cmd_ifp_heatmap(args.xml_files, args.out, args.top)
+    if args.command == "run":
+        return _cmd_run(args.workflow_json, prep_only=args.prep_only)
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

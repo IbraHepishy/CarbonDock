@@ -1,0 +1,15 @@
+*.pyc
+.idea
+__pycache__/
+.venv/
+env/
+build/
+dist/
+*.egg-info/
+*.whl
+.pytest_cache/
+.ruff_cache/
+*.log
+runs/
+packaging/constructor/staged/
+.vscode/

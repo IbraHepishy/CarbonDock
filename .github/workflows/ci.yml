@@ -28,11 +28,19 @@ jobs:
       - name: Setup Conda environment
         uses: conda-incubator/setup-miniconda@v3
         with:
+          miniforge-version: latest
+          use-mamba: true
           auto-update-conda: true
           channels: conda-forge
           channel-priority: strict
           environment-file: environment.yml
           activate-environment: carbondock
+
+      - name: Install Python Vina (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash -el {0}
+        run: |
+          mamba install -y -c conda-forge "vina>=1.2.5"
 
       - name: Run test suite
         shell: bash -el {0}

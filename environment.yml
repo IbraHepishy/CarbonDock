@@ -1,7 +1,10 @@
+# Cross-platform Conda environment (Windows, Linux, and macOS) using conda-forge only.
+# conda-forge does not publish `vina` for win-64; on Linux/macOS use `environment-linux-macos.yml`
+# or run `conda install -c conda-forge vina>=1.2.5`. On Windows, CarbonDock uses the standalone
+# AutoDock Vina executable (`vina.exe`, bundled automatically by the native installer).
 name: carbondock
 channels:
   - conda-forge
-  - defaults
 dependencies:
   - python=3.11
   - pyside6>=6.6
@@ -9,7 +12,6 @@ dependencies:
   - rdkit>=2024.3
   - openbabel>=3.1.1
   - pymol-open-source
-  - vina>=1.2.5
   - numpy>=1.26
   - pandas>=2.2
   - lxml>=5.0

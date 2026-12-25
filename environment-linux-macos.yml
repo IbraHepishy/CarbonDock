@@ -6,7 +6,6 @@ name: carbondock
 channels:
   - conda-forge
   - bioconda
-  - defaults
 dependencies:
   - python=3.11
   - pyside6>=6.6

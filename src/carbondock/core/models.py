@@ -178,6 +178,7 @@ class PoseResult:
     cnn_vs: float | None = None
     intramol_kcal: float | None = None
     engine: str = ""
+    audit: dict[str, Any] = field(default_factory=dict)
 
 
 def sort_poses(poses: list[PoseResult]) -> list[PoseResult]:
@@ -242,7 +243,11 @@ class LigandItem:
     parent_id: str = ""
     inchikey: str = ""
     original_smiles: str = ""
+    standardized_smiles: str = ""
     state_label: str = ""
+    state_id: str = ""
+    conformer_id: str = ""
+    atom_map_id: str = ""
     descriptors: LigandDescriptors = field(default_factory=LigandDescriptors)
     target_poses: list[PoseResult] = field(default_factory=list)
     offtarget_poses: list[PoseResult] = field(default_factory=list)
@@ -366,6 +371,10 @@ class Project:
     @property
     def manifest_path(self) -> Path:
         return self.work_dir / "project.carbondock.json"
+
+    @property
+    def db_path(self) -> Path:
+        return self.work_dir / f"{self.name}.cdock"
 
     @property
     def log_path(self) -> Path:

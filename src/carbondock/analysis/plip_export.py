@@ -9,7 +9,7 @@ import re
 from typing import Any
 
 from carbondock.analysis.plip_models import PLIPReport
-from carbondock.core.models import DockingMode, DockingProgram, Project, rank_ligands
+from carbondock.core.models import DockingMode, DockingProgram, Project, compute_score_gap, rank_ligands
 
 _PROG_TAGS: dict[DockingProgram, str] = {
     DockingProgram.VINA: "vina",
@@ -152,6 +152,20 @@ def build_interaction_fingerprint(
     return feature_keys, rows
 
 
+def _series_engine_names(project: Project) -> list[str]:
+    names: list[str] = []
+    if hasattr(project, "effective_engines"):
+        for eng in project.effective_engines():
+            val = eng.value if isinstance(eng, DockingProgram) else str(eng)
+            if val and val not in names:
+                names.append(val)
+    for lig in project.ligands:
+        for eng_key in (lig.engine_poses or {}):
+            if eng_key and eng_key not in names:
+                names.append(eng_key)
+    return names
+
+
 def _series_summary_rows(project: Project, reports: list[PLIPReport]) -> list[dict[str, Any]]:
     rep_by_lig: dict[str, PLIPReport] = {}
     for rep in reports:
@@ -159,63 +173,113 @@ def _series_summary_rows(project: Project, reports: list[PLIPReport]) -> list[di
             rep_by_lig[rep.ligand_id] = rep
 
     sorted_ligands = rank_ligands(project.ligands)
+    eng_names = _series_engine_names(project)
+    include_per_engine = len(eng_names) >= 2 or bool(getattr(project, "is_consensus", False))
 
     rows: list[dict[str, Any]] = []
     for rank, lig in enumerate(sorted_ligands, start=1):
         best = lig.best_target_pose
+        best_off = lig.best_offtarget_pose
         rep = rep_by_lig.get(lig.id)
         counts = rep.total_counts() if rep else {}
         cm = getattr(lig, "consensus_metrics", None) or {}
         d = lig.descriptors
-        rows.append(
-            {
-                "rank": rank,
-                "ligand_id": lig.id,
-                "ligand_name": lig.name,
-                "status": lig.status.value,
-                "smiles": lig.smiles or "",
-                "affinity_kcal": best.affinity_kcal if best else None,
-                "cnn_score": best.cnn_score if best else None,
-                "cnn_affinity": best.cnn_affinity if best else None,
-                "cnn_vs": best.cnn_vs if best else None,
-                "intramol_kcal": best.intramol_kcal if best else None,
-                "estimated_ki": best.estimated_ki if best else None,
-                "ki_unit": best.ki_unit if best else "-",
-                "ligand_efficiency": best.ligand_efficiency if best else None,
-                "ref_rmsd": best.ref_rmsd if best else None,
-                "heavy_atoms": d.heavy_atoms,
-                "mw": d.mw,
-                "logp": d.logp,
-                "hbonds": counts.get("hbonds", 0),
-                "hydrophobics": counts.get("hydrophobics", 0),
-                "pistacks": counts.get("pistacks", 0),
-                "pications": counts.get("pications", 0),
-                "sbridges": counts.get("sbridges", 0),
-                "halogens": counts.get("halogens", 0),
-                "metal": counts.get("metal", 0),
-                "wbridges": counts.get("wbridges", 0),
-                "total_interactions": counts.get("total", 0),
-                "qed": d.qed,
-                "fsp3": d.fsp3,
-                "pains_count": len(d.pains_alerts),
-                "brenk_count": len(d.brenk_alerts),
-                "tanimoto_ref": d.tanimoto_ref,
-                "le_hopkins": cm.get("le"),
-                "lle": cm.get("lle"),
-                "bei": cm.get("bei"),
-                "sei": cm.get("sei"),
-                "consensus_rank": cm.get("rank"),
-                "consensus_score": cm.get("score"),
-                "pose_agreement_rmsd": cm.get("pose_agreement_rmsd"),
-                "high_pose_agreement": cm.get("high_pose_agreement", cm.get("high_confidence")),
-                "high_confidence": cm.get("high_confidence"),
-                "metric_basis": cm.get("metric_basis", "computational"),
-                "parent_id": lig.effective_parent_id,
-                "inchikey": lig.inchikey,
-                "state_label": lig.state_label,
-            }
+
+        rmsds = [p.ref_rmsd for p in lig.target_poses if p.ref_rmsd is not None]
+        best_ref_rmsd = min(rmsds) if rmsds else None
+
+        audit = best.audit if (best is not None and isinstance(best.audit, dict)) else {}
+        strain_info = audit.get("conformational_strain") if isinstance(audit.get("conformational_strain"), dict) else {}
+        bme_info = audit.get("binding_mode_evidence") if isinstance(audit.get("binding_mode_evidence"), dict) else {}
+
+        offtarget_delta = (
+            compute_score_gap(best.affinity_kcal, best_off.affinity_kcal)
+            if (project.mode == DockingMode.OFF_TARGET and best is not None and best_off is not None)
+            else None
         )
+
+        row: dict[str, Any] = {
+            "rank": rank,
+            "ligand_id": lig.id,
+            "ligand_name": lig.name,
+            "status": lig.status.value,
+            "smiles": lig.smiles or "",
+            "affinity_kcal": best.affinity_kcal if best else None,
+            "cnn_score": best.cnn_score if best else None,
+            "cnn_affinity": best.cnn_affinity if best else None,
+            "cnn_vs": best.cnn_vs if best else None,
+            "intramol_kcal": best.intramol_kcal if best else None,
+            "estimated_ki": best.estimated_ki if best else None,
+            "ki_unit": best.ki_unit if best else "-",
+            "ligand_efficiency": best.ligand_efficiency if best else None,
+            "ref_rmsd": best.ref_rmsd if best else None,
+            "best_ref_rmsd": best_ref_rmsd,
+            "bond_order_preserved": bool(best.bond_order_preserved) if best else None,
+            "audit_status": audit.get("status", ""),
+            "strain_kcal": strain_info.get("strain_kcal"),
+            "redock_gate": bme_info.get("redock_gate", ""),
+            "offtarget_delta": offtarget_delta,
+            "heavy_atoms": d.heavy_atoms,
+            "mw": d.mw,
+            "logp": d.logp,
+            "hbd": d.hbd,
+            "hba": d.hba,
+            "tpsa": d.tpsa,
+            "rot_bonds": d.rot_bonds,
+            "radius_of_gyration": d.radius_of_gyration,
+            "lipinski_violations": d.lipinski_violations,
+            "hbonds": counts.get("hbonds", 0),
+            "hydrophobics": counts.get("hydrophobics", 0),
+            "pistacks": counts.get("pistacks", 0),
+            "pications": counts.get("pications", 0),
+            "sbridges": counts.get("sbridges", 0),
+            "halogens": counts.get("halogens", 0),
+            "metal": counts.get("metal", 0),
+            "wbridges": counts.get("wbridges", 0),
+            "total_interactions": counts.get("total", 0),
+            "qed": d.qed,
+            "fsp3": d.fsp3,
+            "pains_count": len(d.pains_alerts),
+            "pains_alerts": "; ".join(d.pains_alerts),
+            "brenk_count": len(d.brenk_alerts),
+            "brenk_alerts": "; ".join(d.brenk_alerts),
+            "unspecified_chiral_centers": d.unspecified_chiral_centers,
+            "tanimoto_ref": d.tanimoto_ref,
+            "le_hopkins": cm.get("le"),
+            "lle": cm.get("lle"),
+            "bei": cm.get("bei"),
+            "sei": cm.get("sei"),
+            "consensus_rank": cm.get("rank"),
+            "consensus_score": cm.get("score"),
+            "pose_agreement_rmsd": cm.get("pose_agreement_rmsd"),
+            "high_pose_agreement": cm.get("high_pose_agreement", cm.get("high_confidence")),
+            "high_confidence": cm.get("high_confidence"),
+            "metric_basis": cm.get("metric_basis", "computational"),
+            "parent_id": lig.effective_parent_id,
+            "inchikey": lig.inchikey,
+            "state_label": lig.state_label,
+            "state_id": lig.state_id,
+            "original_smiles": lig.original_smiles,
+            "standardized_smiles": lig.standardized_smiles,
+            "protonation_backend": lig.protonation_backend,
+            "prep_backend": lig.prep_backend,
+        }
+        if include_per_engine:
+            for eng_name in eng_names:
+                ep = lig.best_pose_for_engine(eng_name)
+                slug = sanitize_export_token(eng_name.lower(), "eng")
+                row[f"eng_{slug}_affinity"] = ep.affinity_kcal if ep is not None else None
+                if "gnina" in eng_name.lower():
+                    row[f"eng_{slug}_cnn_score"] = ep.cnn_score if ep is not None else None
+                    row[f"eng_{slug}_cnn_affinity"] = ep.cnn_affinity if ep is not None else None
+        rows.append(row)
     return rows
+
+
+def _format_bool_cell(val: Any) -> Any:
+    if isinstance(val, bool):
+        return "Yes" if val else "No"
+    return val
 
 
 def export_series_csv(
@@ -231,7 +295,7 @@ def export_series_csv(
 
     summary_path = out_dir / f"{stem}_summary.csv"
     summary_rows = _series_summary_rows(project, reports)
-    summary_fields = [
+    base_fields = [
         "rank", "ligand_id", "ligand_name", "status", "smiles",
         "affinity_kcal", "cnn_score", "cnn_affinity", "cnn_vs", "intramol_kcal",
         "estimated_ki", "ki_unit", "ligand_efficiency", "ref_rmsd",
@@ -242,12 +306,23 @@ def export_series_csv(
         "le_hopkins", "lle", "bei", "sei",
         "consensus_rank", "consensus_score", "pose_agreement_rmsd", "high_pose_agreement", "high_confidence",
         "metric_basis", "parent_id", "inchikey", "state_label",
+        # Appended enriched fields (backward-compatible)
+        "best_ref_rmsd", "bond_order_preserved", "audit_status", "strain_kcal", "redock_gate", "offtarget_delta",
+        "hbd", "hba", "tpsa", "rot_bonds", "radius_of_gyration", "lipinski_violations",
+        "pains_alerts", "brenk_alerts", "unspecified_chiral_centers",
+        "state_id", "original_smiles", "standardized_smiles", "protonation_backend", "prep_backend",
     ]
+    extra_eng_fields: list[str] = []
+    if summary_rows:
+        for k in summary_rows[0].keys():
+            if k not in base_fields:
+                extra_eng_fields.append(k)
+    summary_fields = [*base_fields, *extra_eng_fields]
     with open(summary_path, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=summary_fields)
+        writer = csv.DictWriter(handle, fieldnames=summary_fields, extrasaction="ignore")
         writer.writeheader()
         for row in summary_rows:
-            writer.writerow(row)
+            writer.writerow({k: _format_bool_cell(row.get(k)) for k in summary_fields})
 
     ifp_path = out_dir / f"{stem}_interaction_fingerprint.csv"
     feature_keys, ifp_rows = build_interaction_fingerprint(reports)
@@ -266,19 +341,21 @@ def _xlsx_formats(workbook: Any) -> dict[str, Any]:
     return {
         "header": workbook.add_format({
             "bold": True, "font_size": 12, "bg_color": "#980000",
-            "font_color": "white", "align": "center", "border": 2,
+            "font_color": "white", "align": "center", "valign": "vcenter", "border": 2,
         }),
         "section_header": workbook.add_format({
             "bold": True, "font_size": 11, "font_color": "white",
-            "bg_color": "#132fa1", "align": "center", "border": 1,
+            "bg_color": "#132fa1", "align": "center", "valign": "vcenter", "border": 1,
         }),
         "col_header": workbook.add_format({
             "bold": True, "font_size": 10, "bg_color": "#D0D8E8",
-            "align": "center", "border": 1,
+            "align": "center", "valign": "vcenter", "text_wrap": True, "border": 1,
         }),
-        "normal": workbook.add_format({"font_size": 10, "align": "left"}),
-        "number": workbook.add_format({"font_size": 10, "align": "center", "num_format": "0.00"}),
-        "integer": workbook.add_format({"font_size": 10, "align": "center", "num_format": "0"}),
+        "normal": workbook.add_format({"font_size": 10, "align": "left", "valign": "vcenter"}),
+        "center": workbook.add_format({"font_size": 10, "align": "center", "valign": "vcenter"}),
+        "number": workbook.add_format({"font_size": 10, "align": "center", "valign": "vcenter", "num_format": "0.00"}),
+        "number3": workbook.add_format({"font_size": 10, "align": "center", "valign": "vcenter", "num_format": "0.000"}),
+        "integer": workbook.add_format({"font_size": 10, "align": "center", "valign": "vcenter", "num_format": "0"}),
     }
 
 
@@ -365,12 +442,66 @@ def export_report_xlsx(report: PLIPReport, output_path: Path | str) -> Path:
     return out
 
 
+def _write_xlsx_table_sheet(
+    ws: Any,
+    title: str,
+    columns: list[tuple[str, str]],
+    rows: list[dict[str, Any]],
+    fmt: dict[str, Any],
+    *,
+    num3_keys: set[str] | None = None,
+    center_keys: set[str] | None = None,
+) -> None:
+    """Write a styled, frozen-header, auto-fitted data sheet to an XlsxWriter worksheet."""
+    n_cols = max(1, len(columns))
+    ws.set_row(0, 24)
+    ws.set_row(1, 22)
+    if n_cols >= 2:
+        ws.merge_range(0, 0, 0, n_cols - 1, title, fmt["header"])
+    else:
+        ws.write(0, 0, title, fmt["header"])
+
+    col_widths: list[int] = []
+    for c_idx, (_key, header_label) in enumerate(columns):
+        ws.write(1, c_idx, header_label, fmt["col_header"])
+        col_widths.append(min(42, max(12, len(header_label) + 4)))
+
+    n3 = num3_keys or set()
+    ck = center_keys or set()
+    for r_idx, row_data in enumerate(rows, start=2):
+        for c_idx, (key, _label) in enumerate(columns):
+            val = row_data.get(key)
+            if isinstance(val, bool):
+                text = "Yes" if val else "No"
+                ws.write(r_idx, c_idx, text, fmt["center"])
+                w_cand = len(text) + 3
+            elif isinstance(val, int):
+                ws.write(r_idx, c_idx, val, fmt["integer"])
+                w_cand = len(str(val)) + 3
+            elif isinstance(val, float):
+                cell_fmt = fmt["number3"] if key in n3 else fmt["number"]
+                ws.write(r_idx, c_idx, val, cell_fmt)
+                w_cand = len(f"{val:.3f}") + 3
+            else:
+                text = "" if val is None else str(val)
+                ws.write(r_idx, c_idx, text, fmt["center"] if key in ck else fmt["normal"])
+                w_cand = len(text) + 3
+            if w_cand > col_widths[c_idx]:
+                col_widths[c_idx] = min(44, w_cand)
+
+    for c_idx, width in enumerate(col_widths):
+        ws.set_column(c_idx, c_idx, width)
+    ws.freeze_panes(2, 0)
+
+
 def export_series_xlsx(
     project: Project,
     reports: list[PLIPReport],
     output_path: Path | str,
 ) -> Path:
-    """Export a multi-sheet Excel workbook (Executive Summary, IFP Matrix, Detailed Interactions)."""
+    """Export a 4-sheet formatted Excel workbook:
+    Docking Results, Ligand Properties, Interaction Fingerprint, and Detailed Interactions.
+    """
     import xlsxwriter
 
     out = Path(output_path)
@@ -378,71 +509,175 @@ def export_series_xlsx(
     workbook = xlsxwriter.Workbook(str(out))
     try:
         fmt = _xlsx_formats(workbook)
-
-        # Sheet 1: Executive Summary
-        ws1 = workbook.add_worksheet("Executive Summary")
         summary_rows = _series_summary_rows(project, reports)
-        if summary_rows:
-            headers = list(summary_rows[0].keys())
-            ws1.merge_range(0, 0, 0, len(headers) - 1, f"CarbonDock Series Summary: {project.name}", fmt["header"])
-            for col, h in enumerate(headers):
-                ws1.write(1, col, h, fmt["col_header"])
-                ws1.set_column(col, col, 16)
-            for r_idx, row_data in enumerate(summary_rows, start=2):
-                for c_idx, key in enumerate(headers):
-                    val = row_data[key]
-                    if isinstance(val, int):
-                        ws1.write(r_idx, c_idx, val, fmt["integer"])
-                    elif isinstance(val, float):
-                        ws1.write(r_idx, c_idx, val, fmt["number"])
-                    else:
-                        ws1.write(r_idx, c_idx, "" if val is None else str(val), fmt["normal"])
+        eng_names = _series_engine_names(project)
+        is_consensus = len(eng_names) >= 2 or bool(getattr(project, "is_consensus", False))
+        has_consensus_vals = is_consensus or any(
+            r.get("consensus_rank") is not None or r.get("consensus_score") is not None for r in summary_rows
+        )
 
-        # Sheet 2: Interaction Fingerprint
-        ws2 = workbook.add_worksheet("Interaction Fingerprint")
+        # Sheet 1: Docking Results
+        dock_cols: list[tuple[str, str]] = [
+            ("rank", "Rank"),
+            ("ligand_id", "Ligand ID"),
+            ("ligand_name", "Ligand Name"),
+            ("status", "Status"),
+            ("affinity_kcal", "Best Affinity (kcal/mol)"),
+            ("cnn_score", "CNN Score"),
+            ("cnn_affinity", "CNN Affinity"),
+            ("cnn_vs", "CNN VS"),
+            ("intramol_kcal", "Intramol (kcal/mol)"),
+            ("estimated_ki", "Est. Ki"),
+            ("ki_unit", "Ki Unit"),
+            ("ligand_efficiency", "LE (kcal/mol/HA)"),
+            ("ref_rmsd", "Top Pose RMSD (Å)"),
+            ("best_ref_rmsd", "Best Ref RMSD (Å)"),
+            ("bond_order_preserved", "Bond Order Preserved"),
+            ("audit_status", "Pose Audit"),
+            ("strain_kcal", "Strain (kcal/mol)"),
+            ("redock_gate", "Redock Gate"),
+        ]
+        if project.mode == DockingMode.OFF_TARGET:
+            dock_cols.append(("offtarget_delta", "Off-Target Score Gap (kcal/mol)"))
+        if is_consensus:
+            for eng_name in eng_names:
+                slug = sanitize_export_token(eng_name.lower(), "eng")
+                dock_cols.append((f"eng_{slug}_affinity", f"{eng_name} Affinity (kcal/mol)"))
+                if "gnina" in eng_name.lower():
+                    dock_cols.append((f"eng_{slug}_cnn_score", f"{eng_name} CNN Score"))
+                    dock_cols.append((f"eng_{slug}_cnn_affinity", f"{eng_name} CNN Affinity"))
+        if has_consensus_vals:
+            dock_cols.extend([
+                ("consensus_rank", "Consensus Rank"),
+                ("consensus_score", "Consensus Score"),
+                ("pose_agreement_rmsd", "Pose Agreement RMSD (Å)"),
+                ("high_pose_agreement", "High Pose Agreement"),
+            ])
+        dock_cols.extend([
+            ("le_hopkins", "LE (Hopkins)"),
+            ("lle", "LLE (LipE)"),
+            ("bei", "BEI"),
+            ("sei", "SEI"),
+            ("metric_basis", "Metric Basis"),
+            ("hbonds", "H-Bonds"),
+            ("hydrophobics", "Hydrophobic"),
+            ("pistacks", "pi-Stacking"),
+            ("pications", "pi-Cation"),
+            ("sbridges", "Salt Bridges"),
+            ("halogens", "Halogen Bonds"),
+            ("metal", "Metal Complexes"),
+            ("wbridges", "Water Bridges"),
+            ("total_interactions", "Total Interactions"),
+        ])
+        ws1 = workbook.add_worksheet("Docking Results")
+        _write_xlsx_table_sheet(
+            ws1,
+            f"CarbonDock Docking Results — {project.name}",
+            dock_cols,
+            summary_rows,
+            fmt,
+            num3_keys={"cnn_score", "cnn_vs", "ref_rmsd", "best_ref_rmsd", "pose_agreement_rmsd", "consensus_score", "ligand_efficiency"},
+            center_keys={"status", "ki_unit", "audit_status", "redock_gate", "metric_basis"},
+        )
+
+        # Sheet 2: Ligand Properties
+        prop_cols: list[tuple[str, str]] = [
+            ("rank", "Rank"),
+            ("ligand_id", "Ligand ID"),
+            ("ligand_name", "Ligand Name"),
+            ("parent_id", "Parent ID"),
+            ("state_label", "State Label"),
+            ("state_id", "State ID"),
+            ("inchikey", "InChIKey"),
+            ("smiles", "SMILES"),
+            ("standardized_smiles", "Standardized SMILES"),
+            ("original_smiles", "Original SMILES"),
+            ("heavy_atoms", "Heavy Atoms"),
+            ("mw", "MW (Da)"),
+            ("logp", "cLogP"),
+            ("hbd", "HBD"),
+            ("hba", "HBA"),
+            ("tpsa", "TPSA (Å²)"),
+            ("rot_bonds", "Rotatable Bonds"),
+            ("radius_of_gyration", "Radius of Gyration (Å)"),
+            ("lipinski_violations", "Lipinski Violations"),
+            ("qed", "QED"),
+            ("fsp3", "Fsp3"),
+            ("tanimoto_ref", "Tanimoto vs Ref"),
+            ("pains_count", "PAINS Count"),
+            ("pains_alerts", "PAINS Alerts"),
+            ("brenk_count", "Brenk Count"),
+            ("brenk_alerts", "Brenk Alerts"),
+            ("unspecified_chiral_centers", "Unspecified Chiral Centers"),
+            ("protonation_backend", "Protonation Backend"),
+            ("prep_backend", "Prep Backend"),
+        ]
+        ws2 = workbook.add_worksheet("Ligand Properties")
+        _write_xlsx_table_sheet(
+            ws2,
+            f"CarbonDock Ligand Properties & Provenance — {project.name}",
+            prop_cols,
+            summary_rows,
+            fmt,
+            num3_keys={"qed", "fsp3", "tanimoto_ref"},
+            center_keys={"state_label", "protonation_backend", "prep_backend"},
+        )
+
+        # Sheet 3: Interaction Fingerprint
+        ws3 = workbook.add_worksheet("Interaction Fingerprint")
         feature_keys, ifp_rows = build_interaction_fingerprint(reports)
-        ifp_headers = ["ligand_id", "ligand_name", "receptor_name", "pose_id", "total_interactions", *feature_keys]
-        ws2.merge_range(0, 0, 0, max(1, len(ifp_headers) - 1), "Interaction Fingerprint Matrix", fmt["header"])
-        for col, h in enumerate(ifp_headers):
-            ws2.write(1, col, h, fmt["col_header"])
-            ws2.set_column(col, col, 18)
-        for r_idx, row_data in enumerate(ifp_rows, start=2):
-            for c_idx, key in enumerate(ifp_headers):
-                val = row_data.get(key, 0)
-                ws2.write(r_idx, c_idx, val, fmt["integer"] if isinstance(val, int) else fmt["normal"])
+        ifp_cols: list[tuple[str, str]] = [
+            ("ligand_id", "Ligand ID"),
+            ("ligand_name", "Ligand Name"),
+            ("receptor_name", "Receptor"),
+            ("pose_id", "Pose ID"),
+            ("total_interactions", "Total Interactions"),
+            *((k, k) for k in feature_keys),
+        ]
+        _write_xlsx_table_sheet(ws3, "Interaction Fingerprint Matrix", ifp_cols, ifp_rows, fmt)
 
-        # Sheet 3: Detailed Interactions
-        ws3 = workbook.add_worksheet("Detailed Interactions")
-        det_headers = ["ligand_id", "ligand_name", "receptor_name", "pose_id", "bsid", "kind", "residue", "chain", "distance", "angle", "detail"]
-        ws3.merge_range(0, 0, 0, len(det_headers) - 1, "All PLIP Interactions", fmt["header"])
-        for col, h in enumerate(det_headers):
-            ws3.write(1, col, h, fmt["col_header"])
-            ws3.set_column(col, col, 16)
-        r_idx = 2
+        # Sheet 4: Detailed Interactions
+        ws4 = workbook.add_worksheet("Detailed Interactions")
+        det_cols: list[tuple[str, str]] = [
+            ("ligand_id", "Ligand ID"),
+            ("ligand_name", "Ligand Name"),
+            ("receptor_name", "Receptor"),
+            ("pose_id", "Pose ID"),
+            ("bsid", "Binding Site"),
+            ("kind", "Interaction Kind"),
+            ("residue", "Residue"),
+            ("chain", "Chain"),
+            ("distance", "Distance (Å)"),
+            ("angle", "Angle (°)"),
+            ("detail", "Detail"),
+        ]
+        det_rows: list[dict[str, Any]] = []
         for rep in reports:
             for bs in rep.binding_sites:
                 for inter in bs.interactions:
-                    vals = [
-                        rep.ligand_id,
-                        rep.ligand_name,
-                        rep.receptor_name,
-                        rep.pose_id,
-                        bs.bsid,
-                        inter.kind,
-                        f"{inter.res_type}{inter.res_nr}",
-                        inter.res_chain,
-                        inter.distance,
-                        inter.angle,
-                        inter.detail,
-                    ]
-                    for c_idx, val in enumerate(vals):
-                        if isinstance(val, int):
-                            ws3.write(r_idx, c_idx, val, fmt["integer"])
-                        elif isinstance(val, float):
-                            ws3.write(r_idx, c_idx, val, fmt["number"])
-                        else:
-                            ws3.write(r_idx, c_idx, "" if val is None else str(val), fmt["normal"])
-                    r_idx += 1
+                    det_rows.append(
+                        {
+                            "ligand_id": rep.ligand_id,
+                            "ligand_name": rep.ligand_name,
+                            "receptor_name": rep.receptor_name,
+                            "pose_id": rep.pose_id,
+                            "bsid": bs.bsid,
+                            "kind": inter.kind,
+                            "residue": f"{inter.res_type}{inter.res_nr}",
+                            "chain": inter.res_chain,
+                            "distance": inter.distance,
+                            "angle": inter.angle,
+                            "detail": inter.detail,
+                        }
+                    )
+        _write_xlsx_table_sheet(
+            ws4,
+            "All PLIP Interactions",
+            det_cols,
+            det_rows,
+            fmt,
+            center_keys={"bsid", "kind", "residue", "chain"},
+        )
     finally:
         workbook.close()
     return out

@@ -42,6 +42,7 @@ class PocketBoxStepWidget(QWidget):
 
     boxes_ready = Signal(dict, dict)  # (target_boxes, offtarget_boxes)
     preview_box_requested = Signal(tuple, tuple, list)  # (center, size, pocket_residues)
+    install_component_requested = Signal(str)
     config_default_saved = Signal(object)  # CarbonDockConfig
     log_message = Signal(str, str)
 
@@ -438,7 +439,28 @@ class PocketBoxStepWidget(QWidget):
                 tools=self._tools,
             )
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "Pocket Detection Failed", str(exc))
+            err_txt = str(exc)
+            low = err_txt.lower()
+            missing_key: str | None = None
+            if any(tok in low for tok in ("not found", "not installed", "no module named")):
+                if backend == "p2rank" or "p2rank" in low or "prank" in low:
+                    missing_key = "p2rank"
+                elif backend == "fpocket" or "fpocket" in low:
+                    missing_key = "fpocket"
+                elif backend == "pykvfinder" or "pykvfinder" in low:
+                    missing_key = "pyKVFinder"
+            if missing_key is not None:
+                msg = QMessageBox(self)
+                msg.setIcon(QMessageBox.Icon.Warning)
+                msg.setWindowTitle("Pocket Backend Not Installed")
+                msg.setText(err_txt)
+                install_btn = msg.addButton("Install Now...", QMessageBox.ButtonRole.AcceptRole)
+                msg.addButton(QMessageBox.StandardButton.Cancel)
+                msg.exec()
+                if msg.clickedButton() is install_btn:
+                    self.install_component_requested.emit(missing_key)
+            else:
+                QMessageBox.warning(self, "Pocket Detection Failed", err_txt)
             return []
         finally:
             QApplication.restoreOverrideCursor()

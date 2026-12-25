@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import shutil
 import threading
@@ -297,14 +298,13 @@ class AD4Engine(DockingEngine):
                     break
                 continue
 
-            for gj in group_jobs:
+            def _run_one_ad4(gj: DockingJob) -> DockingOutcome:
                 gj.output_dir.mkdir(parents=True, exist_ok=True)
                 dlg_path = gj.output_dir / f"{gj.ligand.name}_{gj.receptor.name}_out.dlg"
                 dpf_path = gj.output_dir / f"{gj.ligand.name}_{gj.receptor.name}.dpf"
                 try:
                     if gj.ligand.prepared_pdbqt is None:
                         raise ValueError(f"Ligand '{gj.ligand.name}' has no prepared PDBQT")
-                    # Copy ligand & link/copy generated maps into job output_dir
                     lig_copy = gj.output_dir / gj.ligand.prepared_pdbqt.name
                     if gj.ligand.prepared_pdbqt.resolve() != lig_copy.resolve():
                         shutil.copy2(gj.ligand.prepared_pdbqt, lig_copy)
@@ -350,7 +350,7 @@ class AD4Engine(DockingEngine):
                         score_only=gj.score_only,
                         template_sdf=gj.ligand.prepared_sdf,
                     )
-                    out = DockingOutcome(
+                    return DockingOutcome(
                         ligand_id=gj.ligand.id,
                         receptor_name=gj.receptor.name,
                         ok=True,
@@ -359,18 +359,42 @@ class AD4Engine(DockingEngine):
                         log_path=dlg_path,
                     )
                 except Exception as exc:  # noqa: BLE001
-                    out = DockingOutcome(
+                    return DockingOutcome(
                         ligand_id=gj.ligand.id,
                         receptor_name=gj.receptor.name,
                         ok=False,
                         log_path=dlg_path if dlg_path.exists() else None,
                         error=str(exc),
                     )
-                outcomes.append(out)
-                completed += 1
-                if on_progress is not None:
-                    on_progress(completed, total, out)
-                if not out.ok and not skip_failed:
+
+            eff_workers = max(1, min(int(max_workers), len(group_jobs)))
+            if eff_workers == 1:
+                for gj in group_jobs:
+                    out = _run_one_ad4(gj)
+                    outcomes.append(out)
+                    completed += 1
+                    if on_progress is not None:
+                        on_progress(completed, total, out)
+                    if not out.ok and not skip_failed:
+                        return outcomes
+            else:
+                group_ordered: list[DockingOutcome | None] = [None] * len(group_jobs)
+                lock = threading.Lock()
+                with ThreadPoolExecutor(max_workers=eff_workers) as pool:
+                    futs = {pool.submit(_run_one_ad4, gj): i for i, gj in enumerate(group_jobs)}
+                    for fut in as_completed(futs):
+                        i = futs[fut]
+                        out = fut.result()
+                        group_ordered[i] = out
+                        with lock:
+                            completed += 1
+                            cnt = completed
+                        if on_progress is not None:
+                            on_progress(cnt, total, out)
+                        if not out.ok and not skip_failed:
+                            self.cancel_event.set()
+                outcomes.extend(o for o in group_ordered if o is not None)
+                if not skip_failed and any(not o.ok for o in group_ordered if o is not None):
                     return outcomes
 
         return outcomes

@@ -100,6 +100,7 @@ INSTALLABLE_KEYS: tuple[str, ...] = (
     "posebusters",
     "spyrmsd",
     "dimorphite-dl",
+    "pdbfixer",
     "admet-ai",
     "meeko",
     "plip",
@@ -256,6 +257,22 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
             target_path=tools_dir / "p2rank" / "p2rank_2.4.2" / exe_name,
             description="Standalone ML ligand binding-site predictor plugin (not part of Consensus mode).",
             notes=f"Downloads official rdk/p2rank archive. {java_note}",
+        )
+
+    if key == "pdbfixer":
+        conda = _find_conda_exe() or "conda"
+        prefix = _active_conda_prefix()
+        cmd = [conda, "install", "-y", "-c", "conda-forge", "pdbfixer", "openmm"]
+        if prefix:
+            cmd.extend(["-p", prefix])
+        return InstallPlan(
+            key=key,
+            display_name="PDBFixer + OpenMM (conda-forge)",
+            supported=True,
+            method="conda",
+            command=cmd,
+            description="Optional controlled receptor repair (missing heavy atoms, loops, and protonation).",
+            notes="Uses conda/mamba to install pdbfixer and openmm from conda-forge into the active environment.",
         )
 
     if key == "admet-ai":

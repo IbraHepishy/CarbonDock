@@ -661,7 +661,8 @@ class TestPhase1ACore(unittest.TestCase):
             nested_prank = nested_dir / "prank"
             nested_prank.write_text("#!/bin/sh\n", encoding="utf-8")
             reg_nested = ToolRegistry(extra_search_dirs=[tools_dir])
-            with patch.object(ToolRegistry, "find_executable", return_value=None):
+            with patch("carbondock.core.config.get_default_config_path", return_value=root / "cfg.json"), \
+                 patch.object(ToolRegistry, "find_executable", return_value=None):
                 self.assertEqual(reg_nested.resolve_tool("p2rank"), nested_prank)
 
             # 3) Directory override pointing to p2rank_2.4.2/

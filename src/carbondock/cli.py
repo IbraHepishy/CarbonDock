@@ -36,6 +36,7 @@ from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan, inst
 from carbondock.core.models import LigandItem, LigandStatus, PoseResult, Project, Receptor
 from carbondock.core.paths import KNOWN_TOOLS, ToolRegistry, check_python_dependencies, has_python_vina
 from carbondock.core.project_io import load_project
+from carbondock.core.repro import export_reproducibility_bundle, verify_reproducibility_bundle
 from carbondock.core.runner import TaskRunner, TaskSpec
 from carbondock.core.workflow import run_headless_workflow
 
@@ -416,6 +417,36 @@ def _cmd_detect_pockets(receptor_pdb: Path, ligand: Path | None, backend: str, t
     return 0
 
 
+def _cmd_bundle(project_path: Path, out_zip: Path | None = None) -> int:
+    proj = load_project(project_path)
+    cfg = CarbonDockConfig.load()
+    target = out_zip if out_zip is not None else proj.work_dir / f"{proj.name}.carbondock.zip"
+    saved = export_reproducibility_bundle(proj, target, config=cfg)
+    print(f"Reproducibility bundle saved: {saved}")
+    return 0
+
+
+def _cmd_reproduce(bundle_zip: Path, *, verify_only: bool = True) -> int:
+    result = verify_reproducibility_bundle(bundle_zip)
+    print(f"Bundle: {result['bundle']}")
+    print(f"Verified files: {result['verified_files']}")
+    if result["missing_files"]:
+        print("Missing files:")
+        for f in result["missing_files"]:
+            print(f"  - {f}")
+    if result["hash_mismatches"]:
+        print("SHA-256 mismatches:")
+        for m in result["hash_mismatches"]:
+            print(f"  - {m['file']}: expected={m['expected'][:12]} actual={m['actual'][:12]}")
+    if result["version_diffs"]:
+        print("Environment version differences:")
+        for d in result["version_diffs"]:
+            print(f"  - {d['package']}: recorded={d['recorded']} current={d['current']}")
+    if verify_only:
+        print("Integrity status:", "OK" if result["ok"] else "FAILED")
+    return 0 if result["ok"] else 1
+
+
 def _cmd_install_tool(name: str, *, dry_run: bool = False) -> int:
     plan = build_install_plan(name)
     print(f"Component  : {plan.display_name}")
@@ -517,6 +548,14 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("workflow_json", type=Path, help="Path to workflow JSON spec")
     run_p.add_argument("--prep-only", action="store_true", help="Only prepare inputs and boxes")
 
+    bundle_p = sub.add_parser("bundle", help="Export a verifiable .carbondock.zip reproducibility bundle")
+    bundle_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
+    bundle_p.add_argument("--out", type=Path, default=None, help="Output .carbondock.zip path")
+
+    repro_p = sub.add_parser("reproduce", help="Verify SHA-256 hashes and versions of a .carbondock.zip bundle")
+    repro_p.add_argument("bundle_zip", type=Path, help="Path to .carbondock.zip")
+    repro_p.add_argument("--verify-only", action="store_true", help="Only verify integrity and environment drift")
+
     inst_p = sub.add_parser("install-tool", help="Install an optional engine, Python package, or plugin")
     inst_p.add_argument("name", help=f"Component name ({', '.join(INSTALLABLE_KEYS)})")
     inst_p.add_argument("--dry-run", action="store_true", help="Show install plan without downloading or installing")
@@ -570,6 +609,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_report(args.project_json, out_html=args.out)
     if args.command == "run":
         return _cmd_run(args.workflow_json, prep_only=args.prep_only)
+    if args.command == "bundle":
+        return _cmd_bundle(args.project_path, out_zip=args.out)
+    if args.command == "reproduce":
+        return _cmd_reproduce(args.bundle_zip, verify_only=True)
     if args.command == "install-tool":
         return _cmd_install_tool(args.name, dry_run=args.dry_run)
     parser.print_help()

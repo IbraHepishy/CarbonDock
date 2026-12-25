@@ -114,6 +114,18 @@ CITATIONS: dict[str, CitationEntry] = {
         ),
         url="https://doi.org/10.1002/pro.3280",
     ),
+    "pdbfixer": CitationEntry(
+        key="pdbfixer",
+        name="PDBFixer / OpenMM",
+        short_ref="Eastman et al. (2017)",
+        citation=(
+            "Eastman P, Swails J, Chodera JD, McGibbon RT, Zhao Y, Beauchamp KA, Wang LP, "
+            "Simmonett AC, Harrigan MP, Stern CD, Wiewiora RP, Brooks BR, Pande VS. "
+            "OpenMM 7: Rapid development of high performance algorithms for molecular dynamics. "
+            "PLoS Comput Biol 13(7), e1005659 (2017)."
+        ),
+        url="https://doi.org/10.1371/journal.pcbi.1005659",
+    ),
     "plip": CitationEntry(
         key="plip",
         name="PLIP",
@@ -349,6 +361,7 @@ _DISPLAY_ORDER: tuple[str, ...] = (
     "autodock4",
     "autodock4zn",
     "pdb2pqr",
+    "pdbfixer",
     "rdkit",
     "meeko",
     "obabel",

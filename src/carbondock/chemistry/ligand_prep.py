@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -1249,8 +1250,24 @@ def prepare_ligand(
             item.parent_id = item.id
         if not item.state_label:
             item.state_label = "parent"
-        if not item.inchikey:
-            item.inchikey = compute_inchikey(smiles=item.smiles, mol_path=desc_src)
+        if item.smiles:
+            item.standardized_smiles = item.smiles
+        if not item.state_id:
+            item.state_id = f"{item.effective_parent_id}:{item.state_label}"
+        if not item.conformer_id:
+            item.conformer_id = "conf_01"
+        if not item.atom_map_id:
+            basis = (item.standardized_smiles or item.smiles or "") + "|"
+            if has_prepared_sdf and prepared_sdf.is_file():
+                basis += prepared_sdf.read_text(encoding="utf-8", errors="replace")[:4000]
+            item.atom_map_id = hashlib.sha256(basis.encode("utf-8")).hexdigest()[:16]
+        refreshed_ik = ""
+        if has_prepared_sdf:
+            refreshed_ik = compute_inchikey(mol_path=desc_src)
+        if not refreshed_ik:
+            refreshed_ik = compute_inchikey(smiles=item.smiles, mol_path=desc_src)
+        if refreshed_ik:
+            item.inchikey = refreshed_ik
         item.descriptors = compute_descriptors(
             ligand_path=desc_src,
             smiles=item.smiles,

@@ -33,6 +33,11 @@ from carbondock.chemistry.pdb_fetch import (
     normalize_pdb_code,
     normalize_uniprot_id,
 )
+from carbondock.chemistry.receptor_prep import (
+    has_pdbfixer,
+    inspect_missing_receptor_features,
+    repair_receptor_with_pdbfixer,
+)
 from carbondock.chemistry.structure import HetResidueInfo, StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingBox, DockingMode, Project, Receptor
@@ -47,6 +52,7 @@ class ReceptorStepWidget(QWidget):
 
     receptor_updated = Signal()
     reference_ligand_set = Signal(object)  # Path
+    install_component_requested = Signal(str)
     config_default_saved = Signal(object)  # CarbonDockConfig
     log_message = Signal(str, str)
 
@@ -138,8 +144,12 @@ class ReceptorStepWidget(QWidget):
         self.health_icon_lbl.setStyleSheet("font-weight: 800; font-size: 11pt;")
         self.health_text_lbl = QLabel("Load a Target receptor to inspect chains, cofactors, metals, waters, and structural health.", self.health_banner)
         self.health_text_lbl.setWordWrap(True)
+        self.repair_btn = QPushButton("Repair Missing Atoms (PDBFixer)...", self.health_banner)
+        self.repair_btn.setToolTip("Opt-in repair using optional PDBFixer + OpenMM (never modifies active site silently)")
+        self.repair_btn.clicked.connect(self._repair_target_receptor)
         hb_lay.addWidget(self.health_icon_lbl)
         hb_lay.addWidget(self.health_text_lbl, 1)
+        hb_lay.addWidget(self.repair_btn)
         layout.addWidget(self.health_banner)
 
         # Chains to focus on
@@ -286,6 +296,63 @@ class ReceptorStepWidget(QWidget):
 
         self.offtarget_edit.setText(str(project.offtarget.source_path) if project.offtarget else "")
 
+    def _repair_target_receptor(self) -> None:
+        if self._project is None or self._project.target is None:
+            QMessageBox.warning(self, "No Target", "Load a Target receptor first.")
+            return
+        src = Path(self._project.target.source_path)
+        if not src.is_file():
+            QMessageBox.warning(self, "Missing File", f"Receptor file not found: {src}")
+            return
+        if not has_pdbfixer():
+            msg = QMessageBox(self)
+            msg.setIcon(QMessageBox.Icon.Information)
+            msg.setWindowTitle("PDBFixer Not Installed")
+            msg.setText(
+                "Controlled receptor repair requires optional PDBFixer + OpenMM.\n\n"
+                "Click 'Install Now...' to install via conda-forge, or run manually:\n"
+                "  conda install -c conda-forge pdbfixer openmm"
+            )
+            install_btn = msg.addButton("Install Now...", QMessageBox.ButtonRole.AcceptRole)
+            msg.addButton(QMessageBox.StandardButton.Cancel)
+            msg.exec()
+            if msg.clickedButton() is install_btn:
+                self.install_component_requested.emit("pdbfixer")
+            return
+        diag = inspect_missing_receptor_features(
+            src,
+            site_coords=self._resolve_site_ref_coords() or None,
+            selected_chains=self._chain_filter(),
+        )
+        n_res = len(diag.get("missing_residues") or [])
+        n_atoms = len(diag.get("missing_atoms") or [])
+        n_pocket = len(diag.get("pocket_issues") or [])
+        n_distal = len(diag.get("distal_issues") or [])
+        prox_note = ""
+        if diag.get("site_reference_used"):
+            prox_note = (
+                f"\nProximity to binding site: {n_pocket} near-pocket issue(s), {n_distal} distal issue(s).\n"
+            )
+        reply = QMessageBox.question(
+            self,
+            "Confirm Receptor Repair (PDBFixer)",
+            f"Detected {n_atoms} residue(s) with missing heavy atoms and {n_res} missing residue segment(s).\n"
+            f"{prox_note}\n"
+            "Repairing will write a new copy (_repaired.pdb) and leave the original untouched.\n"
+            "Review active-site residues after repair.\n\nProceed?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        out_pdb = self._project.receptors_dir / f"{self._project.target.name}_repaired.pdb"
+        try:
+            repaired, actions = repair_receptor_with_pdbfixer(src, out_pdb, add_missing_atoms=True)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Repair Failed", str(exc))
+            return
+        self.log_message.emit("success", f"PDBFixer repair complete: {', '.join(actions) or 'no changes needed'}")
+        self.load_receptor_path(repaired, is_offtarget=False)
+
     def _on_offtarget_toggled(self, checked: bool) -> None:
         self.offtarget_label.setVisible(checked)
         self.offtarget_row_w.setVisible(checked)
@@ -410,6 +477,7 @@ class ReceptorStepWidget(QWidget):
         repolish(self.health_banner)
         self.health_icon_lbl.setText("✓")
         self.health_text_lbl.setText("Load a Target receptor to inspect chains, cofactors, metals, waters, and structural health.")
+        self.repair_btn.setText("Repair Missing Atoms (PDBFixer)...")
 
     def _inspect_target(self, pdb_path: Path, *, preserve_existing: bool = False) -> None:
         self._clear_inspection()
@@ -547,32 +615,14 @@ class ReceptorStepWidget(QWidget):
         )
         self._sync_to_receptor()
 
-    def _update_health_and_waters(self) -> None:
-        if self._target_info is None:
-            return
+    def _chain_filter(self) -> list[str] | None:
         chains = self._selected_chain_codes()
         all_chains = list(self._chain_checkboxes.keys())
-        chain_filter = None if (not chains or len(chains) == len(all_chains)) else chains
-        health = self._target_info.inspect_health(chain_filter)
-        if health.warnings:
-            self.health_banner.setProperty("health_banner", True)
-            self.health_banner.setProperty("health_ok", False)
-            self.health_icon_lbl.setText("⚠")
-            self.health_text_lbl.setText("Receptor Health Warnings:\n• " + "\n• ".join(health.warnings))
-        else:
-            self.health_banner.setProperty("health_ok", True)
-            self.health_banner.setProperty("health_banner", False)
-            self.health_icon_lbl.setText("✓")
-            self.health_text_lbl.setText(
-                f"Structure looks clean — no altlocs, chain breaks, or missing backbone atoms detected. "
-                f"({health.water_count} crystallographic water(s) present)"
-            )
-        repolish(self.health_banner)
-        if self._project and self._project.target:
-            self._project.target.health_warnings = list(health.warnings)
+        return None if (not chains or len(chains) == len(all_chains)) else chains
 
-        # Count waters within cutoff of reference or primary co-crystal ligand
-        ref_coords: list[tuple[float, float, float]] = []
+    def _resolve_site_ref_coords(self) -> list[tuple[float, float, float]]:
+        if self._target_info is None:
+            return []
         valid_sels = [h.selection for h in self._ligand_items]
         water_ref_sel = ""
         if self._project and self._project.reference_ligand_selection in valid_sels:
@@ -586,7 +636,61 @@ class ReceptorStepWidget(QWidget):
         elif valid_sels:
             water_ref_sel = valid_sels[0]
         if water_ref_sel:
-            ref_coords = self._target_info.coords_for_selection(water_ref_sel)
+            coords = self._target_info.coords_for_selection(water_ref_sel)
+            if coords:
+                return coords
+        if self._project and self._project.target_box and self._project.target_box.center is not None:
+            return [tuple(self._project.target_box.center)]
+        return []
+
+    def _update_health_and_waters(self) -> None:
+        if self._target_info is None:
+            return
+        chain_filter = self._chain_filter()
+        ref_coords = self._resolve_site_ref_coords()
+        health = self._target_info.inspect_health(chain_filter, site_coords=ref_coords or None)
+
+        if health.repair_recommendation == "recommended":
+            self.health_banner.setProperty("health_banner", True)
+            self.health_banner.setProperty("health_ok", False)
+            self.health_icon_lbl.setText("⚠")
+            self.health_text_lbl.setText(
+                "Receptor Health — Binding-Site Repair Recommended:\n• " + "\n• ".join(health.warnings)
+            )
+            self.repair_btn.setText("Repair Missing Atoms (Recommended)...")
+        elif health.warnings and health.repair_recommendation == "not_needed":
+            self.health_banner.setProperty("health_ok", True)
+            self.health_banner.setProperty("health_banner", False)
+            self.health_icon_lbl.setText("✓")
+            self.health_text_lbl.setText(
+                "Receptor Pocket Clean (Distal Notes Only — Safe to Ignore):\n• " + "\n• ".join(health.warnings)
+            )
+            self.repair_btn.setText("Repair Missing Atoms (PDBFixer)...")
+        elif health.warnings:
+            self.health_banner.setProperty("health_banner", True)
+            self.health_banner.setProperty("health_ok", False)
+            self.health_icon_lbl.setText("⚠")
+            hint = ""
+            if not health.site_reference_used:
+                hint = "\nTip: Select a co-crystal ligand or pocket box to classify proximity to the binding site."
+            self.health_text_lbl.setText(
+                "Receptor Health Warnings:\n• " + "\n• ".join(health.warnings) + hint
+            )
+            self.repair_btn.setText("Repair Missing Atoms (PDBFixer)...")
+        else:
+            self.health_banner.setProperty("health_ok", True)
+            self.health_banner.setProperty("health_banner", False)
+            self.health_icon_lbl.setText("✓")
+            self.health_text_lbl.setText(
+                f"Structure looks clean — no altlocs, chain breaks, or missing atoms detected. "
+                f"({health.water_count} crystallographic water(s) present)"
+            )
+            self.repair_btn.setText("Repair Missing Atoms (PDBFixer)...")
+        repolish(self.health_banner)
+        if self._project and self._project.target:
+            self._project.target.health_warnings = list(health.warnings)
+
+        # Count waters within cutoff of reference or primary co-crystal ligand
         matched = self._target_info.waters_within_distance(
             ref_coords,
             cutoff=self.water_cutoff_spin.value(),

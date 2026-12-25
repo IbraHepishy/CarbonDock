@@ -240,7 +240,7 @@ class ProjectStepWidget(QWidget):
             self,
             "Open CarbonDock Project",
             self.location_edit.text(),
-            "CarbonDock Projects (*.carbondock.json *.json);;All Files (*)",
+            "CarbonDock Projects (*.cdock *.carbondock.json *.json);;All Files (*)",
         )
         if path_str:
             self.open_project_requested.emit(path_str)

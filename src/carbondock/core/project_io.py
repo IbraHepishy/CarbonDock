@@ -160,6 +160,7 @@ def _serialize_pose(pose: PoseResult) -> dict[str, Any]:
         "cnn_vs": pose.cnn_vs,
         "intramol_kcal": pose.intramol_kcal,
         "engine": pose.engine,
+        "audit": dict(pose.audit) if isinstance(pose.audit, dict) else {},
     }
 
 
@@ -182,6 +183,7 @@ def _deserialize_pose(data: dict[str, Any]) -> PoseResult:
         cnn_vs=float(data["cnn_vs"]) if data.get("cnn_vs") is not None else None,
         intramol_kcal=float(data["intramol_kcal"]) if data.get("intramol_kcal") is not None else None,
         engine=str(data.get("engine", "")),
+        audit=dict(data.get("audit") or {}),
     )
 
 
@@ -205,7 +207,11 @@ def _serialize_ligand(lig: LigandItem) -> dict[str, Any]:
         "parent_id": lig.parent_id,
         "inchikey": lig.inchikey,
         "original_smiles": lig.original_smiles,
+        "standardized_smiles": lig.standardized_smiles,
         "state_label": lig.state_label,
+        "state_id": lig.state_id,
+        "conformer_id": lig.conformer_id,
+        "atom_map_id": lig.atom_map_id,
         "descriptors": {
             "heavy_atoms": d.heavy_atoms,
             "radius_of_gyration": d.radius_of_gyration,
@@ -273,7 +279,11 @@ def _deserialize_ligand(data: dict[str, Any]) -> LigandItem:
         parent_id=str(data.get("parent_id", "")),
         inchikey=str(data.get("inchikey", "")),
         original_smiles=str(data.get("original_smiles", "")),
+        standardized_smiles=str(data.get("standardized_smiles", "")),
         state_label=str(data.get("state_label", "")),
+        state_id=str(data.get("state_id", "")),
+        conformer_id=str(data.get("conformer_id", "")),
+        atom_map_id=str(data.get("atom_map_id", "")),
         descriptors=descriptors,
         target_poses=[_deserialize_pose(p) for p in data.get("target_poses", [])],
         offtarget_poses=[_deserialize_pose(p) for p in data.get("offtarget_poses", [])],
@@ -286,11 +296,9 @@ def _deserialize_ligand(data: dict[str, Any]) -> LigandItem:
     )
 
 
-def save_project(project: Project, path: Path | str | None = None) -> Path:
-    """Serialize a Project to project.carbondock.json and return the written path."""
-    target = Path(path) if path is not None else project.manifest_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
+def build_project_payload(project: Project) -> dict[str, Any]:
+    """Serialize a Project into a JSON-compatible dictionary."""
+    return {
         "schema_version": SCHEMA_VERSION,
         "name": project.name,
         "location": str(project.location),
@@ -312,14 +320,10 @@ def save_project(project: Project, path: Path | str | None = None) -> Path:
         "consensus_method": project.consensus_method,
         "step_settings": dict(project.step_settings),
     }
-    target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    return target
 
 
-def load_project(path: Path | str) -> Project:
-    """Load a Project from a project.carbondock.json file."""
-    src = Path(path)
-    data = json.loads(src.read_text(encoding="utf-8"))
+def project_from_payload(data: dict[str, Any]) -> Project:
+    """Deserialize a Project from a dictionary payload."""
     raw_engines = data.get("selected_engines") or []
     selected_engines: list[DockingProgram] = []
     for item in raw_engines:
@@ -350,3 +354,34 @@ def load_project(path: Path | str) -> Project:
         consensus_method=str(data.get("consensus_method", "ecr")),
         step_settings=dict(data.get("step_settings") or {}),
     )
+
+
+def save_project(project: Project, path: Path | str | None = None, *, sync_db: bool = True) -> Path:
+    """Serialize a Project to project.carbondock.json (or .cdock SQLite) and return the path."""
+    target = Path(path) if path is not None else project.manifest_path
+    if target.suffix.lower() == ".cdock":
+        from carbondock.core.project_db import save_project_db
+
+        return save_project_db(project, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = build_project_payload(project)
+    target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    if sync_db and path is None:
+        try:
+            from carbondock.core.project_db import save_project_db
+
+            save_project_db(project, project.db_path)
+        except Exception:  # noqa: BLE001
+            pass
+    return target
+
+
+def load_project(path: Path | str) -> Project:
+    """Load a Project from either a .cdock SQLite store or a project.carbondock.json file."""
+    src = Path(path)
+    if src.suffix.lower() == ".cdock":
+        from carbondock.core.project_db import load_project_db
+
+        return load_project_db(src)
+    data = json.loads(src.read_text(encoding="utf-8"))
+    return project_from_payload(data)

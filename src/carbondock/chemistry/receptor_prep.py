@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
-from typing import Callable
+from typing import Any, Callable
 
 from carbondock.chemistry.structure import (
     METAL_PROPERTIES,
@@ -141,6 +141,109 @@ def _write_clean_receptor_pdb(
     lines.append("END\n")
     out_pdb.write_text("".join(lines), encoding="utf-8")
     return out_pdb
+
+
+def has_pdbfixer() -> bool:
+    """Return True if optional PDBFixer + OpenMM are importable."""
+    import importlib.util
+
+    try:
+        return (
+            importlib.util.find_spec("pdbfixer") is not None
+            and importlib.util.find_spec("openmm") is not None
+        )
+    except (ImportError, ModuleNotFoundError, ValueError):
+        return False
+
+
+def inspect_missing_receptor_features(
+    pdb_path: Path | str,
+    *,
+    site_coords: list[tuple[float, float, float]] | None = None,
+    selected_chains: list[str] | None = None,
+) -> dict[str, Any]:
+    """Inspect missing atoms, chain breaks, altlocs, and non-standard residues (uses PDBFixer if available)."""
+    src = Path(pdb_path)
+    info = StructureInfo(src)
+    health = info.inspect_health(selected_chains, site_coords=site_coords)
+    altloc_warnings = [w for w in health.warnings if "altloc" in w.lower() or "alternate" in w.lower()]
+    chain_break_warnings = [w for w in health.warnings if "break" in w.lower() or "gap" in w.lower()]
+    result: dict[str, Any] = {
+        "pdbfixer_available": has_pdbfixer(),
+        "missing_residues": [],
+        "missing_atoms": [],
+        "nonstandard_residues": [],
+        "altloc_warnings": altloc_warnings,
+        "chain_break_warnings": chain_break_warnings,
+        "missing_sidechain_atoms": list(health.missing_sidechain_atoms),
+        "pocket_issues": list(health.pocket_issues),
+        "distal_issues": list(health.distal_issues),
+        "repair_recommendation": health.repair_recommendation,
+        "site_reference_used": health.site_reference_used,
+    }
+    if not result["pdbfixer_available"] or not src.is_file():
+        return result
+    try:
+        from pdbfixer import PDBFixer  # type: ignore[import-not-found]
+
+        fixer = PDBFixer(filename=str(src))
+        fixer.findMissingResidues()
+        fixer.findNonstandardResidues()
+        fixer.findMissingAtoms()
+        result["missing_residues"] = [
+            {"chain": str(k[0]), "position": int(k[1]), "residues": list(v)}
+            for k, v in (fixer.missingResidues or {}).items()
+        ]
+        result["missing_atoms"] = [
+            f"{res.chain.id}:{res.name}{res.id} ({', '.join(a.name for a in atoms)})"
+            for res, atoms in (fixer.missingAtoms or {}).items()
+        ]
+        result["nonstandard_residues"] = [
+            f"{res.chain.id}:{res.name}{res.id} -> {std}"
+            for res, std in (fixer.nonstandardResidues or [])
+        ]
+    except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
+def repair_receptor_with_pdbfixer(
+    input_pdb: Path | str,
+    output_pdb: Path | str,
+    *,
+    add_missing_atoms: bool = True,
+    replace_nonstandard: bool = False,
+) -> tuple[Path, list[str]]:
+    """Explicit opt-in receptor repair via PDBFixer (never mutates active site silently)."""
+    if not has_pdbfixer():
+        raise RuntimeError(
+            "PDBFixer and OpenMM are not installed. Install with: conda install -c conda-forge pdbfixer openmm"
+        )
+    src = Path(input_pdb)
+    out = Path(output_pdb)
+    if not src.is_file():
+        raise FileNotFoundError(f"Receptor file not found: {src}")
+
+    from openmm.app import PDBFile  # type: ignore[import-not-found]
+    from pdbfixer import PDBFixer  # type: ignore[import-not-found]
+
+    fixer = PDBFixer(filename=str(src))
+    actions: list[str] = []
+    if replace_nonstandard:
+        fixer.findNonstandardResidues()
+        if fixer.nonstandardResidues:
+            actions.append(f"Replaced {len(fixer.nonstandardResidues)} non-standard residue(s)")
+            fixer.replaceNonstandardResidues()
+    if add_missing_atoms:
+        fixer.findMissingResidues()
+        fixer.findMissingAtoms()
+        n_miss = len(fixer.missingAtoms or {})
+        fixer.addMissingAtoms()
+        actions.append(f"Added missing heavy atoms on {n_miss} residue(s)")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as handle:
+        PDBFile.writeFile(fixer.topology, fixer.positions, handle, keepIds=True)
+    return out, actions
 
 
 def prepare_receptor(

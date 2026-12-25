@@ -120,6 +120,39 @@ def _pair_by_element_and_proximity(ref_atoms, pose_atoms) -> list[tuple[Any, Any
     return pairs
 
 
+def _try_spyrmsd(ref_mol: Any, pose_mol: Any) -> float | None:
+    """Compute symmetry-corrected heavy-atom RMSD via optional ``spyrmsd`` if installed."""
+    try:
+        import numpy as np
+        from rdkit import Chem
+        from spyrmsd import rmsd as spy_rmsd  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    try:
+        if ref_mol.GetNumConformers() == 0 or pose_mol.GetNumConformers() == 0:
+            return None
+        ref_coords = np.asarray(ref_mol.GetConformer().GetPositions(), dtype=float)
+        pose_coords = np.asarray(pose_mol.GetConformer().GetPositions(), dtype=float)
+        if ref_coords.shape != pose_coords.shape or ref_coords.shape[0] == 0:
+            return None
+        ref_anum = np.asarray([a.GetAtomicNum() for a in ref_mol.GetAtoms()], dtype=int)
+        pose_anum = np.asarray([a.GetAtomicNum() for a in pose_mol.GetAtoms()], dtype=int)
+        ref_adj = Chem.GetAdjacencyMatrix(ref_mol)
+        pose_adj = Chem.GetAdjacencyMatrix(pose_mol)
+        val = spy_rmsd.symmrmsd(
+            ref_coords,
+            pose_coords,
+            ref_anum,
+            pose_anum,
+            ref_adj,
+            pose_adj,
+            minimize=False,
+        )
+        return float(val)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def compute_heavy_atom_rmsd(reference_path: Path | str, pose_path: Path | str) -> float:
     """Compute heavy-atom RMSD (Angstroms) between a reference ligand and a docked pose."""
     ref_p = Path(reference_path)
@@ -132,6 +165,9 @@ def compute_heavy_atom_rmsd(reference_path: Path | str, pose_path: Path | str) -
     ref_mol = _load_rdkit_heavy(ref_p)
     pose_mol = _load_rdkit_heavy(pose_p)
     if ref_mol is not None and pose_mol is not None:
+        spy_val = _try_spyrmsd(ref_mol, pose_mol)
+        if spy_val is not None:
+            return spy_val
         try:
             from rdkit import RDLogger
             from rdkit.Chem import AllChem, rdMolAlign

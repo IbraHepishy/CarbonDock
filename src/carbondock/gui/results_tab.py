@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -35,10 +37,12 @@ from carbondock.analysis.consensus import (
     compute_efficiency_indices,
 )
 from carbondock.analysis.html_report import export_html_report
+from carbondock.analysis.pose_audit import format_audit_tooltip
 from carbondock.analysis.plip_export import export_series_csv, export_series_xlsx, series_export_prefix
 from carbondock.analysis.plip_models import PLIPReport, parse_plip_xml
 from carbondock.analysis.plip_service import _has_xlsxwriter
 from carbondock.core.citations import export_citations_txt
+from carbondock.core.repro import export_reproducibility_bundle
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import (
     DockingMode,
@@ -58,6 +62,68 @@ from carbondock.gui.sar_panel import SARChartsPanel
 from carbondock.gui.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.table_utils import SortableTableWidgetItem, ki_to_molar
 from carbondock.gui.theme import INTERACTION_COLORS, get_palette, normalize_theme, repolish
+
+
+class _ExportOptionsDialog(QDialog):
+    """Choose which series export files to write (CSV is optional for scripting tools)."""
+
+    def __init__(self, parent: QWidget | None, *, has_xlsx: bool, has_reports: bool) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Export Series Options")
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+
+        intro = QLabel(
+            "Select the formats to export. Plain-text CSV files are optional and mainly intended "
+            "for downstream scripting or cheminformatics tools (R, Python, DataWarrior, KNIME).",
+            self,
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        self.xlsx_cb = QCheckBox(
+            "Excel Workbook (.xlsx — Docking Results, Ligand Properties, IFP, Interactions)",
+            self,
+        )
+        self.xlsx_cb.setChecked(has_xlsx)
+        self.xlsx_cb.setEnabled(has_xlsx)
+        if not has_xlsx:
+            self.xlsx_cb.setToolTip("Requires XlsxWriter (install via Environment -> Python (pip)).")
+
+        self.html_cb = QCheckBox("Interactive HTML Report (.html)", self)
+        self.html_cb.setChecked(True)
+
+        self.svg_cb = QCheckBox("Interaction Fingerprint Heatmap (.svg)", self)
+        self.svg_cb.setChecked(has_reports)
+        self.svg_cb.setEnabled(has_reports)
+        if not has_reports:
+            self.svg_cb.setToolTip("Run PLIP on at least one pose (or Batch PLIP) first.")
+
+        self.cit_cb = QCheckBox("Citations (.txt)", self)
+        self.cit_cb.setChecked(True)
+
+        self.csv_cb = QCheckBox("Plain-text CSV tables (.csv — for R / Python / DataWarrior / KNIME)", self)
+        self.csv_cb.setChecked(False)
+
+        for cb in (self.xlsx_cb, self.html_cb, self.svg_cb, self.cit_cb, self.csv_cb):
+            lay.addWidget(cb)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+
+    def selected_options(self) -> dict[str, bool]:
+        return {
+            "xlsx": self.xlsx_cb.isChecked(),
+            "html": self.html_cb.isChecked(),
+            "svg": self.svg_cb.isChecked(),
+            "citations": self.cit_cb.isChecked(),
+            "csv": self.csv_cb.isChecked(),
+        }
 
 
 class ResultsTab(QWidget):
@@ -101,6 +167,8 @@ class ResultsTab(QWidget):
         self.export_btn.setProperty("variant", "primary")
         self.export_html_btn = QPushButton("HTML Report...", self)
         self.export_html_btn.setToolTip("Export standalone offline interactive HTML report")
+        self.repro_bundle_btn = QPushButton("Repro Bundle...", self)
+        self.repro_bundle_btn.setToolTip("Export verifiable .carbondock.zip reproducibility bundle (SHA-256 + Methods + BibTeX)")
         self.export_cit_btn = QPushButton("Citations...", self)
         self.redock_rmsd_btn = QPushButton("Redock RMSD", self)
         self.pymol_align_btn = QPushButton("Align Ref", self)
@@ -117,6 +185,7 @@ class ResultsTab(QWidget):
         top_bar.addWidget(self.save_btn)
         top_bar.addWidget(self.export_btn)
         top_bar.addWidget(self.export_html_btn)
+        top_bar.addWidget(self.repro_bundle_btn)
         top_bar.addWidget(self.export_cit_btn)
         top_bar.addStretch(1)
         top_bar.addWidget(self.redock_rmsd_btn)
@@ -129,6 +198,9 @@ class ResultsTab(QWidget):
         self.consensus_bar = QHBoxLayout()
         self.consensus_badge = QLabel("Single Engine", self)
         self.consensus_badge.setProperty("pill", "info")
+        self.redock_gate_badge = QLabel("", self)
+        self.redock_gate_badge.setProperty("pill", "neutral")
+        self.redock_gate_badge.hide()
         self.consensus_label = QLabel("Consensus Method:", self)
         self.consensus_method_combo = QComboBox(self)
         for key, label in CONSENSUS_METHODS:
@@ -136,9 +208,10 @@ class ResultsTab(QWidget):
         idx_cm = self.consensus_method_combo.findData(self._config.consensus.method)
         if idx_cm >= 0:
             self.consensus_method_combo.setCurrentIndex(idx_cm)
-        self.consensus_hint = QLabel("Live re-ranking without re-docking • High confidence ≤ 2.0 Å cross-engine RMSD", self)
+        self.consensus_hint = QLabel("Live re-ranking without re-docking • High pose agreement ≤ 2.0 Å cross-engine RMSD", self)
         self.consensus_hint.setProperty("role", "muted")
         self.consensus_bar.addWidget(self.consensus_badge)
+        self.consensus_bar.addWidget(self.redock_gate_badge)
         self.consensus_bar.addWidget(self.consensus_label)
         self.consensus_bar.addWidget(self.consensus_method_combo)
         self.consensus_bar.addWidget(self.consensus_hint, 1)
@@ -184,15 +257,15 @@ class ResultsTab(QWidget):
         pose_top_bar.addStretch(1)
         poses_layout.addLayout(pose_top_bar)
 
-        self.poses_table = QTableWidget(0, 12, self.poses_box)
+        self.poses_table = QTableWidget(0, 13, self.poses_box)
         self.poses_table.setHorizontalHeaderLabels(
             [
                 "Pose", "Affinity (kcal/mol)", "CNN Score", "CNN Aff", "CNN_VS", "Intramol",
-                "Score Ki*", "Unit", "cLE", "RMSD l.b.", "Ref RMSD (A)", "PLIP",
+                "Score Ki*", "Unit", "cLE", "RMSD l.b.", "Ref RMSD (A)", "PLIP", "Audit",
             ]
         )
         p_header = self.poses_table.horizontalHeader()
-        for col in range(12):
+        for col in range(13):
             p_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         p_header.setStretchLastSection(True)
         self.poses_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -278,6 +351,7 @@ class ResultsTab(QWidget):
         self.save_btn.clicked.connect(self._save_project)
         self.export_btn.clicked.connect(self._export_series)
         self.export_html_btn.clicked.connect(self._export_html_report)
+        self.repro_bundle_btn.clicked.connect(self._export_repro_bundle)
         self.export_cit_btn.clicked.connect(self._export_citations)
         self.sar_panel.export_html_requested.connect(self._export_html_report)
         self.redock_rmsd_btn.clicked.connect(self.compute_redock_rmsd_requested.emit)
@@ -498,7 +572,26 @@ class ResultsTab(QWidget):
                 headers.extend(["CNN Score", "CNN Affinity", "CNN_VS"])
                 if has_intramol:
                     headers.append("Intramol")
-        headers.extend(["Score Ki*", "cLE", "cLLE", "cBEI", "cSEI", "QED", "Ref RMSD (A)", "H-Bonds", "Total PLIP", "ΔScore (Off-Tgt)"])
+        headers.extend(["Score Ki*", "cLE", "cLLE", "cBEI", "cSEI", "QED", "Ref RMSD (A)", "H-Bonds", "Total PLIP", "ΔScore (Off-Tgt)", "Pose Audit"])
+
+        # Update Redock Gate pill
+        ref_rmsds = [
+            lig.best_target_pose.ref_rmsd
+            for lig in self._project.ligands
+            if lig.best_target_pose is not None and lig.best_target_pose.ref_rmsd is not None
+        ]
+        if self._project.reference_ligand is not None and ref_rmsds:
+            best_r = min(ref_rmsds)
+            if best_r <= cutoff:
+                self.redock_gate_badge.setText(f"Redock Gate: PASS ({best_r:.2f} Å)")
+                self.redock_gate_badge.setProperty("pill", "ready")
+            else:
+                self.redock_gate_badge.setText(f"Redock Gate: WARN ({best_r:.2f} Å)")
+                self.redock_gate_badge.setProperty("pill", "warn")
+            repolish(self.redock_gate_badge)
+            self.redock_gate_badge.show()
+        else:
+            self.redock_gate_badge.hide()
 
         p = get_palette(self._theme)
         was_sorting = self.ranking_table.isSortingEnabled()
@@ -625,6 +718,17 @@ class ResultsTab(QWidget):
                 if rmsd_sort_val is not None:
                     ref_col = QColor(p["success"]) if rmsd_sort_val <= 2.0 else (QColor(p["warning"]) if rmsd_sort_val <= 3.0 else QColor(p["danger"]))
                 ref_rmsd_col_idx = len(cells) + 6
+                audit_dict = best.audit if (best and isinstance(best.audit, dict)) else {}
+                audit_status = str(audit_dict.get("status", "")) or "-"
+                audit_col = None
+                if audit_status == "Evidence Consistent":
+                    audit_col = QColor(p["success"])
+                elif audit_status == "Review Required":
+                    audit_col = QColor(p["warning"])
+                elif audit_status == "QC Failed":
+                    audit_col = QColor(p["danger"])
+                audit_tooltip = format_audit_tooltip(audit_dict)
+                audit_col_idx = len(cells) + 10
                 cells.extend([
                     (ki_txt, ki_to_molar(best.estimated_ki, best.ki_unit) if best else None, None),
                     (f"{eff['le']:.3f}" if eff["le"] is not None else "-", eff["le"], None),
@@ -636,13 +740,19 @@ class ResultsTab(QWidget):
                     (str(hb_val) if hb_val is not None else "-", hb_val, None),
                     (str(tot_val) if tot_val is not None else "-", tot_val, None),
                     (f"{sel_val:.1f}" if sel_val is not None else "-", sel_val, None),
+                    (audit_status, audit_status if audit_status != "-" else None, audit_col),
                 ])
 
                 for col, (text, sort_val, fg) in enumerate(cells):
                     item = SortableTableWidgetItem(text, sort_value=sort_val)
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    item.setToolTip(rmsd_tooltip if col == ref_rmsd_col_idx else text)
+                    if col == ref_rmsd_col_idx:
+                        item.setToolTip(rmsd_tooltip)
+                    elif col == audit_col_idx:
+                        item.setToolTip(audit_tooltip)
+                    else:
+                        item.setToolTip(text)
                     item.setData(Qt.ItemDataRole.UserRole, lig)
                     if fg is not None:
                         item.setForeground(fg)
@@ -731,6 +841,8 @@ class ResultsTab(QWidget):
             self.poses_table.setRowCount(len(poses))
             for row, pose in enumerate(poses):
                 has_plip = "Yes" if (pose.plip_report_path and Path(pose.plip_report_path).is_file()) else "-"
+                p_audit = pose.audit if isinstance(pose.audit, dict) else {}
+                p_audit_txt = str(p_audit.get("status", "")) or "-"
                 cells: list[tuple[str, object]] = [
                     (str(pose.pose_id), pose.pose_id),
                     (f"{pose.affinity_kcal:.2f}", pose.affinity_kcal),
@@ -747,13 +859,14 @@ class ResultsTab(QWidget):
                     (f"{pose.rmsd_lb:.3f}" if pose.rmsd_lb is not None else "-", pose.rmsd_lb),
                     (f"{pose.ref_rmsd:.3f}" if pose.ref_rmsd is not None else "-", pose.ref_rmsd),
                     (has_plip, 1 if has_plip == "Yes" else 0),
+                    (p_audit_txt, p_audit_txt if p_audit_txt != "-" else None),
                 ]
                 p = get_palette(self._theme)
                 for col, (text, sort_val) in enumerate(cells):
                     item = SortableTableWidgetItem(text, sort_value=sort_val)
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    item.setToolTip(text)
+                    item.setToolTip(format_audit_tooltip(p_audit) if col == 12 else text)
                     item.setData(Qt.ItemDataRole.UserRole, pose)
                     if col == 2 and pose.cnn_score is not None:
                         if pose.cnn_score >= 0.70:
@@ -769,6 +882,13 @@ class ResultsTab(QWidget):
                             item.setForeground(QColor(p["danger"]))
                     elif col == 11 and has_plip == "Yes":
                         item.setForeground(QColor(p["primary"]))
+                    elif col == 12:
+                        if p_audit_txt == "Evidence Consistent":
+                            item.setForeground(QColor(p["success"]))
+                        elif p_audit_txt == "Review Required":
+                            item.setForeground(QColor(p["warning"]))
+                        elif p_audit_txt == "QC Failed":
+                            item.setForeground(QColor(p["danger"]))
                     self.poses_table.setItem(row, col, item)
         finally:
             p_hdr = self.poses_table.horizontalHeader()
@@ -920,12 +1040,37 @@ class ResultsTab(QWidget):
         if self._current_ligand is not None:
             self.open_pymol_consensus_requested.emit(self._current_ligand)
 
+    def _export_repro_bundle(self) -> None:
+        if self._project is None:
+            QMessageBox.warning(self, "No Project", "Open or run a docking project first.")
+            return
+        default_path = str(self._project.work_dir / f"{self._project.name}.carbondock.zip")
+        chosen, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Reproducibility Bundle",
+            default_path,
+            "CarbonDock Repro Bundles (*.carbondock.zip);;Zip Archives (*.zip)",
+        )
+        if not chosen:
+            return
+        try:
+            saved = export_reproducibility_bundle(self._project, chosen, config=self._config)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Export Failed", str(exc))
+            return
+        self.log_message.emit("success", f"Exported reproducibility bundle: {saved}")
+        QMessageBox.information(
+            self,
+            "Reproducibility Bundle Exported",
+            f"Saved verifiable bundle to:\n{saved}\n\nVerify anytime with:\n  carbondock-cli reproduce \"{saved}\" --verify-only",
+        )
+
     def _load_project_dialog(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
             self,
             "Open CarbonDock Project",
             "",
-            "CarbonDock Projects (*.carbondock.json *.json);;All Files (*)",
+            "CarbonDock Projects (*.cdock *.carbondock.json *.json);;All Files (*)",
         )
         if not path_str:
             return
@@ -1010,37 +1155,56 @@ class ResultsTab(QWidget):
     def _export_series(self) -> None:
         if self._project is None:
             return
+        reports = self._collect_all_plip_reports()
+        has_xlsx = _has_xlsxwriter()
+        dlg = _ExportOptionsDialog(self, has_xlsx=has_xlsx, has_reports=bool(reports))
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        opts = dlg.selected_options()
+        if not any(opts.values()):
+            QMessageBox.information(self, "Nothing Selected", "Select at least one export format.")
+            return
         folder = QFileDialog.getExistingDirectory(self, "Select Export Directory", str(self._project.results_dir))
         if not folder:
             return
         out_dir = Path(folder)
-        reports = self._collect_all_plip_reports()
         prefix = series_export_prefix(self._project, reports)
-        summary_csv, ifp_csv = export_series_csv(self._project, reports, out_dir, prefix=prefix)
-        msg = f"Exported:\n- {summary_csv}\n- {ifp_csv}"
-        has_xlsx = _has_xlsxwriter()
-        if has_xlsx:
+        exported: list[str] = []
+        notes: list[str] = []
+
+        if opts["xlsx"] and has_xlsx:
             xlsx = export_series_xlsx(self._project, reports, out_dir / f"{prefix}_summary.xlsx")
-            msg += f"\n- {xlsx}"
-        if reports:
-            svg_path = export_ifp_heatmap_svg(reports, out_dir / f"{prefix}_ifp_heatmap.svg")
-            msg += f"\n- {svg_path}"
-        else:
-            msg += "\nNote: SVG IFP heatmap skipped — run PLIP on at least one pose (or Batch PLIP) first."
-        cit_txt = export_citations_txt(
-            self._project,
-            out_dir / f"{prefix}_citations.txt",
-            reports=reports,
-            include_xlsx=has_xlsx,
-        )
-        msg += f"\n- {cit_txt}"
-        html_path = export_html_report(
-            self._project,
-            out_dir / f"{prefix}_report.html",
-            reports=reports,
-            theme=self._theme,
-        )
-        msg += f"\n- {html_path}"
+            exported.append(str(xlsx))
+        if opts["csv"]:
+            summary_csv, ifp_csv = export_series_csv(self._project, reports, out_dir, prefix=prefix)
+            exported.append(str(summary_csv))
+            exported.append(str(ifp_csv))
+        if opts["svg"]:
+            if reports:
+                svg_path = export_ifp_heatmap_svg(reports, out_dir / f"{prefix}_ifp_heatmap.svg")
+                exported.append(str(svg_path))
+            else:
+                notes.append("SVG IFP heatmap skipped — run PLIP on at least one pose (or Batch PLIP) first.")
+        if opts["citations"]:
+            cit_txt = export_citations_txt(
+                self._project,
+                out_dir / f"{prefix}_citations.txt",
+                reports=reports,
+                include_xlsx=bool(opts["xlsx"] and has_xlsx),
+            )
+            exported.append(str(cit_txt))
+        if opts["html"]:
+            html_path = export_html_report(
+                self._project,
+                out_dir / f"{prefix}_report.html",
+                reports=reports,
+                theme=self._theme,
+            )
+            exported.append(str(html_path))
+
+        msg = "Exported:\n" + "\n".join(f"- {p}" for p in exported) if exported else "No files were exported."
+        if notes:
+            msg += "\n" + "\n".join(f"Note: {n}" for n in notes)
         self.log_message.emit("success", msg)
         QMessageBox.information(self, "Export Complete", msg)
 

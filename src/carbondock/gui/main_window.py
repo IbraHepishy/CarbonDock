@@ -35,6 +35,7 @@ from carbondock import __version__
 from carbondock.analysis.consensus import compute_consensus_ranking
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.analysis.plip_service import PLIPService
+from carbondock.analysis.pose_audit import audit_project_poses
 from carbondock.analysis.pymol_bridge import (
     generate_box_preview_pml,
     generate_consensus_pymol_script,
@@ -47,6 +48,7 @@ from carbondock.chemistry.filters import annotate_tanimoto_vs_reference
 from carbondock.chemistry.ligand_prep import expand_undefined_stereoisomers, prepare_ligand_batch
 from carbondock.chemistry.receptor_prep import prepare_receptor
 from carbondock.chemistry.structure import StructureInfo
+from carbondock.core.cache import DockingCache, compute_docking_cache_key
 from carbondock.core.citations import CitationEntry, format_citations_text, get_citation
 from carbondock.core.config import CarbonDockConfig, VinaConfig
 from carbondock.core.installer import build_install_plan, install_component
@@ -85,7 +87,7 @@ from carbondock.gui.top_header import TopHeaderBar
 from carbondock.gui.workers import FunctionWorker
 
 
-_OPTIONAL_TOOLS = frozenset({"smina", "gnina", "fpocket", "p2rank", "posebusters", "spyrmsd", "dimorphite-dl", "admet-ai", "gemmi"})
+_OPTIONAL_TOOLS = frozenset({"smina", "gnina", "fpocket", "p2rank", "pdbfixer", "posebusters", "spyrmsd", "dimorphite-dl", "admet-ai", "gemmi"})
 _ENGINE_DIR_TAGS: dict[DockingProgram, str] = {
     DockingProgram.VINA: "vina",
     DockingProgram.SMINA: "smina",
@@ -338,6 +340,10 @@ class _EnvironmentTab(QWidget):
         self._config.save()
         self.refresh()
 
+    def install_component_interactive(self, key: str) -> None:
+        """Open the confirmation and progress installer dialog for a component key."""
+        self._install_tool(key)
+
     def _install_tool(self, name: str) -> None:
         plan = build_install_plan(name)
         if not plan.supported:
@@ -563,6 +569,7 @@ class _EnvironmentTab(QWidget):
 
         # Optional plugins
         for plugin_key, mod_probe in (
+            ("pdbfixer", "pdbfixer"),
             ("posebusters", "posebusters"),
             ("spyrmsd", "spyrmsd"),
             ("admet-ai", None),
@@ -575,8 +582,19 @@ class _EnvironmentTab(QWidget):
                 except (ImportError, ModuleNotFoundError, ValueError):
                     spec = None
                 if spec is not None:
-                    available = True
-                    status = "installed"
+                    if plugin_key == "pdbfixer":
+                        try:
+                            om_spec = importlib.util.find_spec("openmm")
+                        except (ImportError, ModuleNotFoundError, ValueError):
+                            om_spec = None
+                        if om_spec is not None:
+                            available = True
+                            status = "installed (with openmm)"
+                        else:
+                            status = "openmm missing — click Install..."
+                    else:
+                        available = True
+                        status = "installed"
             else:
                 configured = self._config.tool_paths.get("admet-ai")
                 if configured and Path(configured).is_file():
@@ -741,6 +759,7 @@ class MainWindow(QMainWindow):
         # Step 3
         self.step3_receptor.receptor_updated.connect(self._on_receptor_updated)
         self.step3_receptor.reference_ligand_set.connect(self._on_reference_ligand_set)
+        self.step3_receptor.install_component_requested.connect(self.env_tab.install_component_interactive)
         self.step3_receptor.config_default_saved.connect(self._on_config_changed)
         self.step3_receptor.log_message.connect(self.activity_log.append_log)
 
@@ -759,6 +778,7 @@ class MainWindow(QMainWindow):
         # Step 6
         self.step6_pocket.boxes_ready.connect(self._on_boxes_ready)
         self.step6_pocket.preview_box_requested.connect(self._preview_box_in_pymol)
+        self.step6_pocket.install_component_requested.connect(self.env_tab.install_component_interactive)
         self.step6_pocket.config_default_saved.connect(self._on_config_changed)
         self.step6_pocket.log_message.connect(self.activity_log.append_log)
 
@@ -1300,15 +1320,22 @@ class MainWindow(QMainWindow):
                 "The following required tool(s) could not be found:\n\n"
                 + "\n".join(f"• {name}" for name in missing)
             )
-            browse_btn = msg.addButton(f"Browse for {missing[0]}...", QMessageBox.ButtonRole.AcceptRole)
+            target_tool = missing[0]
+            plan = build_install_plan(target_tool)
+            install_btn = None
+            if plan.supported:
+                install_btn = msg.addButton("Install Now...", QMessageBox.ButtonRole.AcceptRole)
+            browse_btn = msg.addButton(f"Browse for {target_tool}...", QMessageBox.ButtonRole.ActionRole)
             scan_btn = msg.addButton("Scan Folder...", QMessageBox.ButtonRole.ActionRole)
             cancel_btn = msg.addButton(QMessageBox.StandardButton.Cancel)
             msg.exec()
             clicked = msg.clickedButton()
             if clicked is cancel_btn or clicked is None:
                 return False
-            if clicked is browse_btn:
-                target_tool = missing[0]
+            if install_btn is not None and clicked is install_btn:
+                self.env_tab.install_component_interactive(target_tool)
+                self.step2_engines.refresh_availability(self.tools)
+            elif clicked is browse_btn:
                 file_filter = "AD4Zn parameter file (AD4Zn.dat);;All Files (*)" if target_tool == "AD4Zn.dat" else "All Files (*)"
                 chosen, _ = QFileDialog.getOpenFileName(self, f"Locate {target_tool}", str(Path.home()), file_filter)
                 if chosen:
@@ -1408,6 +1435,7 @@ class MainWindow(QMainWindow):
         self.stepper_rail.set_step_status(6, "running", "Docking...")
         max_workers = self.step7_run.parallel_spin.value()
         skip_failed = self.step7_run.skip_failed_cb.isChecked()
+        use_cache = self.step7_run.use_cache_cb.isChecked()
         auto_plip = self.step7_run.auto_plip_cb.isChecked()
         plip_top_n = self.step7_run.plip_top_n_spin.value()
 
@@ -1417,6 +1445,7 @@ class MainWindow(QMainWindow):
             done_ops = 0
             by_lig = {lig.id: lig for lig in candidates}
             offtarget_name = proj.offtarget.name if proj.offtarget is not None else None
+            cache = DockingCache(proj.db_path) if use_cache else None
 
             for eng in engines:
                 if self._cancel_event.is_set():
@@ -1428,33 +1457,95 @@ class MainWindow(QMainWindow):
                 if eng == DockingProgram.AD4ZN:
                     proj.record_tool("autodock4zn")
 
+                eng_cfg = getattr(engine_impl, "config", None)
+                eng_params: dict[str, Any] = {}
+                if eng_cfg is not None:
+                    for attr in ("scoring", "exhaustiveness", "num_poses", "seed", "ga_num_eval", "ga_run", "rmstol"):
+                        if hasattr(eng_cfg, attr):
+                            eng_params[attr] = getattr(eng_cfg, attr)
+                if eng == DockingProgram.GNINA:
+                    eng_params["cnn_scoring"] = getattr(engine_impl, "cnn_scoring", "")
+                    eng_params["cnn_model"] = getattr(engine_impl, "cnn_model", "")
+
                 jobs: list[DockingJob] = []
+                job_cache_keys: dict[tuple[str, str], str] = {}
                 for lig in candidates:
                     lig.status = LigandStatus.DOCKING
                     lig.engine_statuses[eng_key] = "running"
                     box = self._target_boxes.get(lig.id, proj.target_box)
                     base_out = proj.ligand_results_dir(lig.id) / eng_tag if is_consensus else proj.ligand_results_dir(lig.id)
-                    jobs.append(
-                        DockingJob(
-                            ligand=lig,
-                            receptor=proj.target,
-                            box=box,
-                            output_dir=base_out / "target",
+
+                    tgt_job = DockingJob(
+                        ligand=lig,
+                        receptor=proj.target,
+                        box=box,
+                        output_dir=base_out / "target",
+                        score_only=score_only,
+                    )
+                    tgt_ck = (
+                        compute_docking_cache_key(
+                            proj.target.prepared_pdbqt or proj.target.source_path,
+                            lig.prepared_pdbqt or lig.source_path,
+                            box,
+                            eng_key,
+                            eng_params,
                             score_only=score_only,
                         )
+                        if cache is not None
+                        else ""
                     )
+                    cached_tgt = cache.get(tgt_ck) if (cache is not None and tgt_ck) else None
+                    if cached_tgt is not None:
+                        for cp in cached_tgt:
+                            cp.engine = eng_key
+                        lig.engine_poses[eng_key] = cached_tgt
+                        lig.engine_statuses[eng_key] = "completed"
+                        if not lig.target_poses or eng == engines[0]:
+                            lig.target_poses = cached_tgt
+                        done_ops += 1
+                        self._live_log.emit("info", f"[{ek_lbl}] {lig.id}: [CACHE HIT]" if (ek_lbl := eng_key) else "")
+                        self._batch_progress.emit(done_ops, total_ops, f"[{eng_key}] {lig.id} — CACHE HIT")
+                    else:
+                        jobs.append(tgt_job)
+                        if tgt_ck:
+                            job_cache_keys[(lig.id, proj.target.name)] = tgt_ck
+
                     if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
                         box_b = self._offtarget_boxes.get(lig.id, proj.offtarget_box)
-                        jobs.append(
-                            DockingJob(
-                                ligand=lig,
-                                receptor=proj.offtarget,
-                                box=box_b,
-                                output_dir=base_out / "offtarget",
-                                is_offtarget=True,
+                        off_job = DockingJob(
+                            ligand=lig,
+                            receptor=proj.offtarget,
+                            box=box_b,
+                            output_dir=base_out / "offtarget",
+                            is_offtarget=True,
+                            score_only=False,
+                        )
+                        off_ck = (
+                            compute_docking_cache_key(
+                                proj.offtarget.prepared_pdbqt or proj.offtarget.source_path,
+                                lig.prepared_pdbqt or lig.source_path,
+                                box_b,
+                                eng_key,
+                                eng_params,
                                 score_only=False,
                             )
+                            if cache is not None
+                            else ""
                         )
+                        cached_off = cache.get(off_ck) if (cache is not None and off_ck) else None
+                        if cached_off is not None:
+                            for cp in cached_off:
+                                cp.engine = eng_key
+                            lig.offtarget_engine_poses[eng_key] = cached_off
+                            if not lig.offtarget_poses or eng == engines[0]:
+                                lig.offtarget_poses = cached_off
+                            done_ops += 1
+                            self._live_log.emit("info", f"[{eng_key}] {lig.id} (off-target): [CACHE HIT]")
+                            self._batch_progress.emit(done_ops, total_ops, f"[{eng_key}] {lig.id} (off-target) — CACHE HIT")
+                        else:
+                            jobs.append(off_job)
+                            if off_ck:
+                                job_cache_keys[(lig.id, proj.offtarget.name)] = off_ck
 
                 def _on_prog(_d: int, _t: int, out: DockingOutcome, ek: str = eng_key) -> None:
                     nonlocal done_ops
@@ -1463,11 +1554,15 @@ class MainWindow(QMainWindow):
                     self._live_log.emit("success" if out.ok else "warning", f"[{ek}] {out.ligand_id}: {st_txt}")
                     self._batch_progress.emit(done_ops, total_ops, f"[{ek}] {out.ligand_id} — {st_txt}")
 
-                outcomes = engine_impl.dock_batch(
-                    jobs,
-                    max_workers=max_workers,
-                    skip_failed=skip_failed,
-                    on_progress=_on_prog,
+                outcomes = (
+                    engine_impl.dock_batch(
+                        jobs,
+                        max_workers=max_workers,
+                        skip_failed=skip_failed,
+                        on_progress=_on_prog,
+                    )
+                    if jobs
+                    else []
                 )
 
                 for out in outcomes:
@@ -1478,6 +1573,9 @@ class MainWindow(QMainWindow):
                     if out.ok:
                         for pose in out.poses:
                             pose.engine = eng_key
+                        ck_hit = job_cache_keys.get((out.ligand_id, out.receptor_name))
+                        if cache is not None and ck_hit:
+                            cache.put(ck_hit, out.poses, meta={"engine": eng_key, "ligand_id": out.ligand_id})
                         if is_off:
                             lig.offtarget_engine_poses[eng_key] = out.poses
                             if not lig.offtarget_poses or eng == engines[0]:
@@ -1530,6 +1628,15 @@ class MainWindow(QMainWindow):
                     )
                 except Exception as exc:  # noqa: BLE001
                     self._live_log.emit("warning", f"Post-docking PLIP skipped: {exc}")
+
+            try:
+                audit_project_poses(
+                    proj,
+                    plip_reports=plip_reports,
+                    pose_rmsd_cutoff=self.step2_engines.pose_rmsd_cutoff(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._live_log.emit("warning", f"5-layer Pose Audit skipped: {exc}")
 
             save_project(proj)
             return proj, plip_reports

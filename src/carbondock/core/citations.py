@@ -137,6 +137,28 @@ CITATIONS: dict[str, CitationEntry] = {
         ),
         url="https://doi.org/10.1093/nar/gkab294",
     ),
+    "prolif": CitationEntry(
+        key="prolif",
+        name="ProLIF",
+        short_ref="Bouysset & Fiorucci (2021)",
+        citation=(
+            "Bouysset C, Fiorucci S. "
+            "ProLIF: a library to encode molecular interactions as fingerprints. "
+            "J Cheminform 13, 72 (2021)."
+        ),
+        url="https://doi.org/10.1186/s13321-021-00548-6",
+    ),
+    "3dmol": CitationEntry(
+        key="3dmol",
+        name="3Dmol.js",
+        short_ref="Rego & Koes (2015)",
+        citation=(
+            "Rego N, Koes D. "
+            "3Dmol.js: molecular visualization with WebGL. "
+            "Bioinformatics 31(8), 1322-1324 (2015)."
+        ),
+        url="https://doi.org/10.1093/bioinformatics/btu829",
+    ),
     "pykvfinder": CitationEntry(
         key="pykvfinder",
         name="pyKVFinder",
@@ -339,10 +361,12 @@ _ALIASES: dict[str, str] = {
     "bio": "biopython",
     "biopython": "biopython",
     "pyside6": "pyside6",
+    "pyside6-webengine": "pyside6",
     "pdb2pqr30": "pdb2pqr",
     "prank": "p2rank",
     "dimorphite-dl": "dimorphite_dl",
     "admet-ai": "admet_ai",
+    "3dmol.js": "3dmol",
 }
 
 _PROGRAM_TO_KEYS: dict[DockingProgram, tuple[str, ...]] = {
@@ -375,6 +399,8 @@ _DISPLAY_ORDER: tuple[str, ...] = (
     "gemmi",
     "alphafold",
     "plip",
+    "prolif",
+    "3dmol",
     "pymol",
     "biopython",
     "numpy",

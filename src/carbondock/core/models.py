@@ -318,6 +318,8 @@ class Project:
     selected_engines: list[DockingProgram] = field(default_factory=list)
     consensus_method: str = "ecr"
     step_settings: dict[str, Any] = field(default_factory=dict)
+    parameter_provenance: dict[str, Any] = field(default_factory=dict)
+    autopilot_log: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not isinstance(self.program, DockingProgram):

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+from pathlib import Path
 import sys
 
 from carbondock import __version__
@@ -17,6 +19,14 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+
+    # Point Conda Chromium/QtWebEngine at the host system DBus socket to silence missing var/run/dbus errors.
+    if (
+        sys.platform.startswith("linux")
+        and not os.environ.get("DBUS_SYSTEM_BUS_ADDRESS")
+        and Path("/run/dbus/system_bus_socket").exists()
+    ):
+        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = "unix:path=/run/dbus/system_bus_socket"
 
     from PySide6.QtWidgets import QApplication
     from carbondock.core.config import CarbonDockConfig

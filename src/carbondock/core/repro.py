@@ -89,6 +89,14 @@ def generate_methods_paragraph(project: Project, config: CarbonDockConfig | None
             f"Multi-engine results were combined using the {project.consensus_method.upper()} consensus method, "
             f"with cross-engine heavy-atom pose agreement evaluated at a {cfg.consensus.pose_rmsd_cutoff:.1f} Å RMSD threshold."
         )
+    if project.autopilot_log:
+        titles = [str(item.get("title") or item.get("summary") or "").strip() for item in project.autopilot_log[:4]]
+        titles = [t for t in titles if t]
+        if titles:
+            parts.append(
+                f"Automated protocol rules recorded {len(project.autopilot_log)} decision(s) "
+                f"(including: {'; '.join(titles)})."
+            )
     parts.append(
         "Docked poses were evaluated with CarbonDock's 5-layer Pose Audit (chemical identity, box/steric compatibility, "
         "optional PoseBusters plausibility, MMFF94s conformational strain estimate, and redocking/interaction evidence). "

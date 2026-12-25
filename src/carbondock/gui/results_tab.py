@@ -36,6 +36,7 @@ from carbondock.analysis.consensus import (
     compute_consensus_ranking,
     compute_efficiency_indices,
 )
+from carbondock.analysis.evidence import build_compound_evidence
 from carbondock.analysis.html_report import export_html_report
 from carbondock.analysis.pose_audit import format_audit_tooltip
 from carbondock.analysis.plip_export import export_series_csv, export_series_xlsx, series_export_prefix
@@ -56,12 +57,14 @@ from carbondock.core.models import (
     sort_poses,
 )
 from carbondock.core.project_io import load_project, save_project
+from carbondock.gui.evidence_panel import EvidenceProfileWidget
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.mol_preview import LigandPreviewWidget
 from carbondock.gui.sar_panel import SARChartsPanel
 from carbondock.gui.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.table_utils import SortableTableWidgetItem, ki_to_molar
 from carbondock.gui.theme import INTERACTION_COLORS, get_palette, normalize_theme, repolish
+from carbondock.gui.viewer_3d import Embedded3DViewerWidget
 
 
 class _ExportOptionsDialog(QDialog):
@@ -137,6 +140,7 @@ class ResultsTab(QWidget):
     compute_redock_rmsd_requested = Signal()
     open_pymol_redock_requested = Signal(object, list)  # (LigandItem, list[PoseResult])
     new_docking_requested = Signal()
+    install_component_requested = Signal(str)
     config_default_saved = Signal(object)  # CarbonDockConfig
     log_message = Signal(str, str)
 
@@ -177,6 +181,11 @@ class ResultsTab(QWidget):
         self.pymol_overlay_btn.setToolTip("Overlay top docked poses from all engines in PyMOL")
         self.pymol_btn = QPushButton("PyMOL", self)
         self.pymol_btn.setToolTip("Open selected pose(s) in PyMOL")
+        self.toggle_3d_btn = QPushButton("3D View", self)
+        self.toggle_3d_btn.setCheckable(True)
+        self.toggle_3d_btn.setChecked(True)
+        self.toggle_3d_btn.setToolTip("Show or hide the embedded 3Dmol.js viewer")
+        self.toggle_3d_btn.hide()  # Always visible in Advanced Mode; shown in Basic Autopilot
         self.new_docking_btn = QPushButton("Reset", self)
         self.new_docking_btn.setProperty("variant", "danger")
         self.new_docking_btn.hide()  # Global New / Reset lives in TopHeaderBar
@@ -189,6 +198,7 @@ class ResultsTab(QWidget):
         top_bar.addWidget(self.export_cit_btn)
         top_bar.addStretch(1)
         top_bar.addWidget(self.redock_rmsd_btn)
+        top_bar.addWidget(self.toggle_3d_btn)
         top_bar.addWidget(self.pymol_align_btn)
         top_bar.addWidget(self.pymol_overlay_btn)
         top_bar.addWidget(self.pymol_btn)
@@ -217,12 +227,13 @@ class ResultsTab(QWidget):
         self.consensus_bar.addWidget(self.consensus_hint, 1)
         root.addLayout(self.consensus_bar)
 
-        # Inner Tabs: Ranking/Poses/PLIP & SAR Charts/Analytics
+        # Inner Tabs: Main Workspace (Tables + Always-Visible 3D Viewer) & SAR Charts/Analytics
         self.inner_tabs = QTabWidget(self)
-        self.ranking_page = QWidget(self.inner_tabs)
+        self.main_results_splitter = QSplitter(Qt.Orientation.Horizontal, self.inner_tabs)
+        self.ranking_page = QWidget(self.main_results_splitter)
         rp_lay = QVBoxLayout(self.ranking_page)
-        rp_lay.setContentsMargins(0, 6, 0, 0)
-        rp_lay.setSpacing(8)
+        rp_lay.setContentsMargins(0, 4, 0, 0)
+        rp_lay.setSpacing(6)
 
         # Master Ranking Table + 2D Structure Preview
         rank_box = QGroupBox("Ligand Series Ranking", self.ranking_page)
@@ -234,7 +245,7 @@ class ResultsTab(QWidget):
         self.ranking_table.setAlternatingRowColors(True)
         self.ranking_table.verticalHeader().setVisible(False)
         self.ranking_table.setSortingEnabled(True)
-        self.preview_widget = LigandPreviewWidget(top_splitter, canvas_width=210, canvas_height=145)
+        self.preview_widget = LigandPreviewWidget(top_splitter, canvas_width=200, canvas_height=140)
         top_splitter.addWidget(self.ranking_table)
         top_splitter.addWidget(self.preview_widget)
         top_splitter.setStretchFactor(0, 5)
@@ -242,7 +253,7 @@ class ResultsTab(QWidget):
         rank_layout.addWidget(top_splitter)
         rp_lay.addWidget(rank_box, 2)
 
-        # Lower Splitter: Poses (left) + Embedded PLIP Panel (right)
+        # Lower Splitter: Poses (left) + Tabbed PLIP / 6-Dim Evidence (right)
         splitter = QSplitter(Qt.Orientation.Horizontal, self.ranking_page)
 
         self.poses_box = QGroupBox("Poses for Selected Ligand", splitter)
@@ -274,8 +285,10 @@ class ResultsTab(QWidget):
         self.poses_table.setSortingEnabled(True)
         poses_layout.addWidget(self.poses_table)
 
-        plip_box = QGroupBox("PLIP Protein-Ligand Interactions", splitter)
+        self.detail_tabs = QTabWidget(splitter)
+        plip_box = QWidget(self.detail_tabs)
         plip_layout = QVBoxLayout(plip_box)
+        plip_layout.setContentsMargins(6, 6, 6, 6)
 
         plip_bar = QHBoxLayout()
         plip_bar.addWidget(QLabel("Filter:", plip_box))
@@ -283,12 +296,12 @@ class ResultsTab(QWidget):
         self.plip_filter.addItems(
             ["All", "hbond", "hydrophobic", "pi_stack", "pi_cation", "salt_bridge", "water_bridge", "halogen", "metal"]
         )
-        self.plip_pose_btn = QPushButton("Run PLIP (Selected Pose)", plip_box)
+        self.plip_pose_btn = QPushButton("Run PLIP (Pose)", plip_box)
         self.plip_pose_btn.setProperty("variant", "primary")
         self.plip_batch_spin = QSpinBox(plip_box)
         self.plip_batch_spin.setRange(1, 50)
         self.plip_batch_spin.setValue(max(1, self._config.plip.top_n_poses))
-        self.plip_batch_btn = QPushButton("Batch PLIP (Top N)", plip_box)
+        self.plip_batch_btn = QPushButton("Batch PLIP", plip_box)
         plip_bar.addWidget(self.plip_filter)
         plip_bar.addStretch(1)
         plip_bar.addWidget(self.plip_pose_btn)
@@ -309,7 +322,7 @@ class ResultsTab(QWidget):
             plip_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         plip_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         plip_header.setStretchLastSection(True)
-        for col, width in enumerate((120, 85, 55, 95, 90)):
+        for col, width in enumerate((110, 80, 50, 85, 80)):
             self.plip_table.setColumnWidth(col, width)
         self.plip_table.setWordWrap(False)
         self.plip_table.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -319,14 +332,26 @@ class ResultsTab(QWidget):
         self.plip_table.setSortingEnabled(True)
         plip_layout.addWidget(self.plip_table)
 
+        self.evidence_panel = EvidenceProfileWidget(self.detail_tabs)
+        self.detail_tabs.addTab(plip_box, "PLIP Interactions")
+        self.detail_tabs.addTab(self.evidence_panel, "6-Dim Evidence")
+
         splitter.addWidget(self.poses_box)
-        splitter.addWidget(plip_box)
+        splitter.addWidget(self.detail_tabs)
         splitter.setStretchFactor(0, 5)
-        splitter.setStretchFactor(1, 6)
+        splitter.setStretchFactor(1, 5)
         rp_lay.addWidget(splitter, 3)
 
+        # Right Pane: Always-visible 3Dmol.js viewer in Advanced Mode (toggleable in Basic Autopilot)
+        self.viewer_3d = Embedded3DViewerWidget(self.main_results_splitter)
+        self.viewer_3d.setMinimumWidth(340)
+        self.main_results_splitter.addWidget(self.ranking_page)
+        self.main_results_splitter.addWidget(self.viewer_3d)
+        self.main_results_splitter.setStretchFactor(0, 3)
+        self.main_results_splitter.setStretchFactor(1, 2)
+
         self.sar_panel = SARChartsPanel(self.inner_tabs)
-        self.inner_tabs.addTab(self.ranking_page, "Ranking, Poses && PLIP")
+        self.inner_tabs.addTab(self.main_results_splitter, "Ranking, Poses && 3D View")
         self.inner_tabs.addTab(self.sar_panel, "SAR Charts && Analytics")
         root.addWidget(self.inner_tabs, 1)
 
@@ -342,7 +367,7 @@ class ResultsTab(QWidget):
         sf.addRow(self.plip_xlsx_cb)
         sf.addRow(self.plip_xml_cb)
         sf.addRow(self.plip_pse_cb)
-        sf.addRow("High-Confidence Pose RMSD Cutoff (Å):", self.rmsd_cutoff_spin)
+        sf.addRow("Pose Agreement RMSD Cutoff (Å):", self.rmsd_cutoff_spin)
         self.settings_panel.body_layout.addLayout(sf)
         root.addWidget(self.settings_panel)
 
@@ -365,8 +390,12 @@ class ResultsTab(QWidget):
         self.ranking_table.itemSelectionChanged.connect(self._on_ligand_selected)
         self.poses_table.itemSelectionChanged.connect(self._on_pose_selected)
         self.plip_filter.currentTextChanged.connect(self._refresh_plip_table)
+        self.plip_table.itemSelectionChanged.connect(self._on_plip_row_selected)
         self.plip_pose_btn.clicked.connect(self._emit_run_plip_pose)
         self.plip_batch_btn.clicked.connect(lambda: self.run_plip_batch_requested.emit(self.plip_batch_spin.value()))
+        self.viewer_3d.open_pymol_requested.connect(self._emit_open_pymol)
+        self.viewer_3d.install_component_requested.connect(self.install_component_requested.emit)
+        self.toggle_3d_btn.toggled.connect(self.set_3d_viewer_visible)
         self.settings_panel.save_as_default_requested.connect(self._save_as_default)
         self.settings_panel.reset_to_default_requested.connect(lambda: self.apply_config(self._config))
 
@@ -399,6 +428,8 @@ class ResultsTab(QWidget):
         self.plip_pose_btn.setIcon(svg_icon("flask", color=p["primary_text"], size=14, theme=self._theme))
         self.new_docking_btn.setIcon(svg_icon("reset", color=p["danger"], size=14, theme=self._theme))
         self.preview_widget.set_theme(self._theme)
+        self.viewer_3d.apply_theme(self._theme)
+        self.evidence_panel.apply_theme(self._theme)
         self.sar_panel.apply_theme(self._theme)
         self.settings_panel.apply_theme(self._theme)
         if self._project is not None:
@@ -406,6 +437,19 @@ class ResultsTab(QWidget):
             self.refresh_ranking(select_ligand_id=sel_id)
         if self._current_report is not None:
             self._refresh_plip_table()
+
+    def set_3d_viewer_visible(self, visible: bool) -> None:
+        """Show or hide the right-side 3Dmol.js panel (used by Autopilot mode toggle)."""
+        self.viewer_3d.setVisible(bool(visible))
+        self.toggle_3d_btn.blockSignals(True)
+        self.toggle_3d_btn.setChecked(bool(visible))
+        self.toggle_3d_btn.blockSignals(False)
+
+    def set_3d_toggle_available(self, enabled: bool) -> None:
+        """Keep 3D always visible in Advanced Mode; show toggle button in Basic Autopilot."""
+        self.toggle_3d_btn.setVisible(bool(enabled))
+        if not enabled:
+            self.set_3d_viewer_visible(True)
 
     def set_plip_running(self, running: bool, message: str | None = None) -> None:
         self.plip_pose_btn.setEnabled(not running)
@@ -429,6 +473,8 @@ class ResultsTab(QWidget):
                 self.consensus_method_combo.blockSignals(False)
         else:
             self.preview_widget.clear()
+            self.viewer_3d.clear()
+            self.evidence_panel.clear()
             self.plip_summary_lbl.setText("Select a pose to view or run PLIP analysis.")
         self.refresh_ranking()
 
@@ -796,6 +842,87 @@ class ResultsTab(QWidget):
                 width = max(mins[col], width)
             table.setColumnWidth(col, width)
 
+    def _update_viewer_and_evidence(
+        self,
+        lig: LigandItem | None,
+        pose: PoseResult | None = None,
+        plip_report: PLIPReport | None = None,
+    ) -> None:
+        if lig is None:
+            self.viewer_3d.clear()
+            self.evidence_panel.clear()
+            return
+        active_pose = pose or (self._selected_poses()[0] if self._selected_poses() else lig.best_target_pose)
+        active_rep = plip_report
+        if active_rep is None and active_pose is not None:
+            active_rep = self._reports_cache.get((lig.id, active_pose.pose_id))
+        profile = build_compound_evidence(
+            lig,
+            pose=active_pose,
+            plip_report=active_rep,
+            project=self._project,
+        )
+        self.evidence_panel.set_profile(profile)
+
+        rec_pdb: Path | None = None
+        ref_file: Path | None = None
+        if self._project is not None:
+            if self._project.target is not None:
+                cand = self._project.target.prepared_pdb or self._project.target.source_path
+                if cand and Path(cand).is_file():
+                    rec_pdb = Path(cand)
+            if self._project.reference_ligand and Path(self._project.reference_ligand).is_file():
+                ref_file = Path(self._project.reference_ligand)
+
+        pose_file: Path | None = None
+        if active_pose is not None:
+            for cand in (active_pose.sdf_path, active_pose.pdb_path):
+                if cand and Path(cand).is_file():
+                    pose_file = Path(cand)
+                    break
+
+        consensus_files: list[Path] = []
+        if len(lig.engine_poses) >= 2:
+            for eng_name in lig.engine_poses:
+                ep = lig.best_pose_for_engine(eng_name)
+                if ep is None:
+                    continue
+                for cand in (ep.sdf_path, ep.pdb_path):
+                    if cand and Path(cand).is_file():
+                        if pose_file is None or Path(cand) != pose_file:
+                            consensus_files.append(Path(cand))
+                        break
+
+        title = f"{lig.name} ({lig.id})"
+        if active_pose is not None:
+            title += f" • Pose #{active_pose.pose_id} ({active_pose.affinity_kcal:.2f} kcal/mol)"
+        self.viewer_3d.load_scene(
+            rec_pdb,
+            pose_file,
+            ref_path=ref_file,
+            consensus_poses=consensus_files,
+            title=title,
+        )
+
+    def _on_plip_row_selected(self) -> None:
+        rows = self.plip_table.selectionModel().selectedRows()
+        if not rows:
+            self.viewer_3d.highlight_interaction(None)
+            return
+        cell = self.plip_table.item(rows[0].row(), 0)
+        inter = cell.data(Qt.ItemDataRole.UserRole) if cell is not None else None
+        if inter is None:
+            return
+        self.viewer_3d.highlight_interaction(
+            {
+                "chain": str(getattr(inter, "res_chain", "")),
+                "resi": str(getattr(inter, "res_nr", "")),
+                "resn": str(getattr(inter, "res_type", "")),
+                "kind": str(getattr(inter, "kind", "")),
+                "label": f"{getattr(inter, 'res_type', '')}{getattr(inter, 'res_nr', '')} ({getattr(inter, 'kind', '')})",
+            }
+        )
+
     def _on_ligand_selected(self) -> None:
         rows = self.ranking_table.selectionModel().selectedRows()
         if not rows:
@@ -807,6 +934,7 @@ class ResultsTab(QWidget):
             self.preview_widget.set_ligand(lig)
             self._sync_pose_engine_combo(lig)
             self._populate_poses(self._current_ligand)
+            self._update_viewer_and_evidence(lig)
 
     def _sync_pose_engine_combo(self, lig: LigandItem) -> None:
         prev = self.pose_engine_combo.currentText()
@@ -951,6 +1079,7 @@ class ResultsTab(QWidget):
                 "Click 'Run PLIP (Selected Pose)'."
             )
             self._refresh_plip_table()
+            self._update_viewer_and_evidence(self._current_ligand, pose=pose, plip_report=None)
 
     def _show_plip_report(self, report: PLIPReport) -> None:
         self._current_report = report
@@ -962,6 +1091,13 @@ class ResultsTab(QWidget):
             f"pi-Stack={c['pistacks']} | Salt={c['sbridges']} | Metal={c['metal']}"
         )
         self._refresh_plip_table()
+        if self._current_ligand is not None:
+            poses = self._selected_poses()
+            self._update_viewer_and_evidence(
+                self._current_ligand,
+                pose=poses[0] if poses else None,
+                plip_report=report,
+            )
 
     def _refresh_plip_table(self) -> None:
         if self._current_report is None:
@@ -1006,6 +1142,8 @@ class ResultsTab(QWidget):
                     )
                     if col == 0 and inter.kind in inter_colors:
                         cell.setForeground(QColor(inter_colors[inter.kind]))
+                    if col == 0:
+                        cell.setData(Qt.ItemDataRole.UserRole, inter)
                     cell.setToolTip(text)
                     self.plip_table.setItem(row, col, cell)
         finally:

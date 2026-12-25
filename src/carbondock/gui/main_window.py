@@ -87,7 +87,7 @@ from carbondock.gui.top_header import TopHeaderBar
 from carbondock.gui.workers import FunctionWorker
 
 
-_OPTIONAL_TOOLS = frozenset({"smina", "gnina", "fpocket", "p2rank", "pdbfixer", "posebusters", "spyrmsd", "dimorphite-dl", "admet-ai", "gemmi"})
+_OPTIONAL_TOOLS = frozenset({"smina", "gnina", "fpocket", "p2rank", "pdbfixer", "prolif", "posebusters", "spyrmsd", "dimorphite-dl", "admet-ai", "gemmi", "PySide6-WebEngine"})
 _ENGINE_DIR_TAGS: dict[DockingProgram, str] = {
     DockingProgram.VINA: "vina",
     DockingProgram.SMINA: "smina",
@@ -570,13 +570,23 @@ class _EnvironmentTab(QWidget):
         # Optional plugins
         for plugin_key, mod_probe in (
             ("pdbfixer", "pdbfixer"),
+            ("prolif", "prolif"),
+            ("PySide6-WebEngine", "PySide6.QtWebEngineWidgets"),
             ("posebusters", "posebusters"),
             ("spyrmsd", "spyrmsd"),
             ("admet-ai", None),
         ):
             available = False
             status = "optional — not installed"
-            if mod_probe is not None:
+            if plugin_key == "PySide6-WebEngine":
+                from carbondock.gui.viewer_3d import _load_qwebengineview_cls
+
+                if _load_qwebengineview_cls() is not None:
+                    available = True
+                    status = "installed"
+                else:
+                    status = "optional — unavailable (use Open 3D in Browser or Install...)"
+            elif mod_probe is not None:
                 try:
                     spec = importlib.util.find_spec(mod_probe)
                 except (ImportError, ModuleNotFoundError, ValueError):
@@ -592,6 +602,16 @@ class _EnvironmentTab(QWidget):
                             status = "installed (with openmm)"
                         else:
                             status = "openmm missing — click Install..."
+                    elif plugin_key == "prolif":
+                        try:
+                            mda_spec = importlib.util.find_spec("MDAnalysis")
+                        except (ImportError, ModuleNotFoundError, ValueError):
+                            mda_spec = None
+                        if mda_spec is not None:
+                            available = True
+                            status = "installed (with MDAnalysis)"
+                        else:
+                            status = "MDAnalysis missing — click Install..."
                     else:
                         available = True
                         status = "installed"
@@ -798,6 +818,7 @@ class MainWindow(QMainWindow):
         self.results_tab.compute_redock_rmsd_requested.connect(self._compute_redock_rmsd)
         self.results_tab.open_pymol_redock_requested.connect(self._open_pymol_redock)
         self.results_tab.new_docking_requested.connect(self._reset_for_new_docking)
+        self.results_tab.install_component_requested.connect(self.env_tab.install_component_interactive)
         self.results_tab.config_default_saved.connect(self._on_config_changed)
         self.results_tab.log_message.connect(self.activity_log.append_log)
 

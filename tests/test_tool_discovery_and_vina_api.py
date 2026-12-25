@@ -226,6 +226,7 @@ class ToolDiscoveryAndVinaApiTests(unittest.TestCase):
         yaml_text = construct_yaml.read_text(encoding="utf-8")
         self.assertIn("name: CarbonDock", yaml_text)
         self.assertIn("pyside6>=6.6", yaml_text)
+        self.assertIn("qt6-webengine", yaml_text)
         self.assertIn("rdkit>=2024.3", yaml_text)
         self.assertIn("openbabel>=3.1.1", yaml_text)
         self.assertIn("vina>=1.2.5", yaml_text)

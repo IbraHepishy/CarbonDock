@@ -1,0 +1,297 @@
+"""Six-dimension Compound Evidence Profile synthesizing computational, structural, and experimental evidence."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from carbondock.analysis.plip_models import PLIPReport
+from carbondock.core.models import LigandItem, PoseResult, Project
+
+EVIDENCE_DISCLAIMER = (
+    "Computational evidence profile — docking scores, pose validity, and cross-engine agreement "
+    "are not experimental binding affinities."
+)
+
+
+@dataclass
+class EvidenceDimension:
+    """One audited evidence dimension inside a CompoundEvidenceProfile."""
+
+    key: str
+    title: str
+    category: str  # "Computational" | "Structural" | "Experimental"
+    status: str  # "consistent" | "review" | "failed" | "not_available"
+    summary: str
+    details: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class CompoundEvidenceProfile:
+    """Transparent 6-dimension profile replacing opaque single docking scores."""
+
+    ligand_id: str
+    ligand_name: str
+    headline_status: str  # "Evidence Consistent" | "Review Required" | "QC Failed"
+    dimensions: list[EvidenceDimension] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    disclaimer: str = EVIDENCE_DISCLAIMER
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ligand_id": self.ligand_id,
+            "ligand_name": self.ligand_name,
+            "headline_status": self.headline_status,
+            "dimensions": [d.to_dict() for d in self.dimensions],
+            "reasons": list(self.reasons),
+            "disclaimer": self.disclaimer,
+        }
+
+
+def build_compound_evidence(
+    ligand: LigandItem,
+    *,
+    pose: PoseResult | None = None,
+    plip_report: PLIPReport | None = None,
+    project: Project | None = None,
+    prolif_reconciliation: dict[str, Any] | None = None,
+) -> CompoundEvidenceProfile:
+    """Build the disciplined 6-dimension CompoundEvidenceProfile for a ligand/pose."""
+    active_pose = pose or ligand.best_target_pose
+    audit = active_pose.audit if (active_pose is not None and isinstance(active_pose.audit, dict)) else {}
+    ci = audit.get("chemical_identity") or {}
+    sc = audit.get("structural_compatibility") or {}
+    pp = audit.get("physical_plausibility") or {}
+    cs = audit.get("conformational_strain") or {}
+    bm = audit.get("binding_mode_evidence") or {}
+    cm = ligand.consensus_metrics if isinstance(ligand.consensus_metrics, dict) else {}
+    d = ligand.descriptors
+
+    reasons: list[str] = []
+
+    # 1. Structure & State Quality (Computational)
+    d1_details: list[str] = []
+    if ligand.protonation_backend:
+        d1_details.append(f"Protonation: {ligand.protonation_backend}")
+    if ligand.prep_backend:
+        d1_details.append(f"PDBQT backend: {ligand.prep_backend}")
+    if ligand.inchikey:
+        d1_details.append(f"InChIKey: {ligand.inchikey[:14]}...")
+    if d.unspecified_chiral_centers > 0:
+        d1_details.append(f"{d.unspecified_chiral_centers} undefined chiral center(s)")
+
+    ik_match = ci.get("inchikey_match")
+    if ik_match is False:
+        d1_status = "failed"
+        d1_summary = "InChIKey connectivity mismatch between docked pose and prepared ligand."
+        reasons.append(d1_summary)
+    elif (active_pose is not None and not active_pose.bond_order_preserved) or d.unspecified_chiral_centers > 0:
+        d1_status = "review"
+        parts = []
+        if active_pose is not None and not active_pose.bond_order_preserved:
+            parts.append("bond orders not reconstructed")
+        if d.unspecified_chiral_centers > 0:
+            parts.append(f"{d.unspecified_chiral_centers} undefined stereocenter(s)")
+        d1_summary = "Review needed: " + "; ".join(parts) + "."
+        reasons.append(d1_summary)
+    else:
+        d1_status = "consistent"
+        d1_summary = "Bond orders preserved and chemical identity verified."
+
+    dim_structure = EvidenceDimension(
+        key="structure_state",
+        title="Structure & State Quality",
+        category="Computational",
+        status=d1_status,
+        summary=d1_summary,
+        details=d1_details,
+    )
+
+    # 2. Pose Geometry & Strain (Computational)
+    d2_details: list[str] = []
+    pb_status = str(pp.get("status", "skipped"))
+    strain_val = cs.get("strain_kcal")
+    if sc.get("min_receptor_dist") is not None:
+        d2_details.append(f"Min receptor distance: {sc['min_receptor_dist']} Å")
+    if sc.get("clash_count", 0) or sc.get("severe_clash_count", 0):
+        d2_details.append(f"Contacts < 2.0 Å: {sc.get('clash_count', 0)} (severe < 1.8 Å: {sc.get('severe_clash_count', 0)})")
+    if isinstance(strain_val, (int, float)):
+        d2_details.append(f"MMFF94s strain: {strain_val:.2f} kcal/mol")
+    d2_details.append(f"PoseBusters: {pb_status}")
+
+    if pb_status == "fail" or sc.get("severe_clash_count", 0) >= 5 or sc.get("in_box") is False:
+        d2_status = "failed"
+        d2_summary = "Physical geometry or steric check failed."
+        reasons.append(d2_summary)
+    elif sc.get("clash_count", 0) >= 1 or cs.get("elevated"):
+        d2_status = "review"
+        d2_summary = "Minor receptor clashes or elevated MMFF94s strain detected."
+        reasons.append(d2_summary)
+    elif active_pose is None:
+        d2_status = "not_available"
+        d2_summary = "No docked pose available yet."
+    else:
+        d2_status = "consistent"
+        d2_summary = "No severe clashes and acceptable force-field strain."
+
+    dim_geometry = EvidenceDimension(
+        key="pose_geometry",
+        title="Pose Geometry & Strain",
+        category="Computational",
+        status=d2_status,
+        summary=d2_summary,
+        details=d2_details,
+    )
+
+    # 3. Docking Agreement (Computational)
+    d3_details: list[str] = []
+    agree_rmsd = cm.get("pose_agreement_rmsd")
+    if agree_rmsd is None:
+        agree_rmsd = bm.get("cross_engine_rmsd")
+    is_multi = bool(project.is_consensus) if project is not None else (len(ligand.engine_poses) >= 2)
+    if active_pose is not None:
+        d3_details.append(f"Top score: {active_pose.affinity_kcal:.2f} kcal/mol ({active_pose.engine or 'single'})")
+    if cm.get("rank") is not None:
+        d3_details.append(f"Consensus rank: #{cm['rank']} (score {cm.get('score', '-')})")
+    if isinstance(agree_rmsd, (int, float)):
+        d3_details.append(f"Cross-engine RMSD: {agree_rmsd:.2f} Å")
+
+    if not is_multi:
+        d3_status = "not_available"
+        d3_summary = "Single-engine run — add a 2nd engine for pose agreement."
+    elif isinstance(agree_rmsd, (int, float)) and agree_rmsd <= 2.0:
+        d3_status = "consistent"
+        d3_summary = f"High Pose Agreement ({agree_rmsd:.2f} Å ≤ 2.0 Å across engines)."
+    elif isinstance(agree_rmsd, (int, float)):
+        d3_status = "review"
+        d3_summary = f"Engines diverged ({agree_rmsd:.2f} Å > 2.0 Å cross-engine RMSD)."
+        reasons.append(d3_summary)
+    else:
+        d3_status = "not_available"
+        d3_summary = "Cross-engine pose RMSD not computed yet."
+
+    dim_agreement = EvidenceDimension(
+        key="docking_agreement",
+        title="Docking Agreement",
+        category="Computational",
+        status=d3_status,
+        summary=d3_summary,
+        details=d3_details,
+    )
+
+    # 4. Interaction & Structural Fit (Structural)
+    d4_details: list[str] = []
+    redock_gate = str(bm.get("redock_gate", "not_applicable"))
+    if bm.get("ref_rmsd") is not None:
+        d4_details.append(f"Redock RMSD: {bm['ref_rmsd']:.2f} Å (gate: {redock_gate})")
+    if bm.get("contact_recovery_pct") is not None:
+        d4_details.append(f"Co-crystal contact recovery: {bm['contact_recovery_pct']:.1f}%")
+    if plip_report is not None:
+        counts = plip_report.total_counts()
+        d4_details.append(
+            f"PLIP contacts: {counts['total']} (H-bond {counts['hbonds']}, Hydrophobic {counts['hydrophobics']}, "
+            f"π-Stack {counts['pistacks']}, Salt {counts['sbridges']}, Metal {counts['metal']})"
+        )
+    if prolif_reconciliation is not None:
+        d4_details.append(f"PLIP/ProLIF agreement: {prolif_reconciliation.get('agreement_pct', 0.0):.1f}%")
+
+    if redock_gate == "warn":
+        d4_status = "review"
+        d4_summary = f"Redock Gate warning ({bm.get('ref_rmsd')} Å > 2.0 Å)."
+        reasons.append(d4_summary)
+    elif redock_gate == "pass":
+        d4_status = "consistent"
+        d4_summary = "Redock Gate passed with structural contacts profiled." if plip_report else "Redock Gate passed (≤ 2.0 Å)."
+    elif plip_report is not None and plip_report.total_counts()["total"] > 0:
+        d4_status = "consistent"
+        d4_summary = f"{plip_report.total_counts()['total']} protein–ligand interaction(s) detected."
+    else:
+        d4_status = "not_available"
+        d4_summary = "Run PLIP or redock a co-crystal reference to evaluate contacts."
+
+    dim_interaction = EvidenceDimension(
+        key="interaction_fit",
+        title="Interaction & Structural Fit",
+        category="Structural",
+        status=d4_status,
+        summary=d4_summary,
+        details=d4_details,
+    )
+
+    # 5. ADMET & Applicability (Computational)
+    d5_details: list[str] = []
+    if d.mw is not None:
+        d5_details.append(f"MW: {d.mw:.1f} Da")
+    if d.logp is not None:
+        d5_details.append(f"cLogP: {d.logp:.2f}")
+    if d.qed is not None:
+        d5_details.append(f"QED: {d.qed:.2f}")
+    if d.fsp3 is not None:
+        d5_details.append(f"Fsp3: {d.fsp3:.2f}")
+    if d.lipinski_violations is not None:
+        d5_details.append(f"Lipinski violations: {d.lipinski_violations}")
+    n_pains = len(d.pains_alerts)
+    n_brenk = len(d.brenk_alerts)
+    if n_pains or n_brenk:
+        d5_details.append(f"Alerts: {n_pains} PAINS, {n_brenk} Brenk")
+
+    if n_pains > 0:
+        d5_status = "review"
+        d5_summary = f"{n_pains} PAINS structural alert(s) flagged."
+        reasons.append(d5_summary)
+    elif n_brenk > 0 or (d.lipinski_violations is not None and d.lipinski_violations > 1):
+        d5_status = "review"
+        d5_summary = "MedChem liabilities or Brenk alert(s) require review."
+        reasons.append(d5_summary)
+    elif d.mw is not None or d.qed is not None:
+        d5_status = "consistent"
+        d5_summary = "Clean RDKit drug-likeness profile (local ADMET-AI plugin arrives in Phase 3)."
+    else:
+        d5_status = "not_available"
+        d5_summary = "Compute ligand descriptors during preparation."
+
+    dim_admet = EvidenceDimension(
+        key="admet_applicability",
+        title="ADMET & Applicability",
+        category="Computational",
+        status=d5_status,
+        summary=d5_summary,
+        details=d5_details,
+    )
+
+    # 6. Experimental SAR Support (Experimental)
+    dim_sar = EvidenceDimension(
+        key="experimental_sar",
+        title="Experimental SAR Support",
+        category="Experimental",
+        status="not_available",
+        summary="No experimental assay linked yet.",
+        details=["Assay-aware ChEMBL / BindingDB import arrives in Phase 3."],
+    )
+
+    dims = [dim_structure, dim_geometry, dim_agreement, dim_interaction, dim_admet, dim_sar]
+
+    # Headline status (disciplined 3-state summary)
+    if any(dim.status == "failed" for dim in dims):
+        headline = "QC Failed"
+    elif any(dim.status == "review" for dim in dims):
+        headline = "Review Required"
+    else:
+        headline = "Evidence Consistent"
+
+    # Preserve unique reason ordering
+    dedup_reasons: list[str] = []
+    for r in reasons:
+        if r and r not in dedup_reasons:
+            dedup_reasons.append(r)
+
+    return CompoundEvidenceProfile(
+        ligand_id=ligand.id,
+        ligand_name=ligand.name,
+        headline_status=headline,
+        dimensions=dims,
+        reasons=dedup_reasons,
+    )

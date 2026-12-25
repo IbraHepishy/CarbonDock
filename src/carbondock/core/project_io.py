@@ -319,6 +319,8 @@ def build_project_payload(project: Project) -> dict[str, Any]:
         "selected_engines": [_enum_val(e) for e in project.selected_engines],
         "consensus_method": project.consensus_method,
         "step_settings": dict(project.step_settings),
+        "parameter_provenance": dict(project.parameter_provenance),
+        "autopilot_log": list(project.autopilot_log),
     }
 
 
@@ -353,6 +355,8 @@ def project_from_payload(data: dict[str, Any]) -> Project:
         selected_engines=selected_engines,
         consensus_method=str(data.get("consensus_method", "ecr")),
         step_settings=dict(data.get("step_settings") or {}),
+        parameter_provenance=dict(data.get("parameter_provenance") or {}),
+        autopilot_log=list(data.get("autopilot_log") or []),
     )
 
 

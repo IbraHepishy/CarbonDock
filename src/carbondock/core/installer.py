@@ -82,6 +82,7 @@ _PIP_PACKAGES: dict[str, tuple[str, str, str]] = {
     "dimorphite-dl": ("Dimorphite-DL (pH Protomers)", "dimorphite-dl>=1.3", "Enables physiological pH ligand protonation state enumeration."),
     "meeko": ("Meeko", "meeko>=0.5", "AutoDock/Vina ligand & receptor parameterization with SMILES metadata."),
     "plip": ("PLIP", "plip>=2.3.0", "Protein-Ligand Interaction Profiler."),
+    "prolif": ("ProLIF (Optional IFP)", "prolif>=2.0", "Optional MDAnalysis-backed interaction fingerprinting backend alongside PLIP."),
     "pyKVFinder": ("pyKVFinder", "pyKVFinder>=0.6", "Fast cavity/pocket detection backend."),
     "pdb2pqr": ("PDB2PQR / PROPKA", "pdb2pqr>=3.6", "Protein titration and protonation at target pH."),
     "scipy": ("SciPy", "scipy>=1.11", "Required by Meeko's mk_prepare_receptor for receptor PDBQT generation."),
@@ -104,9 +105,11 @@ INSTALLABLE_KEYS: tuple[str, ...] = (
     "admet-ai",
     "meeko",
     "plip",
+    "prolif",
     "pyKVFinder",
     "pdb2pqr",
     "scipy",
+    "PySide6-WebEngine",
 )
 
 
@@ -123,6 +126,30 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
     plat = platform_name or sys.platform
     tools_dir = get_tools_install_dir()
     plugins_dir = get_plugins_install_dir()
+
+    if key == "PySide6-WebEngine":
+        prefix = _active_conda_prefix()
+        if prefix:
+            conda = _find_conda_exe() or "conda"
+            cmd = [conda, "install", "-y", "-c", "conda-forge", "qt6-webengine", "-p", prefix]
+            return InstallPlan(
+                key=key,
+                display_name="Qt6 WebEngine (conda-forge)",
+                supported=True,
+                method="conda",
+                command=cmd,
+                description="Enables embedded offline 3Dmol.js viewport matching your Conda Qt6 ABI.",
+                notes="Installs conda-forge qt6-webengine into the active Conda environment (avoids system Qt6 ABI mismatches).",
+            )
+        return InstallPlan(
+            key=key,
+            display_name="PySide6 WebEngine",
+            supported=True,
+            method="pip",
+            command=[sys.executable, "-m", "pip", "install", "PySide6-WebEngine>=6.6"],
+            description="Enables embedded offline 3Dmol.js viewer inside the GUI.",
+            notes=f"Installs PySide6-WebEngine>=6.6 into {sys.executable}.",
+        )
 
     if key in _PIP_PACKAGES:
         label, spec, desc = _PIP_PACKAGES[key]

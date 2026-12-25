@@ -12,6 +12,7 @@ Core Dependencies (GPLv3-Compatible Audit)
 - PLIP (GPLv2) — compatible as runtime tool / service
 - pyKVFinder (GPLv3) — directly GPLv3-compatible
 - PyMOL Open-Source (Custom BSD-like / Python license) — external launcher, GPLv3-compatible
+- 3Dmol.js (BSD-3-Clause) — bundled offline in src/carbondock/data/3Dmol-min.js, GPLv3-compatible
 - XlsxWriter (BSD-2-Clause), lxml (BSD-3-Clause), NumPy (BSD-3-Clause), Pandas (BSD-3-Clause), BioPython (Biopython License / BSD-like) — permissive, GPLv3-compatible
 
 Optional External Engines & Planned Plugins (Not Bundled in Base Installer)
@@ -19,7 +20,9 @@ Optional External Engines & Planned Plugins (Not Bundled in Base Installer)
 - Smina (GPLv2) — optional external binary
 - GNINA (GPLv2 / Apache-2.0) — optional external binary
 - fpocket (MIT) — optional external binary
-- PoseBusters (BSD-3-Clause) — permissive, GPLv3-compatible (planned v2.0 core)
-- spyrmsd (MIT) — permissive, GPLv3-compatible (planned v2.0 core)
+- PDBFixer / OpenMM (MIT) — optional receptor repair plugin
+- ProLIF (Apache-2.0) — optional interaction fingerprinting backend (GPLv3-compatible)
+- PoseBusters (BSD-3-Clause) — permissive, GPLv3-compatible (optional plugin)
+- spyrmsd (MIT) — permissive, GPLv3-compatible (optional plugin)
 - P2Rank (MIT) — optional external plugin via ToolRegistry (requires user-provided Java)
 - admet-ai (MIT) — optional isolated plugin environment; NOTE: DrugBank reference statistics distributed separately by ADMET-AI are NOT bundled with CarbonDock default builds due to separate licensing terms.

@@ -1,0 +1,201 @@
+"""Optional ProLIF interaction fingerprinting backend reconciled into CarbonDock's PLIPReport model."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from typing import Any
+
+from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+
+
+PROLIF_TO_CANONICAL_KIND: dict[str, str] = {
+    "HBDonor": "hbond",
+    "HBAcceptor": "hbond",
+    "Hydrophobic": "hydrophobic",
+    "VdWContact": "hydrophobic",
+    "PiStacking": "pi_stack",
+    "FaceToFace": "pi_stack",
+    "EdgeToFace": "pi_stack",
+    "PiCation": "pi_cation",
+    "CationPi": "pi_cation",
+    "Anionic": "salt_bridge",
+    "Cationic": "salt_bridge",
+    "XBAcceptor": "halogen",
+    "XBDonor": "halogen",
+    "MetalAcceptor": "metal",
+    "MetalDonor": "metal",
+}
+
+
+def has_prolif() -> bool:
+    """Return True if optional ProLIF and MDAnalysis packages are importable."""
+    try:
+        return (
+            importlib.util.find_spec("prolif") is not None
+            and importlib.util.find_spec("MDAnalysis") is not None
+        )
+    except (ImportError, ModuleNotFoundError, ValueError):
+        return False
+
+
+def _split_residue_id(raw_res: str) -> tuple[str, str, str]:
+    """Parse ProLIF residue labels such as 'ASP112.A' or 'PHE204' into (res_type, res_nr, chain)."""
+    token = str(raw_res or "").strip()
+    chain = "A"
+    if "." in token:
+        token, chain = token.rsplit(".", 1)
+    elif ":" in token:
+        token, chain = token.rsplit(":", 1)
+    res_type = "".join(ch for ch in token if ch.isalpha()).upper() or "RES"
+    res_nr = "".join(ch for ch in token if ch.isdigit() or ch == "-") or "0"
+    return res_type, res_nr, chain.strip().upper() or "A"
+
+
+def build_report_from_prolif_records(
+    records: list[dict[str, Any]],
+    *,
+    ligand_id: str = "",
+    ligand_name: str = "",
+    receptor_name: str = "",
+    pose_id: int = 1,
+) -> PLIPReport:
+    """Convert normalized ProLIF interaction dicts into a canonical CarbonDock PLIPReport."""
+    interactions: list[InteractionRecord] = []
+    for rec in records:
+        raw_kind = str(rec.get("interaction") or rec.get("prolif_type") or "").strip()
+        canon_kind = PROLIF_TO_CANONICAL_KIND.get(raw_kind, raw_kind.lower() or "hydrophobic")
+        if "res_type" in rec and "res_nr" in rec:
+            res_type = str(rec["res_type"]).upper()
+            res_nr = str(rec["res_nr"])
+            res_chain = str(rec.get("res_chain") or "A").upper()
+        else:
+            res_type, res_nr, res_chain = _split_residue_id(str(rec.get("residue") or ""))
+        dist_raw = rec.get("distance")
+        try:
+            dist = float(dist_raw) if dist_raw is not None else 0.0
+        except (TypeError, ValueError):
+            dist = 0.0
+        angle_raw = rec.get("angle")
+        angle: float | None
+        try:
+            angle = float(angle_raw) if angle_raw is not None else None
+        except (TypeError, ValueError):
+            angle = None
+        interactions.append(
+            InteractionRecord(
+                kind=canon_kind,
+                res_type=res_type,
+                res_nr=res_nr,
+                res_chain=res_chain,
+                distance=dist,
+                angle=angle,
+                detail=f"ProLIF {raw_kind}" if raw_kind else "ProLIF contact",
+                extra={"backend": "prolif", "prolif_type": raw_kind},
+            )
+        )
+    site = BindingSiteProfile(
+        bsid="prolif_1",
+        ligand_name=ligand_name or ligand_id or "LIG",
+        ligand_type="SMALLMOLECULE",
+        chain="Z",
+        position="1",
+        interactions=interactions,
+    )
+    return PLIPReport(
+        ligand_id=ligand_id,
+        ligand_name=ligand_name,
+        receptor_name=receptor_name,
+        pose_id=pose_id,
+        version="prolif",
+        binding_sites=[site],
+    )
+
+
+def analyze_pose_prolif(
+    receptor_pdb: Path | str,
+    ligand_pose_path: Path | str,
+    *,
+    ligand_id: str = "",
+    ligand_name: str = "",
+    receptor_name: str = "",
+    pose_id: int = 1,
+) -> PLIPReport:
+    """Compute standardized protein-ligand interactions using optional ProLIF + MDAnalysis."""
+    if not has_prolif():
+        raise RuntimeError(
+            "Optional ProLIF backend is not installed (requires prolif + MDAnalysis). "
+            "Install it from Environment -> Plugins or run: carbondock-cli install-tool prolif"
+        )
+    import MDAnalysis as mda  # type: ignore[import-not-found]
+    import prolif as plf  # type: ignore[import-not-found]
+    from rdkit import Chem
+
+    rec_path = Path(receptor_pdb)
+    lig_path = Path(ligand_pose_path)
+    if not rec_path.is_file():
+        raise FileNotFoundError(f"Receptor file not found: {rec_path}")
+    if not lig_path.is_file():
+        raise FileNotFoundError(f"Ligand pose file not found: {lig_path}")
+
+    u = mda.Universe(str(rec_path))
+    prot = plf.Molecule.from_mda(u)
+
+    ext = lig_path.suffix.lower()
+    if ext in {".sdf", ".sd", ".mol"}:
+        rd_mol = Chem.MolFromMolFile(str(lig_path), removeHs=False)
+    elif ext == ".mol2":
+        rd_mol = Chem.MolFromMol2File(str(lig_path), removeHs=False)
+    else:
+        rd_mol = Chem.MolFromPDBFile(str(lig_path), removeHs=False)
+    if rd_mol is None:
+        raise ValueError(f"RDKit could not parse ligand pose for ProLIF: {lig_path}")
+    lig_mol = plf.Molecule.from_rdkit(rd_mol)
+
+    fp = plf.Fingerprint()
+    fp.run_from_iterable([lig_mol], prot)
+    df = fp.to_dataframe()
+    records: list[dict[str, Any]] = []
+    if len(df) > 0:
+        row = df.iloc[0]
+        for col, present in row.items():
+            if not bool(present):
+                continue
+            if isinstance(col, tuple) and len(col) >= 3:
+                _lig_lbl, prot_lbl, inter_name = col[0], col[1], col[2]
+                records.append({"residue": str(prot_lbl), "interaction": str(inter_name), "distance": 0.0})
+    return build_report_from_prolif_records(
+        records,
+        ligand_id=ligand_id,
+        ligand_name=ligand_name,
+        receptor_name=receptor_name or rec_path.stem,
+        pose_id=pose_id,
+    )
+
+
+def _contact_keys(report: PLIPReport) -> set[tuple[str, str, str]]:
+    keys: set[tuple[str, str, str]] = set()
+    for inter in report.all_interactions():
+        keys.add((inter.kind.strip().lower(), inter.res_chain.strip().upper(), str(inter.res_nr).strip()))
+    return keys
+
+
+def reconcile_interactions(plip_report: PLIPReport, prolif_report: PLIPReport) -> dict[str, Any]:
+    """Compare PLIP and ProLIF contacts using canonical (kind, chain, res_nr) keys."""
+    plip_keys = _contact_keys(plip_report)
+    prolif_keys = _contact_keys(prolif_report)
+    agreed = sorted(plip_keys & prolif_keys)
+    plip_only = sorted(plip_keys - prolif_keys)
+    prolif_only = sorted(prolif_keys - plip_keys)
+    union_n = len(plip_keys | prolif_keys)
+    agreement_pct = round(100.0 * len(agreed) / float(union_n), 1) if union_n else 100.0
+    return {
+        "agreed": [f"{c}:{r}:{k}" for k, c, r in agreed],
+        "plip_only": [f"{c}:{r}:{k}" for k, c, r in plip_only],
+        "prolif_only": [f"{c}:{r}:{k}" for k, c, r in prolif_only],
+        "agreement_pct": agreement_pct,
+        "note": (
+            "PLIP and ProLIF use distinct geometric angle/distance cutoffs; minor differences "
+            "(especially for hydrophobic vs VdW contacts) are expected."
+        ),
+    }

@@ -9,6 +9,7 @@ channels:
 dependencies:
   - python=3.11
   - pyside6>=6.6
+  - qt6-webengine
   - biopython>=1.83
   - rdkit>=2024.3
   - gemmi>=0.6

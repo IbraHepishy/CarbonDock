@@ -5,10 +5,13 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 import importlib.util
+import json
 import math
+import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -107,6 +110,191 @@ def _coords_stats(coords: list[tuple[float, float, float]], pad: float = 1.0) ->
     return (round(cx, 3), round(cy, 3), round(cz, 3)), (round(dx, 2), round(dy, 2), round(dz, 2))
 
 
+_PYKVFINDER_SUBPROCESS_SCRIPT = r"""
+import json, math, sys
+import pyKVFinder
+
+pdb_path = sys.argv[1]
+step = float(sys.argv[2])
+probe_in = float(sys.argv[3])
+probe_out = float(sys.argv[4])
+volume_cutoff = float(sys.argv[5])
+max_pockets = int(sys.argv[6])
+
+results = pyKVFinder.run_workflow(
+    pdb_path,
+    step=step,
+    probe_in=probe_in,
+    probe_out=probe_out,
+    volume_cutoff=volume_cutoff,
+    include_depth=True,
+    include_hydropathy=True,
+    nthreads=1,
+)
+volumes = dict(getattr(results, "volume", {}) or {}) if results is not None else {}
+if not volumes:
+    print("[]")
+    raise SystemExit(0)
+
+areas = dict(getattr(results, "area", {}) or {})
+avg_depths = dict(getattr(results, "avg_depth", {}) or {})
+max_depths = dict(getattr(results, "max_depth", {}) or {})
+hydropathy = dict(getattr(results, "avg_hydropathy", {}) or {})
+raw_residues = dict(getattr(results, "residues", {}) or {})
+cavities = getattr(results, "cavities", None)
+vertices = getattr(results, "vertices", None)
+
+def unit(v, fallback):
+    n = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    return fallback if n < 1e-8 else (v[0] / n, v[1] / n, v[2] / n)
+
+origin = (0.0, 0.0, 0.0)
+ux, uy, uz = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+if vertices is not None and len(vertices) >= 4:
+    p1 = tuple(float(x) for x in vertices[0])
+    p2 = tuple(float(x) for x in vertices[1])
+    p3 = tuple(float(x) for x in vertices[2])
+    p4 = tuple(float(x) for x in vertices[3])
+    origin = p1
+    ux = unit((p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]), (1.0, 0.0, 0.0))
+    uy = unit((p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]), (0.0, 1.0, 0.0))
+    uz = unit((p4[0] - p1[0], p4[1] - p1[1], p4[2] - p1[2]), (0.0, 0.0, 1.0))
+
+def iter_idx(cav, target):
+    try:
+        import numpy as np
+        arr = np.asarray(cav)
+        if arr.ndim == 3:
+            ii, jj, kk = np.where(arr == target)
+            return [(int(a), int(b), int(c)) for a, b, c in zip(ii, jj, kk)]
+    except Exception:
+        pass
+    out = []
+    for i, plane in enumerate(cav):
+        for j, row in enumerate(plane):
+            for k, val in enumerate(row):
+                if int(val) == target:
+                    out.append((i, j, k))
+    return out
+
+out = []
+for idx, key in enumerate(sorted(volumes.keys())):
+    label = idx + 2
+    coords = []
+    if cavities is not None:
+        for i, j, k in iter_idx(cavities, label):
+            coords.append((
+                origin[0] + step * (i * ux[0] + j * uy[0] + k * uz[0]),
+                origin[1] + step * (i * ux[1] + j * uy[1] + k * uz[1]),
+                origin[2] + step * (i * ux[2] + j * uy[2] + k * uz[2]),
+            ))
+    res_list = []
+    seen = set()
+    for entry in raw_residues.get(key, []):
+        if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+            ch = str(entry[1]).strip() or "_"
+            lbl = f"{ch}:{str(entry[2]).strip()}:{str(entry[0]).strip()}"
+        else:
+            lbl = str(entry)
+        if lbl not in seen:
+            seen.add(lbl)
+            res_list.append(lbl)
+    if coords:
+        n = float(len(coords))
+        xs = [p[0] for p in coords]
+        ys = [p[1] for p in coords]
+        zs = [p[2] for p in coords]
+        center = [round(sum(xs) / n, 3), round(sum(ys) / n, 3), round(sum(zs) / n, 3)]
+        dims = [round(max(4.0, (max(xs) - min(xs)) + step), 2), round(max(4.0, (max(ys) - min(ys)) + step), 2), round(max(4.0, (max(zs) - min(zs)) + step), 2)]
+    else:
+        center = [0.0, 0.0, 0.0]
+        dims = [18.0, 18.0, 18.0]
+    out.append({
+        "pocket_id": key,
+        "center": center,
+        "dimensions": dims,
+        "volume": float(volumes[key]),
+        "area": float(areas[key]) if key in areas else None,
+        "avg_depth": float(avg_depths[key]) if key in avg_depths else None,
+        "max_depth": float(max_depths[key]) if key in max_depths else None,
+        "hydropathy": float(hydropathy[key]) if key in hydropathy else None,
+        "residues": res_list,
+    })
+
+out.sort(key=lambda p: p["volume"], reverse=True)
+print(json.dumps(out[:max_pockets]))
+"""
+
+
+def _is_mocked_pykvfinder() -> bool:
+    mod = sys.modules.get("pyKVFinder")
+    if mod is None:
+        return False
+    mod_file = getattr(mod, "__file__", None)
+    return not mod_file
+
+
+def _run_pykvfinder_in_subprocess(
+    pdb_file: Path,
+    *,
+    step: float = 0.6,
+    probe_in: float = 1.4,
+    probe_out: float = 4.0,
+    volume_cutoff: float = 50.0,
+    max_pockets: int = 10,
+) -> list[PocketInfo]:
+    """Run pyKVFinder in an isolated interpreter to avoid macOS OpenMP runtime conflicts."""
+    env = {
+        **os.environ,
+        "OMP_NUM_THREADS": "1",
+        "KMP_DUPLICATE_LIB_OK": "TRUE",
+    }
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _PYKVFINDER_SUBPROCESS_SCRIPT,
+            str(pdb_file),
+            str(step),
+            str(probe_in),
+            str(probe_out),
+            str(volume_cutoff),
+            str(max_pockets),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        msg = detail[-1] if detail else f"exit code {proc.returncode}"
+        raise RuntimeError(f"pyKVFinder subprocess failed (exit {proc.returncode}): {msg}")
+
+    stdout_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    if not stdout_lines:
+        return []
+    raw_list = json.loads(stdout_lines[-1])
+    pockets: list[PocketInfo] = []
+    for rank, item in enumerate(raw_list, start=1):
+        pockets.append(
+            PocketInfo(
+                pocket_id=str(item["pocket_id"]),
+                rank=rank,
+                backend="pyKVFinder",
+                center=(float(item["center"][0]), float(item["center"][1]), float(item["center"][2])),
+                dimensions=(float(item["dimensions"][0]), float(item["dimensions"][1]), float(item["dimensions"][2])),
+                volume=float(item["volume"]),
+                area=item.get("area"),
+                avg_depth=item.get("avg_depth"),
+                max_depth=item.get("max_depth"),
+                hydropathy=item.get("hydropathy"),
+                residues=[str(r) for r in item.get("residues", [])],
+            )
+        )
+    return pockets
+
+
 def detect_pockets_pykvfinder(
     pdb_path: Path | str,
     step: float = 0.6,
@@ -116,6 +304,30 @@ def detect_pockets_pykvfinder(
     max_pockets: int = 10,
 ) -> list[PocketInfo]:
     """Detect and characterize cavities using ``pyKVFinder.run_workflow``."""
+    src = Path(pdb_path)
+    if sys.platform == "darwin" and not _is_mocked_pykvfinder():
+        if src.suffix.lower() == ".pdbqt":
+            info = StructureInfo(src)
+            with tempfile.TemporaryDirectory(prefix="carbondock_kvf_") as tmp:
+                tmp_pdb = Path(tmp) / f"{src.stem}.pdb"
+                tmp_pdb.write_text("".join(a.format_pdb_line() for a in info.atoms) + "END\n", encoding="utf-8")
+                return _run_pykvfinder_in_subprocess(
+                    tmp_pdb,
+                    step=step,
+                    probe_in=probe_in,
+                    probe_out=probe_out,
+                    volume_cutoff=volume_cutoff,
+                    max_pockets=max_pockets,
+                )
+        return _run_pykvfinder_in_subprocess(
+            src,
+            step=step,
+            probe_in=probe_in,
+            probe_out=probe_out,
+            volume_cutoff=volume_cutoff,
+            max_pockets=max_pockets,
+        )
+
     import pyKVFinder  # type: ignore[import-not-found]
 
     src = Path(pdb_path)

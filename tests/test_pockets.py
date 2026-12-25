@@ -209,6 +209,29 @@ class PocketDetectionTests(unittest.TestCase):
             rc = cli_main(["detect-pockets", str(tut_4uwh), "--backend", "builtin", "--top", "3"])
             self.assertEqual(rc, 0)
 
+    def test_pykvfinder_subprocess_helper_and_crash_fallback(self) -> None:
+        from carbondock.chemistry.pockets import _run_pykvfinder_in_subprocess, detect_and_rank_pockets, has_pykvfinder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb_path = Path(tmp) / "hollow_sphere.pdb"
+            _write_hollow_sphere_pdb(pdb_path)
+
+            tut_4uwh = REPO_ROOT / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb"
+            if has_pykvfinder() and tut_4uwh.is_file():
+                pockets = _run_pykvfinder_in_subprocess(tut_4uwh, step=0.6, volume_cutoff=50.0, max_pockets=5)
+                self.assertGreaterEqual(len(pockets), 1)
+                self.assertEqual(pockets[0].backend, "pyKVFinder")
+                self.assertGreater(pockets[0].volume, 50.0)
+                self.assertGreater(len(pockets[0].residues), 0)
+
+            with patch(
+                "carbondock.chemistry.pockets.detect_pockets_pykvfinder",
+                side_effect=RuntimeError("pyKVFinder subprocess aborted (exit -6)"),
+            ):
+                fallback = detect_and_rank_pockets(pdb_path, backend="auto")
+            self.assertGreaterEqual(len(fallback), 1)
+            self.assertIn(fallback[0].backend, {"fpocket", "builtin"})
+
 
 if __name__ == "__main__":
     unittest.main()

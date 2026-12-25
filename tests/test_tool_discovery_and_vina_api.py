@@ -239,6 +239,7 @@ class ToolDiscoveryAndVinaApiTests(unittest.TestCase):
         bat_text = post_bat.read_text(encoding="utf-8")
         for script_text in (sh_text, bat_text):
             self.assertIn("meeko>=0.5", script_text)
+            self.assertIn("dimorphite-dl>=1.3", script_text)
             self.assertIn("pdb2pqr>=3.6", script_text)
             self.assertIn("pyKVFinder>=0.6", script_text)
             self.assertIn("plip>=2.3.0", script_text)
@@ -247,7 +248,7 @@ class ToolDiscoveryAndVinaApiTests(unittest.TestCase):
         wf_text = workflow_yml.read_text(encoding="utf-8")
         self.assertIn("ubuntu-latest", wf_text)
         self.assertIn("windows-latest", wf_text)
-        self.assertIn("macos-latest", wf_text)
+        self.assertTrue("macos-15" in wf_text or "macos-latest" in wf_text)
         self.assertIn("packaging/build_constructor.py", wf_text)
 
         cmd = build_constructor_command(recipe_dir=recipe_dir, output_dir=REPO_ROOT / "dist" / "installers")

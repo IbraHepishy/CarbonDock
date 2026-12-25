@@ -1,0 +1,81 @@
+"""Shared pytest configuration, fixtures, and automatic test markers for CarbonDock."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+# Always run Qt tests headless in pytest unless the caller explicitly overrides QT_QPA_PLATFORM.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+_INTEGRATION_KEYWORDS: tuple[str, ...] = (
+    "prepare_ligand_batch",
+    "standardize_salt",
+    "prepare_pdb_receptor",
+    "prepare_zinc_receptor",
+    "curation_and_health",
+    "headless_workflow",
+    "cli_inspect_and_prep",
+    "plip_service",
+    "auto_detect",
+    "subprocess_helper",
+    "bond_order_preserved",
+)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Auto-classify tests into gui, integration, or unit when not explicitly marked."""
+    explicit_markers = {"unit", "gui", "integration", "benchmark"}
+    for item in items:
+        existing = {m.name for m in item.iter_markers()}
+        if existing & explicit_markers:
+            continue
+        node = item.nodeid.lower()
+        if "test_gui.py" in node:
+            item.add_marker(pytest.mark.gui)
+        elif any(kw in node for kw in _INTEGRATION_KEYWORDS):
+            item.add_marker(pytest.mark.integration)
+        else:
+            item.add_marker(pytest.mark.unit)
+
+
+@pytest.fixture(scope="session")
+def repo_root() -> Path:
+    """Return the CarbonDock repository root path."""
+    return Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="session")
+def sample_4uwh_pdb(repo_root: Path) -> Path:
+    """Return the tutorial 4uwh.pdb path (skipping if missing)."""
+    pdb_path = repo_root / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb"
+    if not pdb_path.is_file():
+        pytest.skip(f"Tutorial fixture not found: {pdb_path}")
+    return pdb_path
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    """Provide a shared offscreen QApplication instance (skips if PySide6 unavailable)."""
+    PySide6 = pytest.importorskip("PySide6")  # noqa: F841
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture()
+def temp_project(tmp_path: Path):
+    """Create a fresh initialized CarbonDock Project inside pytest's tmp_path."""
+    from carbondock.core.models import DockingProgram, Project
+    from carbondock.core.project_io import create_project_dirs
+
+    proj = Project(
+        name="PytestProject",
+        location=tmp_path,
+        program=DockingProgram.VINA,
+    )
+    create_project_dirs(proj, rename_existing=False)
+    return proj

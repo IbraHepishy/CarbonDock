@@ -82,6 +82,7 @@ carbondock = ["data/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "-ra"
 markers = [
     "unit: fast unit tests",
     "gui: offscreen PySide6 GUI tests",

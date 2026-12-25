@@ -172,13 +172,18 @@ def annotate_poses_with_ref_rmsd(
     poses: list[PoseResult],
     reference_path: Path | str,
 ) -> list[PoseResult]:
-    """Populate PoseResult.ref_rmsd for every pose with an existing pdb_path."""
+    """Populate PoseResult.ref_rmsd, preferring bond-order-exact SDF over PDB."""
     ref_p = Path(reference_path)
     for pose in poses:
         pose.ref_rmsd = None
-        if pose.pdb_path is not None and Path(pose.pdb_path).is_file():
+        pose_file: Path | None = None
+        if pose.sdf_path is not None and Path(pose.sdf_path).is_file():
+            pose_file = Path(pose.sdf_path)
+        elif pose.pdb_path is not None and Path(pose.pdb_path).is_file():
+            pose_file = Path(pose.pdb_path)
+        if pose_file is not None:
             try:
-                pose.ref_rmsd = round(compute_heavy_atom_rmsd(ref_p, pose.pdb_path), 4)
+                pose.ref_rmsd = round(compute_heavy_atom_rmsd(ref_p, pose_file), 4)
             except Exception:  # noqa: BLE001
                 pose.ref_rmsd = None
     return poses

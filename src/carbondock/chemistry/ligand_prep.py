@@ -11,6 +11,7 @@ import shutil
 from typing import Callable
 
 from carbondock.chemistry.filters import compute_descriptors, perceive_smiles
+from carbondock.chemistry.pose_reconstruct import compute_inchikey
 from carbondock.chemistry.structure import (
     STANDARD_AA,
     StructureInfo,
@@ -410,7 +411,17 @@ def ingest_ligands(
                 lig_dir.mkdir(parents=True, exist_ok=True)
                 dest = lig_dir / f"{name}.sdf"
                 dest.write_text(block, encoding="utf-8")
-                items.append(LigandItem(id=lig_id, name=name, source_path=dest, format="sdf"))
+                items.append(
+                    LigandItem(
+                        id=lig_id,
+                        name=name,
+                        source_path=dest,
+                        format="sdf",
+                        parent_id=lig_id,
+                        inchikey=compute_inchikey(mol_path=dest),
+                        state_label="parent",
+                    )
+                )
 
         elif ext == ".mol2":
             blocks = _split_mol2(src)
@@ -426,7 +437,17 @@ def ingest_ligands(
                 lig_dir.mkdir(parents=True, exist_ok=True)
                 dest = lig_dir / f"{name}.mol2"
                 shutil.copy2(src, dest)
-                items.append(LigandItem(id=lig_id, name=name, source_path=dest, format="mol2"))
+                items.append(
+                    LigandItem(
+                        id=lig_id,
+                        name=name,
+                        source_path=dest,
+                        format="mol2",
+                        parent_id=lig_id,
+                        inchikey=compute_inchikey(mol_path=dest),
+                        state_label="parent",
+                    )
+                )
             else:
                 for raw_name, block in blocks:
                     if validate_ligands:
@@ -440,7 +461,17 @@ def ingest_ligands(
                     lig_dir.mkdir(parents=True, exist_ok=True)
                     dest = lig_dir / f"{name}.mol2"
                     dest.write_text(block, encoding="utf-8")
-                    items.append(LigandItem(id=lig_id, name=name, source_path=dest, format="mol2"))
+                    items.append(
+                        LigandItem(
+                            id=lig_id,
+                            name=name,
+                            source_path=dest,
+                            format="mol2",
+                            parent_id=lig_id,
+                            inchikey=compute_inchikey(mol_path=dest),
+                            state_label="parent",
+                        )
+                    )
 
         elif ext in {".smi", ".smiles"}:
             for raw_name, smi in _parse_smiles_file(src):
@@ -451,7 +482,17 @@ def ingest_ligands(
                 dest = lig_dir / f"{name}.smi"
                 dest.write_text(f"{smi} {name}\n", encoding="utf-8")
                 items.append(
-                    LigandItem(id=lig_id, name=name, source_path=dest, format="smi", smiles=smi)
+                    LigandItem(
+                        id=lig_id,
+                        name=name,
+                        source_path=dest,
+                        format="smi",
+                        smiles=smi,
+                        parent_id=lig_id,
+                        original_smiles=smi,
+                        inchikey=compute_inchikey(smiles=smi),
+                        state_label="parent",
+                    )
                 )
 
         elif ext in {".csv", ".tsv"}:
@@ -463,7 +504,17 @@ def ingest_ligands(
                 dest = lig_dir / f"{name}.smi"
                 dest.write_text(f"{smi} {name}\n", encoding="utf-8")
                 items.append(
-                    LigandItem(id=lig_id, name=name, source_path=dest, format="smi", smiles=smi)
+                    LigandItem(
+                        id=lig_id,
+                        name=name,
+                        source_path=dest,
+                        format="smi",
+                        smiles=smi,
+                        parent_id=lig_id,
+                        original_smiles=smi,
+                        inchikey=compute_inchikey(smiles=smi),
+                        state_label="parent",
+                    )
                 )
 
         else:
@@ -485,6 +536,9 @@ def ingest_ligands(
                     source_path=dest,
                     format=fmt,
                     needs_preparation=(ext != ".pdbqt"),
+                    parent_id=lig_id,
+                    inchikey=compute_inchikey(mol_path=dest),
+                    state_label="parent",
                 )
             )
 
@@ -697,6 +751,7 @@ def ingest_pasted_smiles(
         else:
             iso_list = [base_smi]
 
+        entry_parent_id = f"lig_{counter:04d}"
         for iso_idx, iso_smi in enumerate(iso_list, start=1):
             lig_id = f"lig_{counter:04d}"
             counter += 1
@@ -712,6 +767,10 @@ def ingest_pasted_smiles(
                 source_path=dest,
                 format="smi",
                 smiles=iso_smi,
+                parent_id=entry_parent_id,
+                original_smiles=entry.smiles,
+                inchikey=compute_inchikey(smiles=iso_smi),
+                state_label=f"iso{iso_idx}" if len(iso_list) > 1 else "parent",
                 descriptors=compute_descriptors(
                     smiles=iso_smi,
                     reference_path=reference_path,
@@ -743,7 +802,13 @@ def expand_undefined_stereoisomers(
         if item.smiles and item.descriptors.unspecified_chiral_centers > 0:
             iso_list = enumerate_stereoisomers_smiles(item.smiles, max_isomers=max_stereoisomers)
             if len(iso_list) > 1:
+                parent_id = item.parent_id or item.id
+                orig_smi = item.original_smiles or (item.smiles or "")
+                item.parent_id = parent_id
+                item.original_smiles = orig_smi
+                item.state_label = "iso1"
                 item.smiles = iso_list[0]
+                item.inchikey = compute_inchikey(smiles=iso_list[0])
                 item.descriptors = compute_descriptors(smiles=iso_list[0])
                 expanded.append(item)
                 for iso_idx, iso_smi in enumerate(iso_list[1:], start=2):
@@ -761,6 +826,10 @@ def expand_undefined_stereoisomers(
                             source_path=dest,
                             format="smi",
                             smiles=iso_smi,
+                            parent_id=parent_id,
+                            original_smiles=orig_smi,
+                            inchikey=compute_inchikey(smiles=iso_smi),
+                            state_label=f"iso{iso_idx}",
                             descriptors=compute_descriptors(smiles=iso_smi),
                         )
                     )
@@ -1043,11 +1112,20 @@ def prepare_ligand(
 
         sanitize_ligand_pdbqt(prepared_pdbqt)
         item.prepared_pdb = prepared_pdb
+        item.prepared_sdf = prepared_sdf if has_prepared_sdf else None
         item.prepared_pdbqt = prepared_pdbqt
         desc_src = prepared_sdf if has_prepared_sdf else src
         perceived = perceive_smiles(desc_src, obabel_bin=obabel) or perceive_smiles(prepared_pdb, obabel_bin=obabel)
+        if not item.original_smiles and item.smiles:
+            item.original_smiles = item.smiles
         if perceived and (not item.smiles or strip_salts or standardize_tautomers):
             item.smiles = perceived
+        if not item.parent_id:
+            item.parent_id = item.id
+        if not item.state_label:
+            item.state_label = "parent"
+        if not item.inchikey:
+            item.inchikey = compute_inchikey(smiles=item.smiles, mol_path=desc_src)
         item.descriptors = compute_descriptors(
             ligand_path=desc_src,
             smiles=item.smiles,

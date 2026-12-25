@@ -73,12 +73,22 @@ class ConsensusLigandResult:
     engines_completed: int = 0
     pose_agreement_rmsd: float | None = None
     pairwise_rmsds: dict[str, float] = field(default_factory=dict)
-    high_confidence: bool = False
+    high_pose_agreement: bool = False
+    high_confidence: bool = False  # deprecated backward-compat alias for high_pose_agreement
+    parent_id: str = ""
+    state_label: str = ""
+    metric_basis: str = "computational"
     pki: float | None = None
     le: float | None = None
     lle: float | None = None
     bei: float | None = None
     sei: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.high_pose_agreement and not self.high_confidence:
+            self.high_confidence = True
+        elif self.high_confidence and not self.high_pose_agreement:
+            self.high_pose_agreement = True
 
 
 def _normalize_engine_names(engines: Sequence[str | DockingProgram]) -> list[str]:
@@ -121,8 +131,15 @@ def compute_cross_engine_pose_rmsd(
     pose_files: list[tuple[str, Path]] = []
     for eng in eng_names:
         best = ligand.best_pose_for_engine(eng)
-        if best is not None and best.pdb_path is not None and Path(best.pdb_path).is_file():
-            pose_files.append((eng, Path(best.pdb_path)))
+        if best is None:
+            continue
+        pose_file: Path | None = None
+        if best.sdf_path is not None and Path(best.sdf_path).is_file():
+            pose_file = Path(best.sdf_path)
+        elif best.pdb_path is not None and Path(best.pdb_path).is_file():
+            pose_file = Path(best.pdb_path)
+        if pose_file is not None:
+            pose_files.append((eng, pose_file))
 
     if len(pose_files) < 2:
         return None, {}
@@ -279,7 +296,7 @@ def compute_consensus_ranking(
             pose_rmsd = float(prev_rmsd) if prev_rmsd is not None else None
             pairwise = dict((lig.consensus_metrics or {}).get("pairwise_rmsds") or {})
 
-        high_conf = pose_rmsd is not None and pose_rmsd <= float(pose_rmsd_cutoff)
+        high_agree = pose_rmsd is not None and pose_rmsd <= float(pose_rmsd_cutoff)
 
         mean_aff: float | None = None
         if eng_affs:
@@ -306,7 +323,11 @@ def compute_consensus_ranking(
                 engines_completed=completed,
                 pose_agreement_rmsd=pose_rmsd,
                 pairwise_rmsds=pairwise,
-                high_confidence=high_conf,
+                high_pose_agreement=high_agree,
+                high_confidence=high_agree,
+                parent_id=lig.effective_parent_id,
+                state_label=lig.state_label,
+                metric_basis="computational",
                 pki=eff["pki"],
                 le=eff["le"],
                 lle=eff["lle"],
@@ -339,7 +360,11 @@ def compute_consensus_ranking(
                 "engines_completed": res.engines_completed,
                 "pose_agreement_rmsd": res.pose_agreement_rmsd,
                 "pairwise_rmsds": dict(res.pairwise_rmsds),
-                "high_confidence": res.high_confidence,
+                "high_pose_agreement": res.high_pose_agreement,
+                "high_confidence": res.high_pose_agreement,
+                "metric_basis": "computational",
+                "parent_id": lig.effective_parent_id,
+                "state_label": lig.state_label,
                 "pki": res.pki,
                 "le": res.le,
                 "lle": res.lle,

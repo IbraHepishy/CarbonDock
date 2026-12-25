@@ -140,6 +140,7 @@ class SminaEngine(DockingEngine):
                     heavy_atoms=ha,
                     output_dir=job.output_dir,
                     prefix=f"{job.ligand.name}_{job.receptor.name}",
+                    template_sdf=job.ligand.prepared_sdf,
                 )
                 raw_out = out_pdbqt
             return DockingOutcome(

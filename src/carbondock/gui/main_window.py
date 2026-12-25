@@ -1308,6 +1308,7 @@ class MainWindow(QMainWindow):
                 receptor_name=proj.target.name,  # type: ignore[union-attr]
                 pose_id=pose.pose_id,
                 project=proj,
+                ligand_sdf_path=pose.sdf_path,
             )
             pose.plip_report_path = rep.xml_path
             ligand.plip_summary = rep.total_counts()

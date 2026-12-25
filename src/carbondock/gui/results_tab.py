@@ -47,7 +47,7 @@ from carbondock.core.models import (
     LigandStatus,
     PoseResult,
     Project,
-    compute_selectivity,
+    compute_score_gap,
     rank_ligands,
     sort_poses,
 )
@@ -188,7 +188,7 @@ class ResultsTab(QWidget):
         self.poses_table.setHorizontalHeaderLabels(
             [
                 "Pose", "Affinity (kcal/mol)", "CNN Score", "CNN Aff", "CNN_VS", "Intramol",
-                "Est. Ki", "Unit", "LE", "RMSD l.b.", "Ref RMSD (A)", "PLIP",
+                "Score Ki*", "Unit", "cLE", "RMSD l.b.", "Ref RMSD (A)", "PLIP",
             ]
         )
         p_header = self.poses_table.horizontalHeader()
@@ -436,9 +436,9 @@ class ResultsTab(QWidget):
         self.pose_engine_label.setVisible(is_consensus)
         self.pose_engine_combo.setVisible(is_consensus)
         self.consensus_hint.setText(
-            f"Live re-ranking without re-docking • High confidence ≤ {cutoff:.1f} Å cross-engine RMSD"
+            f"Live re-ranking without re-docking • High pose agreement ≤ {cutoff:.1f} Å RMSD (agreement ≠ experimental affinity)"
             if is_consensus
-            else "Single-engine docking results with MedChem efficiency indices"
+            else "Single-engine docking results • cLE/cLLE/cBEI/cSEI & Score Ki* are computational score-derived metrics"
         )
         if is_consensus:
             self.consensus_badge.setText(f"Consensus • {len(eng_names)} Engines")
@@ -498,7 +498,7 @@ class ResultsTab(QWidget):
                 headers.extend(["CNN Score", "CNN Affinity", "CNN_VS"])
                 if has_intramol:
                     headers.append("Intramol")
-        headers.extend(["Est. Ki", "LE", "LLE", "BEI", "SEI", "QED", "Ref RMSD (A)", "H-Bonds", "Total PLIP", "Selectivity"])
+        headers.extend(["Score Ki*", "cLE", "cLLE", "cBEI", "cSEI", "QED", "Ref RMSD (A)", "H-Bonds", "Total PLIP", "ΔScore (Off-Tgt)"])
 
         p = get_palette(self._theme)
         was_sorting = self.ranking_table.isSortingEnabled()
@@ -517,7 +517,7 @@ class ResultsTab(QWidget):
                 cres = self._consensus_by_id.get(lig.id)
                 sel_val: float | None = None
                 if self._project.mode == DockingMode.OFF_TARGET and best and best_off:
-                    sel_val = compute_selectivity(best.affinity_kcal, best_off.affinity_kcal)
+                    sel_val = compute_score_gap(best.affinity_kcal, best_off.affinity_kcal)
 
                 eff = (
                     {
@@ -555,8 +555,8 @@ class ResultsTab(QWidget):
                     cs = cres.consensus_score if cres else None
                     cs_txt = f"{cs:.4f}" if (cs is not None and method == "ecr") else (f"{cs:.2f}" if cs is not None else "-")
                     pr = cres.pose_agreement_rmsd if cres else None
-                    if pr is not None and cres and cres.high_confidence:
-                        pr_txt = f"{pr:.2f} ★ High Conf"
+                    if pr is not None and cres and cres.high_pose_agreement:
+                        pr_txt = f"{pr:.2f} ★ Pose Agree"
                         pr_col = QColor(p["success"])
                     elif pr is not None:
                         pr_txt = f"{pr:.2f}"

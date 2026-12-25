@@ -167,14 +167,16 @@ class PLIPService:
         pose_id: int = 1,
         runner: TaskRunner | None = None,
         project: Project | None = None,
+        *,
+        ligand_sdf_path: Path | str | None = None,
     ) -> PLIPReport:
-        """Build complex PDB deterministically, run PLIP, parse XML, and export reports."""
+        """Build complex PDB deterministically (preserving CONECT bonds), run PLIP, parse XML, and export."""
         out_dir = Path(output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         runner = runner or TaskRunner(cancel_event=self.cancel_event)
 
         complex_pdb = out_dir / f"complex_{ligand_name or ligand_id or 'pose'}_pose{pose_id:02d}.pdb"
-        build_complex_pdb(receptor_pdb, ligand_pose_path, complex_pdb)
+        build_complex_pdb(receptor_pdb, ligand_pose_path, complex_pdb, ligand_sdf_path=ligand_sdf_path)
 
         if _has_inprocess_plip():
             xml_path = self._run_inprocess_plip(complex_pdb, out_dir)
@@ -262,6 +264,7 @@ class PLIPService:
                         kwargs={
                             "receptor_pdb": receptor_pdb,
                             "ligand_pose_path": pose.pdb_path,
+                            "ligand_sdf_path": pose.sdf_path,
                             "output_dir": plip_dir,
                             "ligand_id": lig.id,
                             "ligand_name": lig.name,

@@ -1,13 +1,25 @@
 CarbonDock is distributed under the GNU General Public License v3.0 (see LICENSE.txt in the repository root).
 
-External and third-party open-source tools used or supported by CarbonDock keep their respective upstream licenses:
-- PySide6 (LGPLv3 / GPLv3)
-- RDKit (BSD-3-Clause)
-- Open Babel (GPLv2)
-- Meeko & AutoDock Vina (Apache-2.0)
-- PDB2PQR (BSD-3-Clause)
-- PLIP (GPLv2)
-- pyKVFinder (GPLv3)
-- PyMOL Open-Source (Custom BSD-like / Python license)
-- XlsxWriter (BSD-2-Clause)
-- Optional external engines: AutoDock4 / AutoGrid4 (GPLv2), Smina (GPLv2), GNINA (GPLv2/Apache-2.0), fpocket (MIT)
+External and third-party open-source packages and tools used or supported by CarbonDock retain their respective upstream licenses:
+
+Core Dependencies (GPLv3-Compatible Audit)
+- PySide6 (LGPLv3 / GPLv3) — compatible with GPLv3 desktop distribution
+- RDKit (BSD-3-Clause) — permissive, GPLv3-compatible
+- Gemmi (MPL-2.0 / LGPL-3.0) — compatible with GPLv3
+- Open Babel (GPLv2) — invoked via CLI / standard library; verify GPLv2-only vs. GPLv2+ linking if bundling statically
+- Meeko & AutoDock Vina (Apache-2.0) — compatible with GPLv3
+- PDB2PQR / PROPKA (BSD-3-Clause) — permissive, GPLv3-compatible
+- PLIP (GPLv2) — compatible as runtime tool / service
+- pyKVFinder (GPLv3) — directly GPLv3-compatible
+- PyMOL Open-Source (Custom BSD-like / Python license) — external launcher, GPLv3-compatible
+- XlsxWriter (BSD-2-Clause), lxml (BSD-3-Clause), NumPy (BSD-3-Clause), Pandas (BSD-3-Clause), BioPython (Biopython License / BSD-like) — permissive, GPLv3-compatible
+
+Optional External Engines & Planned Plugins (Not Bundled in Base Installer)
+- AutoDock4 / AutoGrid4 (GPLv2) — optional external binaries
+- Smina (GPLv2) — optional external binary
+- GNINA (GPLv2 / Apache-2.0) — optional external binary
+- fpocket (MIT) — optional external binary
+- PoseBusters (BSD-3-Clause) — permissive, GPLv3-compatible (planned v2.0 core)
+- spyrmsd (MIT) — permissive, GPLv3-compatible (planned v2.0 core)
+- P2Rank (MIT) — optional external plugin via ToolRegistry (requires user-provided Java)
+- admet-ai (MIT) — optional isolated plugin environment; NOTE: DrugBank reference statistics distributed separately by ADMET-AI are NOT bundled with CarbonDock default builds due to separate licensing terms.

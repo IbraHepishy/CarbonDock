@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "carbondock"
-version = "1.0.0"
+version = "1.1.0"
 description = "CarbonDock: Cross-platform molecular docking with AutoDock Vina, AutoDock4/4Zn, Smina, GNINA, batch ligand series, and native PLIP analysis"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -42,6 +42,7 @@ gui = [
 chem = [
     "biopython>=1.83",
     "rdkit>=2024.3",
+    "gemmi>=0.6",
     "meeko>=0.5",
     "pdb2pqr>=3.6",
     "openbabel-wheel>=3.1.1",

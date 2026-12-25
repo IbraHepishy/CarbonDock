@@ -11,6 +11,7 @@ dependencies:
   - pyside6>=6.6
   - biopython>=1.83
   - rdkit>=2024.3
+  - gemmi>=0.6
   - openbabel>=3.1.1
   - pymol-open-source
   - vina>=1.2.5

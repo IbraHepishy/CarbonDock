@@ -102,7 +102,7 @@ def export_html_report(
 
     total_ligs = len(project.ligands)
     completed_ligs = len(records)
-    high_conf_n = sum(1 for r in records if r.get("high_confidence"))
+    high_conf_n = sum(1 for r in records if r.get("high_pose_agreement", r.get("high_confidence")))
     alert_n = sum(1 for r in records if (r.get("pains_count", 0) + r.get("brenk_count", 0)) > 0)
     qeds = [float(r["qed"]) for r in records if r.get("qed") is not None]
     mean_qed = f"{sum(qeds) / len(qeds):.2f}" if qeds else "-"
@@ -144,7 +144,7 @@ def export_html_report(
     header_cols.append("Affinity (kcal/mol)")
     if has_gnina:
         header_cols.extend(["CNN Score", "CNN Affinity", "CNN_VS", "Intramol"])
-    header_cols.extend(["Est. Ki", "LE", "LLE", "BEI", "SEI", "QED", "Fsp3", "MW", "cLogP", "Tc (Ref)", "Alerts", "PLIP"])
+    header_cols.extend(["Score Ki*", "cLE", "cLLE", "cBEI", "cSEI", "QED", "Fsp3", "MW", "cLogP", "Tc (Ref)", "Alerts", "PLIP"])
 
     rows_html: list[str] = []
     for r in records:
@@ -159,7 +159,8 @@ def export_html_report(
             f"P:{r['pains_count']} B:{r['brenk_count']}" if has_alert else "OK"
         )
         alert_cls = "pill-warn" if has_alert else "pill-ok"
-        hi_flag = "1" if r.get("high_confidence") else "0"
+        hi_agree = bool(r.get("high_pose_agreement", r.get("high_confidence")))
+        hi_flag = "1" if hi_agree else "0"
         al_flag = "1" if has_alert else "0"
 
         cells = [
@@ -171,8 +172,8 @@ def export_html_report(
         if is_consensus:
             cells.append(f"<td>{_fmt(r.get('consensus_score'), 4)}</td>")
             pr = r.get("pose_agreement_rmsd")
-            if pr is not None and r.get("high_confidence"):
-                cells.append(f'<td><span class="pill-ok">{pr:.2f} ★</span></td>')
+            if pr is not None and hi_agree:
+                cells.append(f'<td><span class="pill-ok">{pr:.2f} ★ Agree</span></td>')
             else:
                 cells.append(f"<td>{_fmt(pr, 2)}</td>")
         cells.append(f"<td>{_fmt(r.get('affinity_kcal'), 2)}</td>")
@@ -266,7 +267,7 @@ def export_html_report(
   <section class="kpi-grid">
     <div class="card"><div class="kpi-label">Completed / Total</div><div class="kpi-val">{completed_ligs} / {total_ligs}</div></div>
     <div class="card"><div class="kpi-label">Top Hit</div><div class="kpi-val" style="font-size:14px;">{html.escape(top_hit_txt)}</div></div>
-    <div class="card"><div class="kpi-label">High-Conf Consensus</div><div class="kpi-val">{high_conf_n if is_consensus else 'N/A'}</div></div>
+    <div class="card"><div class="kpi-label">High Pose Agreement</div><div class="kpi-val">{high_conf_n if is_consensus else 'N/A'}</div></div>
     <div class="card"><div class="kpi-label">Mean QED</div><div class="kpi-val">{mean_qed}</div></div>
     <div class="card"><div class="kpi-label">PAINS / Brenk Alerts</div><div class="kpi-val">{alert_n}</div></div>
     <div class="card"><div class="kpi-label">PLIP Reports</div><div class="kpi-val">{len(plip_reports)}</div></div>
@@ -286,8 +287,9 @@ def export_html_report(
     <div class="controls">
       <input type="search" id="searchBox" placeholder="Filter by ligand ID or name..." oninput="filterRows()"/>
       <label><input type="checkbox" id="hideAlerts" onchange="filterRows()"/> Hide PAINS/Brenk alerts</label>
-      <label><input type="checkbox" id="hiConfOnly" onchange="filterRows()"/> High-confidence consensus only</label>
+      <label><input type="checkbox" id="hiConfOnly" onchange="filterRows()"/> High pose agreement only</label>
     </div>
+    <div class="muted" style="margin-bottom:8px;">* Note: <strong>Score Ki*</strong>, <strong>cLE/cLLE/cBEI/cSEI</strong>, and <strong>High Pose Agreement</strong> (cross-engine RMSD) are computational docking-score metrics and do not represent experimental binding affinity.</div>
     <div class="table-wrap">
       <table id="resultsTable">
         <thead><tr>{"".join(f'<th onclick="sortTable({i})">{html.escape(h)}</th>' for i, h in enumerate(header_cols))}</tr></thead>

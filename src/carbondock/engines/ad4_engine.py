@@ -348,6 +348,7 @@ class AD4Engine(DockingEngine):
                         output_dir=gj.output_dir,
                         prefix=f"{gj.ligand.name}_{gj.receptor.name}",
                         score_only=gj.score_only,
+                        template_sdf=gj.ligand.prepared_sdf,
                     )
                     out = DockingOutcome(
                         ligand_id=gj.ligand.id,

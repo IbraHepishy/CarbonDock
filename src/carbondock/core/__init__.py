@@ -13,6 +13,7 @@ from carbondock.core.models import (
     Project,
     Receptor,
     compute_ki_and_le,
+    compute_score_gap,
     compute_selectivity,
 )
 from carbondock.core.paths import ToolRegistry, check_python_dependencies
@@ -42,6 +43,7 @@ __all__ = [
     "ToolRegistry",
     "check_python_dependencies",
     "compute_ki_and_le",
+    "compute_score_gap",
     "compute_selectivity",
     "create_project_dirs",
     "get_default_config_path",

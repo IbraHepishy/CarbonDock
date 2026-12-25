@@ -250,7 +250,9 @@ def extract_sar_records(
                 "intramol_kcal": cnn_src.intramol_kcal if cnn_src else None,
                 "consensus_score": cres.consensus_score if cres else None,
                 "pose_agreement_rmsd": cres.pose_agreement_rmsd if cres else None,
-                "high_confidence": bool(cres.high_confidence) if cres else False,
+                "high_pose_agreement": bool(cres.high_pose_agreement) if cres else False,
+                "high_confidence": bool(cres.high_pose_agreement) if cres else False,
+                "metric_basis": "computational",
                 "pki": eff["pki"],
                 "le": eff["le"],
                 "lle": eff["lle"],
@@ -370,7 +372,7 @@ def render_efficiency_scatter_svg(
                 )
                 out.append(
                     f'<text x="{x2 - 4:.1f}" y="{max(mt + 12, y2 - 4):.1f}" font-family="sans-serif" '
-                    f'font-size="9" fill="{p["primary"]}" text-anchor="end">LLE={lle_val}</text>'
+                    f'font-size="9" fill="{p["primary"]}" text-anchor="end">cLLE={lle_val}</text>'
                 )
 
     # Data points
@@ -379,7 +381,7 @@ def render_efficiency_scatter_svg(
         cx = _sx(float(r[x_key]))
         cy = _sy(float(r[y_key]))
         has_alert = (r.get("pains_count", 0) + r.get("brenk_count", 0)) > 0
-        if r.get("high_confidence"):
+        if r.get("high_pose_agreement", r.get("high_confidence")):
             fill = p["success"]
         elif r.get("qed") is not None and float(r["qed"]) >= 0.55:
             fill = p["primary"]
@@ -417,7 +419,7 @@ def render_efficiency_scatter_svg(
     )
     out.append(
         f'<text x="{width - mr}" y="25" font-family="sans-serif" font-size="9" fill="{p["muted"]}" text-anchor="end">'
-        f'● High Conf  ● QED≥0.55  ○ Alert border</text>'
+        f'● Pose Agree  ● QED≥0.55  ○ Alert border</text>'
     )
     out.append("</svg>")
     return "".join(out)
@@ -511,7 +513,7 @@ def render_engine_correlation_svg(
         for r in pts:
             vx = float(r["engine_affinities"][ex])
             vy = float(r["engine_affinities"][ey])
-            col = p["success"] if r.get("high_confidence") else p["accent"]
+            col = p["success"] if r.get("high_pose_agreement", r.get("high_confidence")) else p["accent"]
             pr = r.get("pose_agreement_rmsd")
             tip = f"{r['name']} | {ex}={vx:.2f}, {ey}={vy:.2f}" + (f" | RMSD={pr:.2f} Å" if pr is not None else "")
             out.append(

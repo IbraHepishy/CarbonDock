@@ -207,7 +207,12 @@ def _series_summary_rows(project: Project, reports: list[PLIPReport]) -> list[di
                 "consensus_rank": cm.get("rank"),
                 "consensus_score": cm.get("score"),
                 "pose_agreement_rmsd": cm.get("pose_agreement_rmsd"),
+                "high_pose_agreement": cm.get("high_pose_agreement", cm.get("high_confidence")),
                 "high_confidence": cm.get("high_confidence"),
+                "metric_basis": cm.get("metric_basis", "computational"),
+                "parent_id": lig.effective_parent_id,
+                "inchikey": lig.inchikey,
+                "state_label": lig.state_label,
             }
         )
     return rows
@@ -235,7 +240,8 @@ def export_series_csv(
         "halogens", "metal", "wbridges", "total_interactions",
         "qed", "fsp3", "pains_count", "brenk_count", "tanimoto_ref",
         "le_hopkins", "lle", "bei", "sei",
-        "consensus_rank", "consensus_score", "pose_agreement_rmsd", "high_confidence",
+        "consensus_rank", "consensus_score", "pose_agreement_rmsd", "high_pose_agreement", "high_confidence",
+        "metric_basis", "parent_id", "inchikey", "state_label",
     ]
     with open(summary_path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=summary_fields)

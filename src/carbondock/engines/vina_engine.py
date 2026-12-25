@@ -220,6 +220,7 @@ class VinaEngine(DockingEngine):
                 heavy_atoms=ha,
                 output_dir=job.output_dir,
                 prefix=f"{job.ligand.name}_{job.receptor.name}",
+                template_sdf=job.ligand.prepared_sdf,
             )
             summary_lines = [
                 "AutoDock Vina Python API",
@@ -305,6 +306,7 @@ class VinaEngine(DockingEngine):
                     heavy_atoms=ha,
                     output_dir=job.output_dir,
                     prefix=f"{job.ligand.name}_{job.receptor.name}",
+                    template_sdf=job.ligand.prepared_sdf,
                 )
                 raw_out = out_pdbqt
 

@@ -1,7 +1,17 @@
 # Changelog
 
 ## [Unreleased]
-- Planned for `v1.1.0` (scientific integrity gate: bond-order-preserved pose SDFs, strict metric terminology, 3-level parent–child molecular identity, GPLv3 dependency audit) and `v2.0.0` (PoseBusters/MMFF94s audit, molecular-state sensitivity, consensus pocket detection, `.cdock` SQLite project store, Dual Basic/Advanced UI, embedded `3Dmol.js`, PROTAC exit-vector assistant, RDKit SAR suite, and optional `admet-ai` / `P2Rank` plugins).
+- Planned for `v2.0.0`: PoseBusters/MMFF94s pose audit, molecular-state sensitivity, consensus pocket detection (with optional `P2Rank` plugin), `.cdock` SQLite project store, Dual Basic/Advanced UI, embedded `3Dmol.js`, PROTAC exit-vector assistant, RDKit SAR suite, and optional `admet-ai` plugin.
+
+## Version 1.1.0
+- **Phase 0 — Scientific Integrity & License Gate**:
+  - Added `gemmi>=0.6` to environment and packaging specs (`environment.yml`, `environment-linux-macos.yml`, `pyproject.toml`, `construct.yaml`), unblocking Meeko.
+  - Added `chemistry/pose_reconstruct.py` preserving exact bond orders, aromaticity, formal charges, and `CONECT` records across the PDBQT docking boundary into per-pose `.sdf` and `.pdb` files (Meeko metadata reconstruction + authoritative prepared-SDF graph-isomorphism fallback handling arbitrary atom reordering across Vina, Smina, GNINA, AD4, and AD4Zn).
+  - Wired `pose.sdf_path` / `CONECT` propagation into `complex_builder.py`, `plip_service.py`, `rmsd.py`, and `consensus.py`.
+  - Added 3-level parent–child molecular identity (`parent_id`, `inchikey`, `original_smiles`, `state_label`, `prepared_sdf`) across `models.py`, `project_io.py`, `ligand_prep.py`, `consensus.py`, and `plip_export.py` (backward-compatible with v1.0 manifests).
+  - Corrected scientific metric terminology across GUI, SVG SAR charts, CSV exports, and HTML reports: `High Pose Agreement` / `Pose Agree` (instead of `High Conf`), `cLE`/`cLLE`/`cBEI`/`cSEI` (computational basis), `Score Ki*`, `ΔScore (Off-Tgt)` via `compute_score_gap()`, and explicit computational vs. experimental disclaimer notes.
+  - Completed GPLv3 compatibility and third-party license audit in `Doc/LICENCES/README.txt` (including `Gemmi`, `PoseBusters`, `spyrmsd`, `P2Rank`, and `admet-ai` excluding separately licensed DrugBank reference stats).
+  - Added Phase 0 regression suite (`tests/test_phase0_integrity.py`).
 
 ## Version 1.0.0
 - **Initial public release of CarbonDock**, a cross-platform Python 3.10+ / PySide6 molecular docking, multi-engine consensus, SAR analytics, and protein-ligand interaction profiling suite for Windows, Linux, and macOS.

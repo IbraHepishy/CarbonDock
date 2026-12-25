@@ -77,12 +77,29 @@ def compute_ki_and_le(
     return ki_val, ki_unit, le
 
 
+def compute_score_gap(
+    target_score: float,
+    offtarget_score: float,
+) -> float:
+    """Compute computational score gap (offtarget - target) in kcal/mol.
+
+    Positive values indicate a more favorable score on the target than on the
+    off-target. This is a computational ranking difference, NOT an experimental
+    thermodynamic ddG.
+    """
+    return round(float(offtarget_score) - float(target_score), 3)
+
+
 def compute_selectivity(
     target_affinity: float,
     offtarget_affinity: float,
     temperature: float = 298.0,
 ) -> float:
-    """Compute thermodynamic selectivity ratio exp((dG_offtarget - dG_target) / RT)."""
+    """Approximate score-derived ratio exp((dG_offtarget - dG_target) / RT).
+
+    Retained for backward compatibility; this is a score transform, not an
+    experimental thermodynamic selectivity measurement.
+    """
     return math.exp((offtarget_affinity - target_affinity) / (GAS_CONSTANT_KCAL * temperature))
 
 
@@ -153,6 +170,8 @@ class PoseResult:
     rmsd_ub: float | None = None
     ref_rmsd: float | None = None
     pdb_path: Path | None = None
+    sdf_path: Path | None = None
+    bond_order_preserved: bool = False
     plip_report_path: Path | None = None
     cnn_score: float | None = None
     cnn_affinity: float | None = None
@@ -215,7 +234,12 @@ class LigandItem:
     error: str | None = None
     needs_preparation: bool = True
     prepared_pdb: Path | None = None
+    prepared_sdf: Path | None = None
     prepared_pdbqt: Path | None = None
+    parent_id: str = ""
+    inchikey: str = ""
+    original_smiles: str = ""
+    state_label: str = ""
     descriptors: LigandDescriptors = field(default_factory=LigandDescriptors)
     target_poses: list[PoseResult] = field(default_factory=list)
     offtarget_poses: list[PoseResult] = field(default_factory=list)
@@ -229,6 +253,11 @@ class LigandItem:
     def __post_init__(self) -> None:
         if not isinstance(self.status, LigandStatus):
             self.status = LigandStatus(self.status)
+
+    @property
+    def effective_parent_id(self) -> str:
+        """Return parent compound ID (falls back to this item's own ID)."""
+        return self.parent_id or self.id
 
     @property
     def best_target_pose(self) -> PoseResult | None:

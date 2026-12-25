@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from carbondock.chemistry.pose_reconstruct import reconstruct_pose_with_bond_orders
 from carbondock.chemistry.structure import AtomRecord, _parse_pdb_line
 from carbondock.core.models import PoseResult, compute_ki_and_le
 
@@ -50,9 +51,25 @@ def _build_pose_result(
     cnn_affinity: float | None,
     cnn_vs: float | None,
     intramol_kcal: float | None,
+    *,
+    template_sdf: Path | str | None = None,
+    raw_pdbqt_block: str = "",
 ) -> PoseResult:
     pose_pdb = out_dir / f"{prefix}_out{pose_num:02d}.pdb"
-    _write_pose_pdb(atoms, pose_pdb, f"Docking pose {pose_num} affinity={aff}")
+    pose_sdf_target = out_dir / f"{prefix}_out{pose_num:02d}.sdf"
+    remark = f"Docking pose {pose_num} affinity={aff}"
+    _write_pose_pdb(atoms, pose_pdb, remark)
+    sdf_out: Path | None = None
+    bond_preserved = False
+    if template_sdf is not None or ("REMARK SMILES" in raw_pdbqt_block):
+        sdf_out, bond_preserved = reconstruct_pose_with_bond_orders(
+            atoms,
+            template_sdf=template_sdf,
+            out_sdf=pose_sdf_target,
+            out_pdb=pose_pdb,
+            raw_pdbqt_block=raw_pdbqt_block,
+            remark=remark,
+        )
     ki, unit, le = compute_ki_and_le(aff, heavy_atoms)
     if cnn_vs is None and cnn_score is not None and cnn_affinity is not None:
         cnn_vs = round(cnn_score * cnn_affinity, 4)
@@ -65,6 +82,8 @@ def _build_pose_result(
         rmsd_lb=rmsd_lb,
         rmsd_ub=rmsd_ub,
         pdb_path=pose_pdb,
+        sdf_path=sdf_out,
+        bond_order_preserved=bond_preserved,
         cnn_score=cnn_score,
         cnn_affinity=cnn_affinity,
         cnn_vs=cnn_vs,
@@ -77,14 +96,17 @@ def parse_vina_pdbqt(
     heavy_atoms: int,
     output_dir: Path | str,
     prefix: str = "pose",
+    *,
+    template_sdf: Path | str | None = None,
 ) -> list[PoseResult]:
-    """Parse a multi-model Vina/Smina/GNINA output PDBQT into PoseResults and per-pose PDBs."""
+    """Parse a multi-model Vina/Smina/GNINA output PDBQT into PoseResults and per-pose SDF/PDBs."""
     src = Path(pdbqt_path)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     poses: list[PoseResult] = []
     current_atoms: list[AtomRecord] = []
+    current_block_lines: list[str] = []
     current_aff: float | None = None
     current_lb: float | None = None
     current_ub: float | None = None
@@ -100,15 +122,18 @@ def parse_vina_pdbqt(
             in_model = True
             pose_num += 1
             current_atoms = []
+            current_block_lines = [line]
             current_aff = current_lb = current_ub = None
             current_cnn_score = current_cnn_aff = current_cnn_vs = current_intramol = None
         elif line.startswith("REMARK VINA RESULT"):
+            current_block_lines.append(line)
             match = _VINA_RESULT_RE.search(line)
             if match:
                 current_aff = float(match.group(1))
                 current_lb = float(match.group(2))
                 current_ub = float(match.group(3))
         elif line.startswith("REMARK"):
+            current_block_lines.append(line)
             if (m := _MIN_AFF_RE.search(line)) and current_aff is None:
                 current_aff = float(m.group(1))
             elif m := _CNN_SCORE_REMARK_RE.search(line):
@@ -120,10 +145,12 @@ def parse_vina_pdbqt(
             elif m := _INTRAMOL_REMARK_RE.search(line):
                 current_intramol = float(m.group(1))
         elif line.startswith("ATOM  ") or line.startswith("HETATM"):
+            current_block_lines.append(line)
             atom = _parse_pdb_line(line, is_pdbqt=True)
             if atom is not None:
                 current_atoms.append(atom)
         elif line.startswith("ENDMDL"):
+            current_block_lines.append(line)
             if in_model and current_aff is not None:
                 poses.append(
                     _build_pose_result(
@@ -139,9 +166,13 @@ def parse_vina_pdbqt(
                         cnn_affinity=current_cnn_aff,
                         cnn_vs=current_cnn_vs,
                         intramol_kcal=current_intramol,
+                        template_sdf=template_sdf,
+                        raw_pdbqt_block="\n".join(current_block_lines) + "\n",
                     )
                 )
             in_model = False
+        elif in_model:
+            current_block_lines.append(line)
 
     # Handle single-pose PDBQT without MODEL/ENDMDL wrappers
     if not poses and current_atoms and current_aff is not None:
@@ -159,6 +190,8 @@ def parse_vina_pdbqt(
                 cnn_affinity=current_cnn_aff,
                 cnn_vs=current_cnn_vs,
                 intramol_kcal=current_intramol,
+                template_sdf=template_sdf,
+                raw_pdbqt_block="\n".join(current_block_lines) + "\n",
             )
         )
 
@@ -211,6 +244,8 @@ def parse_ad4_dlg(
     output_dir: Path | str,
     prefix: str = "pose",
     score_only: bool = False,
+    *,
+    template_sdf: Path | str | None = None,
 ) -> list[PoseResult]:
     """Parse AutoDock4/4Zn .dlg file into sorted PoseResults and per-pose PDBs."""
     src = Path(dlg_path)
@@ -262,7 +297,19 @@ def parse_ad4_dlg(
         elif in_model and line.startswith("ENDMDL"):
             if current_aff is not None:
                 pose_pdb = out_dir / f"{prefix}_out{pose_num:02d}.pdb"
-                _write_pose_pdb(current_atoms, pose_pdb, f"AD4 pose {pose_num} affinity={current_aff}")
+                pose_sdf_target = out_dir / f"{prefix}_out{pose_num:02d}.sdf"
+                remark = f"AD4 pose {pose_num} affinity={current_aff}"
+                _write_pose_pdb(current_atoms, pose_pdb, remark)
+                sdf_out: Path | None = None
+                bond_preserved = False
+                if template_sdf is not None:
+                    sdf_out, bond_preserved = reconstruct_pose_with_bond_orders(
+                        current_atoms,
+                        template_sdf=template_sdf,
+                        out_sdf=pose_sdf_target,
+                        out_pdb=pose_pdb,
+                        remark=remark,
+                    )
                 ki, unit, le = compute_ki_and_le(current_aff, heavy_atoms)
                 poses.append(
                     PoseResult(
@@ -272,6 +319,8 @@ def parse_ad4_dlg(
                         ki_unit=unit,
                         ligand_efficiency=le,
                         pdb_path=pose_pdb,
+                        sdf_path=sdf_out,
+                        bond_order_preserved=bond_preserved,
                     )
                 )
             in_model = False

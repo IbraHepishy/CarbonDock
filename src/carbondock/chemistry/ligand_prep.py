@@ -695,16 +695,6 @@ def enumerate_stereoisomers_smiles(smiles: str, max_isomers: int = 4) -> list[st
     """Enumerate up to max_isomers unique stereoisomers for a SMILES with undefined chiral centers."""
     try:
         from rdkit import Chem
-        try:
-            from rdkit.Chem.rdEnumerateStereoisomers import (
-                EnumerateStereoisomers,
-                StereoEnumerationOptions,
-            )
-        except ImportError:
-            from rdkit.Chem.EnumerateStereoisomers import (
-                EnumerateStereoisomers,
-                StereoEnumerationOptions,
-            )
     except ImportError:
         return [smiles]
 
@@ -715,15 +705,39 @@ def enumerate_stereoisomers_smiles(smiles: str, max_isomers: int = 4) -> list[st
     if not any(lbl == "?" for _i, lbl in centers):
         return [Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)]
 
-    opts = StereoEnumerationOptions(
-        tryEmbedding=False,
-        unique=True,
-        maxIsomers=max(1, int(max_isomers)),
-    )
-    isomers = list(EnumerateStereoisomers(mol, options=opts))
+    limit = max(1, int(max_isomers))
+    isomers: list = []
+    try:
+        from rdkit.Chem.rdEnumerateStereoisomers import (
+            StereoEnumerationOptions,
+            StereoisomerEnumerator,
+        )
+
+        opts = StereoEnumerationOptions()
+        opts.tryEmbedding = False
+        opts.unique = True
+        opts.maxIsomers = limit
+        enumerator = StereoisomerEnumerator(mol, opts)
+        isomers = list(iter(enumerator.next, None))
+    except ImportError:
+        try:
+            from rdkit.Chem.EnumerateStereoisomers import (
+                EnumerateStereoisomers,
+                StereoEnumerationOptions,
+            )
+
+            opts = StereoEnumerationOptions(
+                tryEmbedding=False,
+                unique=True,
+                maxIsomers=limit,
+            )
+            isomers = list(EnumerateStereoisomers(mol, options=opts))
+        except ImportError:
+            return [smiles]
+
     if not isomers:
         return [Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)]
-    return [Chem.MolToSmiles(iso, canonical=True, isomericSmiles=True) for iso in isomers[: max(1, int(max_isomers))]]
+    return [Chem.MolToSmiles(iso, canonical=True, isomericSmiles=True) for iso in isomers[:limit]]
 
 
 def ingest_pasted_smiles(

@@ -335,16 +335,30 @@ class TestPhase1ACore(unittest.TestCase):
             root = Path(tmp)
             pml = root / "view.pml"
             pml.write_text("print('ok')\n", encoding="utf-8")
-            stub_ok = root / "fake_pymol_ok.py"
-            stub_ok.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(3)\n", encoding="utf-8")
-            stub_ok.chmod(0o755)
+            if sys.platform == "win32":
+                stub_ok = root / "fake_pymol_ok.bat"
+                stub_ok.write_text(
+                    f'@echo off\r\n"{sys.executable}" -c "import time; time.sleep(3)"\r\n',
+                    encoding="utf-8",
+                )
+            else:
+                stub_ok = root / "fake_pymol_ok.py"
+                stub_ok.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(3)\n", encoding="utf-8")
+                stub_ok.chmod(0o755)
             reg = ToolRegistry(overrides={"pymol": stub_ok})
             res = launch_pymol(pml, tools=reg, headless=False)
             self.assertTrue(res.ok, res.error)
 
-            stub_fail = root / "fake_pymol_fail.py"
-            stub_fail.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('boom\\n')\nsys.exit(2)\n", encoding="utf-8")
-            stub_fail.chmod(0o755)
+            if sys.platform == "win32":
+                stub_fail = root / "fake_pymol_fail.bat"
+                stub_fail.write_text(
+                    f'@echo off\r\n"{sys.executable}" -c "import sys; sys.stderr.write(\'boom\\n\'); sys.exit(2)"\r\n',
+                    encoding="utf-8",
+                )
+            else:
+                stub_fail = root / "fake_pymol_fail.py"
+                stub_fail.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('boom\\n')\nsys.exit(2)\n", encoding="utf-8")
+                stub_fail.chmod(0o755)
             reg_fail = ToolRegistry(overrides={"pymol": stub_fail})
             res_fail = launch_pymol(pml, tools=reg_fail, headless=False)
             self.assertFalse(res_fail.ok)
@@ -652,7 +666,7 @@ class TestPhase1ACore(unittest.TestCase):
             direct_prank = bin_dir / "prank"
             direct_prank.write_text("#!/bin/sh\n", encoding="utf-8")
             reg_direct = ToolRegistry(extra_search_dirs=[bin_dir])
-            self.assertEqual(reg_direct.resolve_tool("p2rank"), direct_prank)
+            self.assertEqual(reg_direct.resolve_tool("p2rank").resolve(), direct_prank.resolve())
 
             # 2) Nested p2rank_2.4.2/prank folder inside a searched tools/bin directory
             tools_dir = root / "tools"
@@ -663,11 +677,11 @@ class TestPhase1ACore(unittest.TestCase):
             reg_nested = ToolRegistry(extra_search_dirs=[tools_dir])
             with patch("carbondock.core.config.get_default_config_path", return_value=root / "cfg.json"), \
                  patch.object(ToolRegistry, "find_executable", return_value=None):
-                self.assertEqual(reg_nested.resolve_tool("p2rank"), nested_prank)
+                self.assertEqual(reg_nested.resolve_tool("p2rank").resolve(), nested_prank.resolve())
 
             # 3) Directory override pointing to p2rank_2.4.2/
             reg_ov = ToolRegistry(overrides={"p2rank": nested_dir})
-            self.assertEqual(reg_ov.resolve_tool("p2rank"), nested_prank)
+            self.assertEqual(reg_ov.resolve_tool("p2rank").resolve(), nested_prank.resolve())
 
     def test_download_file_resume_verification_and_progress_bar(self) -> None:
         from carbondock.core.installer import _download_file

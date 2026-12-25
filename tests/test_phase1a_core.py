@@ -331,19 +331,23 @@ class TestPhase1ACore(unittest.TestCase):
             env_hl = _clean_pymol_env(headless=True)
             self.assertEqual(env_hl.get("QT_QPA_PLATFORM"), "offscreen")
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            import time
+
             root = Path(tmp)
             pml = root / "view.pml"
             pml.write_text("print('ok')\n", encoding="utf-8")
+            pml_fail = root / "view_fail.pml"
+            pml_fail.write_text("print('fail')\n", encoding="utf-8")
             if sys.platform == "win32":
                 stub_ok = root / "fake_pymol_ok.bat"
                 stub_ok.write_text(
-                    f'@echo off\r\n"{sys.executable}" -c "import time; time.sleep(3)"\r\n',
+                    f'@echo off\r\n"{sys.executable}" -c "import time; time.sleep(1.4)"\r\n',
                     encoding="utf-8",
                 )
             else:
                 stub_ok = root / "fake_pymol_ok.py"
-                stub_ok.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(3)\n", encoding="utf-8")
+                stub_ok.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(1.4)\n", encoding="utf-8")
                 stub_ok.chmod(0o755)
             reg = ToolRegistry(overrides={"pymol": stub_ok})
             res = launch_pymol(pml, tools=reg, headless=False)
@@ -360,9 +364,10 @@ class TestPhase1ACore(unittest.TestCase):
                 stub_fail.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('boom\\n')\nsys.exit(2)\n", encoding="utf-8")
                 stub_fail.chmod(0o755)
             reg_fail = ToolRegistry(overrides={"pymol": stub_fail})
-            res_fail = launch_pymol(pml, tools=reg_fail, headless=False)
+            res_fail = launch_pymol(pml_fail, tools=reg_fail, headless=False)
             self.assertFalse(res_fail.ok)
             self.assertIn("boom", res_fail.error or "")
+            time.sleep(0.8)
 
     def test_pykvfinder_heavy_atom_strip_and_noise_filter(self) -> None:
         from carbondock.chemistry.pockets import (

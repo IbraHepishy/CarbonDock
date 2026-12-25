@@ -207,6 +207,100 @@ class TestPhase5(unittest.TestCase):
             self.assertIsNotNone(reloaded.target_box.center)
             self.assertIsNotNone(reloaded.target_box.size)
 
+    def test_headless_workflow_phase5_consensus_and_html_report(self) -> None:
+        if ToolRegistry().find_executable("obabel") is None:
+            self.skipTest("obabel binary not available")
+
+        from unittest.mock import patch
+        from carbondock.engines.base import DockingOutcome
+
+        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
+
+        def _fake_dock_batch(self_engine, jobs, max_workers=1, skip_failed=True, on_progress=None):
+            outs = []
+            for idx, job in enumerate(jobs):
+                aff = -8.5 - idx * 0.5 if self_engine.name == "AutoDock Vina" else -7.9 - idx * 0.4
+                outs.append(
+                    DockingOutcome(
+                        ligand_id=job.ligand.id,
+                        receptor_name=job.receptor.name,
+                        ok=True,
+                        poses=[PoseResult(pose_id=1, affinity_kcal=aff, pdb_path=job.ligand.prepared_pdb)],
+                    )
+                )
+            return outs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            spec = {
+                "project_name": "ConsensusPhase5",
+                "location": str(tdir / "runs"),
+                "programs": ["AutoDock Vina", "Smina"],
+                "consensus_method": "ecr",
+                "mode": "batch",
+                "target": str(rec_pdb),
+                "receptor_prep": {
+                    "selected_chains": ["A"],
+                    "keep_waters": False,
+                },
+                "extract_cocrystal": "A:JXM:1876",
+                "redock_cocrystal": True,
+                "smiles": ["CCO ethanol", "CC(=O)O acetic_acid"],
+                "box": {"mode": "hetero", "selection": "A:JXM:1876"},
+                "filter": {"max_mw": 800.0, "min_qed": 0.0, "exclude_brenk": False},
+                "run_plip": False,
+                "generate_html_report": True,
+            }
+            spec_path = tdir / "workflow_consensus.json"
+            spec_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+
+            with patch("carbondock.engines.vina_engine.VinaEngine.dock_batch", new=_fake_dock_batch), \
+                 patch("carbondock.engines.smina_engine.SminaEngine.dock_batch", new=_fake_dock_batch):
+                proj = run_headless_workflow(spec_path, prep_only=False)
+
+            self.assertTrue(proj.is_consensus)
+            self.assertEqual(proj.reference_ligand_selection, "A:JXM:1876")
+            self.assertEqual(len(proj.ligands), 3)  # extracted co-crystal + 2 inline SMILES
+            self.assertEqual(proj.target.selected_chains, ["A"])
+            for lig in proj.ligands:
+                self.assertEqual(lig.status, LigandStatus.COMPLETED)
+                self.assertIn("AutoDock Vina", lig.engine_poses)
+                self.assertIn("Smina", lig.engine_poses)
+                self.assertEqual(lig.consensus_metrics.get("method"), "ecr")
+                self.assertIn("score", lig.consensus_metrics)
+            reports = list(proj.results_dir.glob("*_report.html"))
+            self.assertTrue(reports, "Expected automatic HTML report to be generated")
+
+    def test_cli_inspect_and_prep_receptor_chains(self) -> None:
+        if ToolRegistry().find_executable("obabel") is None:
+            self.skipTest("obabel binary not available")
+
+        import contextlib
+        import io
+        from carbondock.cli import main as cli_main
+
+        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli_main(["inspect", str(rec_pdb)])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("Chain Summary:", out)
+        self.assertIn("Co-Crystal Ligands:", out)
+        self.assertIn("A:JXM:1876", out)
+        self.assertIn("Receptor Health:", out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "rec_out"
+            buf2 = io.StringIO()
+            with contextlib.redirect_stdout(buf2):
+                rc2 = cli_main(["prep-receptor", str(rec_pdb), "--out", str(out_dir), "--chains", "A"])
+            self.assertEqual(rc2, 0)
+            self.assertIn("Chains kept   : A", buf2.getvalue())
+            prep_pdb = next(out_dir.glob("*.pdb"))
+            prep_info = StructureInfo(prep_pdb)
+            self.assertEqual(prep_info.chains, ["A"])
+
 
 if __name__ == "__main__":
     unittest.main()

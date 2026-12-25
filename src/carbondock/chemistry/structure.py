@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import re
-from typing import Iterable
+from typing import Any, Iterable
 
 
 STANDARD_AA = frozenset(
@@ -18,6 +18,52 @@ STANDARD_AA = frozenset(
 )
 
 WATER_RESIDUES = frozenset({"HOH", "WAT", "SOL", "TIP3", "TIP4", "DOD"})
+
+BIOLOGICAL_COFACTORS: frozenset[str] = frozenset(
+    {
+        "HEM", "HEC", "HEA", "HEB",
+        "NAD", "NAP", "NDP", "NAI",
+        "FAD", "FMN",
+        "ATP", "ADP", "AMP", "ANP", "ACP",
+        "GTP", "GDP", "GMP", "GNP",
+        "SAM", "SAH",
+        "PLP", "PMP",
+        "COA", "ACO",
+        "GSH", "GSS",
+        "TPP", "THF", "B12", "BTN",
+        "SF4", "FES", "F3S",
+        "UDP", "UMP", "UTP",
+        "CTP", "CDP", "CMP",
+        "MGD", "PQQ", "RET", "BCL", "CLA",
+    }
+)
+
+
+@dataclass
+class HetResidueInfo:
+    """Classified non-water HETATM residue metadata for receptor curation."""
+
+    chain: str
+    res_name: str
+    res_seq: str
+    category: str  # "cofactor" | "metal" | "ligand"
+    atom_count: int
+    default_charge: float = 0.0
+
+    @property
+    def selection(self) -> str:
+        return f"{self.chain}:{self.res_name}:{self.res_seq}"
+
+
+@dataclass
+class ReceptorHealthReport:
+    """Pre-preparation receptor structure health diagnostics."""
+
+    altloc_residues: list[str] = field(default_factory=list)
+    chain_breaks: list[str] = field(default_factory=list)
+    missing_backbone_atoms: list[str] = field(default_factory=list)
+    water_count: int = 0
+    warnings: list[str] = field(default_factory=list)
 
 # Default metal ion charge and radius
 METAL_PROPERTIES: dict[str, tuple[float, float]] = {
@@ -263,6 +309,7 @@ class StructureInfo:
         self.het_residues: list[tuple[str, str]] = []
         self.zn_atoms: list[tuple[str, str, float]] = []
         self.metals: list[tuple[str, str, float]] = []
+        self.water_residues: list[tuple[str, str, str]] = []
         self._residue_atoms: dict[tuple[str, str, str], list[AtomRecord]] = {}
         self._load()
 
@@ -272,6 +319,7 @@ class StructureInfo:
         seen_het: set[tuple[str, str, str]] = set()
         seen_zn: set[tuple[str, str, str]] = set()
         seen_metals: set[tuple[str, str, str]] = set()
+        seen_waters: set[tuple[str, str, str]] = set()
 
         text = self.path.read_text(encoding="utf-8", errors="replace")
         for raw_line in text.splitlines():
@@ -288,6 +336,9 @@ class StructureInfo:
 
             res_upper = atom.res_name.upper()
             if res_upper in WATER_RESIDUES:
+                if key not in seen_waters:
+                    seen_waters.add(key)
+                    self.water_residues.append(key)
                 continue
 
             if res_upper == "ZN":
@@ -462,39 +513,227 @@ class StructureInfo:
         out.write_text("".join(a.format_pdb_line() for a in self.atoms) + "END\n", encoding="utf-8")
         return out
 
+    def chain_summary(self) -> list[dict[str, Any]]:
+        """Summarize protein residues, heavy atoms, cofactors, metals, ligands, and waters per chain."""
+        classified = self.classify_hetatms()
+        rows: list[dict[str, Any]] = []
+        for chain in self.chains:
+            prot_count = sum(1 for ch, _rn, _rs in self.protein_residues if ch == chain)
+            heavy_count = sum(1 for a in self.atoms if a.chain == chain and not a.is_hydrogen)
+            cof_count = sum(1 for h in classified["cofactors"] if h.chain == chain)
+            met_count = sum(1 for h in classified["metals"] if h.chain == chain)
+            lig_count = sum(1 for h in classified["ligands"] if h.chain == chain)
+            wat_count = sum(1 for ch, _rn, _rs in self.water_residues if ch == chain)
+            rows.append(
+                {
+                    "chain": chain,
+                    "protein_residues": prot_count,
+                    "heavy_atoms": heavy_count,
+                    "cofactors": cof_count,
+                    "metals": met_count,
+                    "ligands": lig_count,
+                    "waters": wat_count,
+                }
+            )
+        return rows
 
-def merge_metals_into_pqr(
-    original_pdb: Path | str,
-    pqr_file: Path | str,
-    output_pdb: Path | str,
-    metals: list[tuple[str, str, float]],
-    clash_cutoff: float = 2.8,
-) -> Path:
-    """Re-insert metal ions from original_pdb into pqr_file and strip clashing hydrogens.
+    def classify_hetatms(self, selected_chains: list[str] | None = None) -> dict[str, list[HetResidueInfo]]:
+        """Classify non-water HETATMs into biological cofactors, metal ions, and co-crystal ligands."""
+        chain_filter = set(selected_chains) if selected_chains else None
+        cofactors: list[HetResidueInfo] = []
+        metals: list[HetResidueInfo] = []
+        ligands: list[HetResidueInfo] = []
 
-    Normalize PQR atom names, charges, and element columns.
-    """
-    orig = StructureInfo(original_pdb)
-    pqr_lines = Path(pqr_file).read_text(encoding="utf-8", errors="replace").splitlines()
-    pqr_atoms: list[AtomRecord] = []
-    for line in pqr_lines:
-        parsed = _parse_pqr_line(line)
-        if parsed is not None:
-            pqr_atoms.append(parsed)
+        for key, atoms in self._residue_atoms.items():
+            chain, res_name, res_seq = key
+            if chain_filter is not None and chain not in chain_filter:
+                continue
+            res_upper = res_name.upper()
+            if res_upper in WATER_RESIDUES:
+                continue
+            is_het = any(a.record == "HETATM" for a in atoms)
+            if not is_het and res_upper not in METAL_PROPERTIES:
+                continue
+            if not is_het and res_upper in STANDARD_AA:
+                continue
+            heavy_cnt = sum(1 for a in atoms if not a.is_hydrogen) or len(atoms)
+            if res_upper in METAL_PROPERTIES:
+                existing_chg = next((a.charge for a in atoms if a.charge is not None and a.charge != 0.0), None)
+                chg = float(existing_chg) if existing_chg is not None else float(METAL_PROPERTIES[res_upper][0])
+                metals.append(
+                    HetResidueInfo(
+                        chain=chain,
+                        res_name=res_name,
+                        res_seq=res_seq,
+                        category="metal",
+                        atom_count=heavy_cnt,
+                        default_charge=chg,
+                    )
+                )
+            elif res_upper in BIOLOGICAL_COFACTORS:
+                cofactors.append(
+                    HetResidueInfo(
+                        chain=chain,
+                        res_name=res_name,
+                        res_seq=res_seq,
+                        category="cofactor",
+                        atom_count=heavy_cnt,
+                    )
+                )
+            else:
+                ligands.append(
+                    HetResidueInfo(
+                        chain=chain,
+                        res_name=res_name,
+                        res_seq=res_seq,
+                        category="ligand",
+                        atom_count=heavy_cnt,
+                    )
+                )
 
-    if metals:
-        charge_by_elem: dict[str, float] = {}
-        for _chain, res_label, charge in metals:
-            elem = re.sub(r"[^A-Za-z]", "", res_label[:3]).lower()
-            if elem and elem not in charge_by_elem:
-                charge_by_elem[elem] = float(charge)
+        ligands.sort(key=lambda h: (-h.atom_count, h.chain, h.res_name, h.res_seq))
+        return {
+            "cofactors": cofactors,
+            "metals": metals,
+            "ligands": ligands,
+        }
 
-        metal_atoms = [
+    def inspect_health(self, selected_chains: list[str] | None = None) -> ReceptorHealthReport:
+        """Detect altlocs, missing backbone atoms, and chain breaks prior to preparation."""
+        chain_filter = set(selected_chains) if selected_chains else None
+        altloc_residues: list[str] = []
+        missing_backbone: list[str] = []
+        chain_breaks: list[str] = []
+        by_chain: dict[str, list[tuple[str, str, str]]] = {}
+
+        for key in self.protein_residues:
+            chain, res_name, res_seq = key
+            if chain_filter is not None and chain not in chain_filter:
+                continue
+            atoms = self._residue_atoms.get(key, [])
+            by_chain.setdefault(chain, []).append(key)
+
+            alt_codes = {a.alt_loc for a in atoms if a.alt_loc}
+            if alt_codes:
+                altloc_residues.append(f"{chain}:{res_name}{res_seq}")
+
+            atom_names = {a.name.strip().upper() for a in atoms}
+            missing = [bb for bb in ("N", "CA", "C", "O") if bb not in atom_names]
+            if missing:
+                missing_backbone.append(f"{chain}:{res_name}{res_seq} ({','.join(missing)})")
+
+        for chain, res_keys in by_chain.items():
+            for prev_key, curr_key in zip(res_keys, res_keys[1:]):
+                _, p_name, p_seq = prev_key
+                _, c_name, c_seq = curr_key
+                gap_detected = False
+                if p_seq.lstrip("-").isdigit() and c_seq.lstrip("-").isdigit():
+                    if int(c_seq) - int(p_seq) > 1:
+                        gap_detected = True
+                if not gap_detected:
+                    p_ca = next((a for a in self._residue_atoms.get(prev_key, []) if a.name.strip().upper() == "CA"), None)
+                    c_ca = next((a for a in self._residue_atoms.get(curr_key, []) if a.name.strip().upper() == "CA"), None)
+                    if p_ca is not None and c_ca is not None:
+                        dist = math.sqrt((p_ca.x - c_ca.x) ** 2 + (p_ca.y - c_ca.y) ** 2 + (p_ca.z - c_ca.z) ** 2)
+                        if dist > 4.5:
+                            gap_detected = True
+                if gap_detected:
+                    chain_breaks.append(f"{chain}:{p_name}{p_seq} -> {c_name}{c_seq}")
+
+        water_count = sum(
+            1 for ch, _rn, _rs in self.water_residues if chain_filter is None or ch in chain_filter
+        )
+        warnings: list[str] = []
+        if altloc_residues:
+            preview = ", ".join(altloc_residues[:5])
+            suffix = f" (+{len(altloc_residues) - 5} more)" if len(altloc_residues) > 5 else ""
+            warnings.append(f"{len(altloc_residues)} residue(s) have alternate conformations (altlocs): {preview}{suffix}")
+        if chain_breaks:
+            preview = ", ".join(chain_breaks[:4])
+            suffix = f" (+{len(chain_breaks) - 4} more)" if len(chain_breaks) > 4 else ""
+            warnings.append(f"{len(chain_breaks)} chain break(s) detected: {preview}{suffix}")
+        if missing_backbone:
+            preview = ", ".join(missing_backbone[:5])
+            suffix = f" (+{len(missing_backbone) - 5} more)" if len(missing_backbone) > 5 else ""
+            warnings.append(f"{len(missing_backbone)} residue(s) missing backbone atoms: {preview}{suffix}")
+
+        return ReceptorHealthReport(
+            altloc_residues=altloc_residues,
+            chain_breaks=chain_breaks,
+            missing_backbone_atoms=missing_backbone,
+            water_count=water_count,
+            warnings=warnings,
+        )
+
+    def coords_for_selection(self, selection: str) -> list[tuple[float, float, float]]:
+        """Return heavy-atom coordinates for a 'CHAIN:RESNAME:RESSEQ' selection (semicolon-separated allowed)."""
+        keys = self._parse_selection(selection)
+        if not keys:
+            parts = [p.strip() for p in selection.split(":")]
+            if len(parts) == 2:
+                match = re.match(r"^([A-Za-z0-9]+?)(-?\d+[A-Za-z]?)$", parts[1])
+                if match:
+                    keys = [(parts[0], match.group(1), match.group(2))]
+        coords: list[tuple[float, float, float]] = []
+        for key in keys:
+            for atom in self._residue_atoms.get(key, []):
+                if not atom.is_hydrogen:
+                    coords.append(atom.coords)
+        return coords
+
+    def waters_within_distance(
+        self,
+        ref_coords: list[tuple[float, float, float]],
+        cutoff: float = 4.5,
+        selected_chains: list[str] | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """Return unique water residue keys within cutoff Angstroms of any reference coordinate."""
+        if not ref_coords or cutoff <= 0:
+            return []
+        chain_filter = set(selected_chains) if selected_chains else None
+        cutoff_sq = float(cutoff) * float(cutoff)
+        matched: list[tuple[str, str, str]] = []
+        for key in self.water_residues:
+            chain, _rn, _rs = key
+            if chain_filter is not None and chain not in chain_filter:
+                continue
+            atoms = self._residue_atoms.get(key, [])
+            heavy = [a for a in atoms if not a.is_hydrogen] or atoms
+            if any(
+                (a.x - rx) ** 2 + (a.y - ry) ** 2 + (a.z - rz) ** 2 <= cutoff_sq
+                for a in heavy
+                for rx, ry, rz in ref_coords
+            ):
+                matched.append(key)
+        return matched
+
+
+def resolve_altlocs(atoms: Iterable[AtomRecord]) -> list[AtomRecord]:
+    """Keep a single deterministic conformer per (chain, res_name, res_seq, icode, atom_name)."""
+    best: dict[tuple[str, str, str, str, str], AtomRecord] = {}
+    order: list[tuple[str, str, str, str, str]] = []
+    for atom in atoms:
+        key = (atom.chain, atom.res_name, atom.res_seq, atom.icode, atom.name.strip().upper())
+        if key not in best:
+            best[key] = atom
+            order.append(key)
+            continue
+        cur = best[key]
+        if atom.occupancy > cur.occupancy or (
+            atom.occupancy == cur.occupancy
+            and cur.alt_loc not in {"", "A"}
+            and atom.alt_loc in {"", "A"}
+        ):
+            best[key] = atom
+    resolved: list[AtomRecord] = []
+    for key in order:
+        a = best[key]
+        resolved.append(
             AtomRecord(
-                record="HETATM",
+                record=a.record,
                 serial=a.serial,
                 name=a.name,
-                alt_loc=a.alt_loc,
+                alt_loc="",
                 res_name=a.res_name,
                 chain=a.chain,
                 res_seq=a.res_seq,
@@ -505,22 +744,119 @@ def merge_metals_into_pqr(
                 occupancy=a.occupancy,
                 b_factor=a.b_factor,
                 element=a.element,
-                charge=charge_by_elem[a.element.lower()],
+                charge=a.charge,
+                ad4_type=a.ad4_type,
             )
-            for a in orig.atoms
-            if a.element.lower() in charge_by_elem
-        ]
+        )
+    return resolved
 
+
+def _parse_sel_key(selection: str) -> tuple[str, str, str] | None:
+    parts = [p.strip() for p in selection.split(":")]
+    if len(parts) == 3:
+        return (parts[0], parts[1], parts[2])
+    if len(parts) == 2:
+        match = re.match(r"^([A-Za-z0-9]+?)(-?\d+[A-Za-z]?)$", parts[1])
+        if match:
+            return (parts[0], match.group(1), match.group(2))
+    return None
+
+
+def merge_metals_into_pqr(
+    original_pdb: Path | str,
+    pqr_file: Path | str,
+    output_pdb: Path | str,
+    metals: list[tuple[str, str, float]],
+    clash_cutoff: float = 2.8,
+    *,
+    kept_cofactors: list[str] | None = None,
+    kept_waters: list[tuple[str, str, str]] | None = None,
+    selected_chains: list[str] | None = None,
+) -> Path:
+    """Re-insert metal ions, optional cofactors, and waters from original_pdb into pqr_file.
+
+    Normalize PQR atom names, charges, and element columns, and strip clashing hydrogens.
+    """
+    orig = StructureInfo(original_pdb)
+    chain_filter = set(selected_chains) if selected_chains else None
+    pqr_lines = Path(pqr_file).read_text(encoding="utf-8", errors="replace").splitlines()
+    pqr_atoms: list[AtomRecord] = []
+    for line in pqr_lines:
+        parsed = _parse_pqr_line(line)
+        if parsed is not None:
+            if chain_filter is not None and parsed.record == "ATOM" and parsed.chain not in chain_filter:
+                continue
+            pqr_atoms.append(parsed)
+
+    extra_atoms: list[AtomRecord] = []
+    metal_atoms: list[AtomRecord] = []
+    if metals:
+        charge_by_key: dict[tuple[str, str], float] = {}
+        charge_by_elem: dict[str, float] = {}
+        for chain, res_label, charge in metals:
+            charge_by_key[(chain, res_label)] = float(charge)
+            elem = re.sub(r"[^A-Za-z]", "", res_label[:3]).lower()
+            if elem and elem not in charge_by_elem:
+                charge_by_elem[elem] = float(charge)
+
+        for a in orig.atoms:
+            if chain_filter is not None and a.chain not in chain_filter:
+                continue
+            rlabel = f"{a.res_name}{a.res_seq}"
+            chg = charge_by_key.get((a.chain, rlabel))
+            if chg is None and a.element.lower() in charge_by_elem and a.res_name.upper() in METAL_PROPERTIES:
+                chg = charge_by_elem[a.element.lower()]
+            if chg is not None:
+                metal_atoms.append(
+                    AtomRecord(
+                        record="HETATM",
+                        serial=a.serial,
+                        name=a.name,
+                        alt_loc="",
+                        res_name=a.res_name,
+                        chain=a.chain,
+                        res_seq=a.res_seq,
+                        icode=a.icode,
+                        x=a.x,
+                        y=a.y,
+                        z=a.z,
+                        occupancy=a.occupancy,
+                        b_factor=a.b_factor,
+                        element=a.element,
+                        charge=chg,
+                    )
+                )
+        metal_atoms = resolve_altlocs(metal_atoms)
+        extra_atoms.extend(metal_atoms)
+
+    if kept_cofactors:
+        cof_keys = {k for s in kept_cofactors if (k := _parse_sel_key(s)) is not None}
+        cof_atoms = [
+            a for a in orig.atoms
+            if a.residue_key in cof_keys and (chain_filter is None or a.chain in chain_filter)
+        ]
+        extra_atoms.extend(resolve_altlocs(cof_atoms))
+
+    if kept_waters:
+        wat_keys = set(kept_waters)
+        wat_atoms = [
+            a for a in orig.atoms
+            if a.residue_key in wat_keys and (chain_filter is None or a.chain in chain_filter)
+        ]
+        extra_atoms.extend(resolve_altlocs(wat_atoms))
+
+    if extra_atoms:
         cutoff_sq = clash_cutoff * clash_cutoff
         filtered_pqr: list[AtomRecord] = []
+        clash_targets = metal_atoms
         for patom in pqr_atoms:
-            if patom.is_hydrogen and any(
+            if clash_targets and patom.is_hydrogen and any(
                 (patom.x - m.x) ** 2 + (patom.y - m.y) ** 2 + (patom.z - m.z) ** 2 < cutoff_sq
-                for m in metal_atoms
+                for m in clash_targets
             ):
                 continue
             filtered_pqr.append(patom)
-        pqr_atoms = filtered_pqr + metal_atoms
+        pqr_atoms = filtered_pqr + extra_atoms
 
     out = Path(output_pdb)
     out.parent.mkdir(parents=True, exist_ok=True)

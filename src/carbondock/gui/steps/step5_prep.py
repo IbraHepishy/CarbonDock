@@ -1,0 +1,323 @@
+"""Step 5 — Dedicated receptor & ligand preparation with pre-docking QC summary."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.models import LigandStatus, Project
+from carbondock.gui.icons import svg_icon
+from carbondock.gui.step_settings import CollapsibleSettingsPanel
+from carbondock.gui.table_utils import SortableTableWidgetItem
+from carbondock.gui.theme import get_palette, normalize_theme, repolish
+
+
+def _make_kpi_card(title: str, value: str, parent: QWidget) -> tuple[QFrame, QLabel]:
+    card = QFrame(parent)
+    card.setProperty("card", True)
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(14, 10, 14, 10)
+    lay.setSpacing(2)
+    t_lbl = QLabel(title, card)
+    t_lbl.setProperty("role", "muted")
+    t_lbl.setStyleSheet("font-size: 8.2pt; font-weight: 600;")
+    v_lbl = QLabel(value, card)
+    v_lbl.setProperty("role", "kpi_value")
+    lay.addWidget(t_lbl)
+    lay.addWidget(v_lbl)
+    return card, v_lbl
+
+
+class PrepQCStepWidget(QWidget):
+    """Step 5: Run receptor + ligand preparation and inspect pre-docking QC summary."""
+
+    prepare_requested = Signal()
+    reprepare_failed_requested = Signal()
+    config_default_saved = Signal(object)  # CarbonDockConfig
+    log_message = Signal(str, str)
+
+    def __init__(self, config: CarbonDockConfig, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("step5_prep")
+        self._config = config
+        self._project: Project | None = None
+        self._theme = "light"
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 14)
+        root.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        t_col = QVBoxLayout()
+        title = QLabel("5. Preparation & Pre-Docking QC", self)
+        title.setProperty("role", "page_title")
+        subtitle = QLabel(
+            "Protonate and convert the curated receptor(s) and ligand library to PDBQT, then verify QC metrics before box setup.",
+            self,
+        )
+        subtitle.setProperty("role", "muted")
+        t_col.addWidget(title)
+        t_col.addWidget(subtitle)
+        hdr.addLayout(t_col, 1)
+
+        self.prepare_btn = QPushButton("Prepare Receptor(s) && Ligands", self)
+        self.prepare_btn.setProperty("variant", "primary")
+        self.prepare_btn.setMinimumHeight(34)
+        self.reprep_btn = QPushButton("Re-prepare Failed", self)
+        self.reprep_btn.setMinimumHeight(34)
+        hdr.addWidget(self.reprep_btn)
+        hdr.addWidget(self.prepare_btn)
+        root.addLayout(hdr)
+
+        # Progress bar
+        self.progress_bar = QProgressBar(self)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.status_lbl = QLabel("Ready to prepare receptor(s) and ligands.", self)
+        self.status_lbl.setProperty("role", "muted")
+        root.addWidget(self.progress_bar)
+        root.addWidget(self.status_lbl)
+
+        # KPI Cards
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(10)
+        c1, self.kpi_rec = _make_kpi_card("RECEPTOR", "Pending", self)
+        c2, self.kpi_ready = _make_kpi_card("LIGANDS READY", "0 / 0", self)
+        c3, self.kpi_alerts = _make_kpi_card("PAINS / BRENK ALERTS", "0", self)
+        c4, self.kpi_chiral = _make_kpi_card("UNDEFINED CHIRAL", "0", self)
+        c5, self.kpi_failed = _make_kpi_card("FAILED / SKIPPED", "0", self)
+        for c in (c1, c2, c3, c4, c5):
+            kpi_row.addWidget(c, 1)
+        root.addLayout(kpi_row)
+
+        # Receptor QC summary card
+        self.rec_qc_frame = QFrame(self)
+        self.rec_qc_frame.setProperty("strip", True)
+        rq_lay = QHBoxLayout(self.rec_qc_frame)
+        rq_lay.setContentsMargins(12, 8, 12, 8)
+        self.rec_qc_badge = QLabel("PENDING", self.rec_qc_frame)
+        self.rec_qc_badge.setProperty("pill", "neutral")
+        self.rec_qc_lbl = QLabel("No receptor loaded.", self.rec_qc_frame)
+        self.rec_qc_lbl.setWordWrap(True)
+        rq_lay.addWidget(self.rec_qc_badge)
+        rq_lay.addWidget(self.rec_qc_lbl, 1)
+        root.addWidget(self.rec_qc_frame)
+
+        # Ligand QC table
+        qc_box = QGroupBox("Ligand Preparation && QC Details", self)
+        qc_lay = QVBoxLayout(qc_box)
+        self.qc_table = QTableWidget(0, 9, qc_box)
+        self.qc_table.setHorizontalHeaderLabels(
+            ["ID", "Name", "Status", "HA", "Rg (Å)", "QED", "Alerts", "Chiral ?", "Message / Output"]
+        )
+        hdr_v = self.qc_table.horizontalHeader()
+        for col in range(8):
+            hdr_v.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr_v.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        self.qc_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.qc_table.setAlternatingRowColors(True)
+        self.qc_table.verticalHeader().setVisible(False)
+        self.qc_table.setSortingEnabled(True)
+        qc_lay.addWidget(self.qc_table)
+        root.addWidget(qc_box, 1)
+
+        # Step Settings
+        self.settings_panel = CollapsibleSettingsPanel("Step 5 Settings — Preparation Parameters", self)
+        sf = QFormLayout()
+        self.ff_combo = QComboBox(self.settings_panel.body_widget)
+        self.ff_combo.addItems(["AMBER", "CHARMM", "PARSE", "TYL06", "PEOEPB", "SWANSON"])
+        self.ph_spin = QDoubleSpinBox(self.settings_panel.body_widget)
+        self.ph_spin.setRange(0.0, 14.0)
+        self.ph_spin.setSingleStep(0.1)
+        self.ph_spin.setValue(7.4)
+        self.protonate_cb = QCheckBox("Enable pH protonation", self.settings_panel.body_widget)
+        self.strip_salts_cb = QCheckBox("Strip salts && counterions", self.settings_panel.body_widget)
+        self.tautomers_cb = QCheckBox("Canonicalize tautomers", self.settings_panel.body_widget)
+        self.enum_stereo_cb = QCheckBox("Auto-enumerate undefined chiral centers (up to 4)", self.settings_panel.body_widget)
+        self.workers_spin = QSpinBox(self.settings_panel.body_widget)
+        self.workers_spin.setRange(1, max(1, os.cpu_count() or 1))
+        sf.addRow("PDB2PQR Force Field:", self.ff_combo)
+        sf.addRow("Protonation pH:", self.ph_spin)
+        sf.addRow(self.protonate_cb)
+        sf.addRow(self.strip_salts_cb)
+        sf.addRow(self.tautomers_cb)
+        sf.addRow(self.enum_stereo_cb)
+        sf.addRow("Parallel Workers:", self.workers_spin)
+        self.settings_panel.body_layout.addLayout(sf)
+        root.addWidget(self.settings_panel)
+
+        self.prepare_btn.clicked.connect(self.prepare_requested.emit)
+        self.reprep_btn.clicked.connect(self.reprepare_failed_requested.emit)
+        self.settings_panel.save_as_default_requested.connect(self._save_as_default)
+        self.settings_panel.reset_to_default_requested.connect(lambda: self.apply_config(self._config))
+
+        self.apply_config(self._config)
+        self.apply_theme("light")
+
+    def apply_config(self, cfg: CarbonDockConfig) -> None:
+        self._config = cfg
+        self.ff_combo.setCurrentText(cfg.pdb2pqr.forcefield)
+        self.protonate_cb.setChecked(cfg.protonation.enabled)
+        self.strip_salts_cb.setChecked(cfg.protonation.strip_salts)
+        self.tautomers_cb.setChecked(cfg.protonation.standardize_tautomers)
+        self.enum_stereo_cb.setChecked(cfg.protonation.enumerate_undefined_stereo)
+        self.workers_spin.setValue(cfg.batch.max_parallel_ligands)
+
+    def apply_theme(self, theme_name: str) -> None:
+        self._theme = normalize_theme(theme_name)
+        p = get_palette(self._theme)
+        self.prepare_btn.setIcon(svg_icon("flask", color=p["primary_text"], size=15, theme=self._theme))
+        self.reprep_btn.setIcon(svg_icon("refresh", color=p["text"], size=14, theme=self._theme))
+        self.settings_panel.apply_theme(self._theme)
+        if self._project is not None:
+            self.refresh_from_project(self._project)
+
+    def set_running(self, running: bool, message: str | None = None) -> None:
+        self.prepare_btn.setEnabled(not running)
+        self.reprep_btn.setEnabled(not running)
+        self.prepare_btn.setText("Preparing..." if running else "Prepare Receptor(s) && Ligands")
+        if message is not None:
+            self.status_lbl.setText(message)
+
+    def update_progress(self, done: int, total: int, message: str) -> None:
+        if total > 0:
+            self.progress_bar.setRange(0, total)
+            self.progress_bar.setValue(min(done, total))
+        else:
+            self.progress_bar.setRange(0, 0)
+        self.status_lbl.setText(message)
+
+    def set_project(self, project: Project | None) -> None:
+        self._project = project
+        if project is not None:
+            self.ph_spin.setValue(project.ph)
+        self.refresh_from_project(project)
+
+    def refresh_from_project(self, project: Project | None) -> None:
+        self._project = project
+        p = get_palette(self._theme)
+        if project is None:
+            self.kpi_rec.setText("Pending")
+            self.kpi_ready.setText("0 / 0")
+            self.kpi_alerts.setText("0")
+            self.kpi_chiral.setText("0")
+            self.kpi_failed.setText("0")
+            self.rec_qc_badge.setText("PENDING")
+            self.rec_qc_badge.setProperty("pill", "neutral")
+            repolish(self.rec_qc_badge)
+            self.rec_qc_lbl.setText("No receptor loaded.")
+            self.qc_table.setRowCount(0)
+            return
+
+        # Receptor QC
+        rec = project.target
+        if rec is None:
+            self.kpi_rec.setText("Missing")
+            self.rec_qc_badge.setText("MISSING")
+            self.rec_qc_badge.setProperty("pill", "warn")
+            self.rec_qc_lbl.setText("Load a Target receptor in Step 3.")
+        else:
+            chains_txt = ",".join(rec.selected_chains) if rec.selected_chains else "All"
+            ready_rec = rec.prepared_pdbqt is not None and Path(rec.prepared_pdbqt).is_file()
+            self.kpi_rec.setText("Ready" if ready_rec else "Pending")
+            self.rec_qc_badge.setText("READY" if ready_rec else "PENDING")
+            self.rec_qc_badge.setProperty("pill", "ok" if ready_rec else "info")
+            warn_note = f" • {len(rec.health_warnings)} warning(s)" if rec.health_warnings else ""
+            self.rec_qc_lbl.setText(
+                f"{rec.name} — Chains: {chains_txt} • Cofactors kept: {len(rec.kept_cofactors)} "
+                f"• Metals kept: {len(rec.kept_metals) if rec.metal_selection_explicit else len(rec.zn_atoms)} "
+                f"• Waters: {'on (' + f'{rec.water_distance_cutoff:.1f} Å)' if rec.keep_waters else 'off'}{warn_note}"
+            )
+        repolish(self.rec_qc_badge)
+
+        # Ligand QC
+        ligs = project.ligands
+        ready_n = sum(1 for l in ligs if l.status in {LigandStatus.READY, LigandStatus.COMPLETED})
+        fail_n = sum(1 for l in ligs if l.status == LigandStatus.FAILED)
+        skip_n = sum(1 for l in ligs if l.status == LigandStatus.SKIPPED)
+        alert_n = sum(1 for l in ligs if l.descriptors.pains_alerts or l.descriptors.brenk_alerts)
+        chiral_n = sum(1 for l in ligs if l.descriptors.unspecified_chiral_centers > 0)
+        self.kpi_ready.setText(f"{ready_n} / {len(ligs)}")
+        self.kpi_alerts.setText(str(alert_n))
+        self.kpi_chiral.setText(str(chiral_n))
+        self.kpi_failed.setText(f"{fail_n} / {skip_n}")
+
+        was_sort = self.qc_table.isSortingEnabled()
+        self.qc_table.setSortingEnabled(False)
+        try:
+            self.qc_table.setRowCount(len(ligs))
+            for row, lig in enumerate(ligs):
+                d = lig.descriptors
+                alerts = ", ".join([*(f"PAINS:{a}" for a in d.pains_alerts[:1]), *(f"Brenk:{a}" for a in d.brenk_alerts[:1])]) or "-"
+                chiral = f"⚠ {d.unspecified_chiral_centers}" if d.unspecified_chiral_centers > 0 else "-"
+                msg = lig.error or (lig.prepared_pdbqt.name if lig.prepared_pdbqt else "Awaiting preparation")
+                cells: list[tuple[str, object]] = [
+                    (lig.id, lig.id),
+                    (lig.name, lig.name),
+                    (lig.status.value, lig.status.value),
+                    (str(d.heavy_atoms) if d.heavy_atoms else "-", d.heavy_atoms or None),
+                    (f"{d.radius_of_gyration:.2f}" if d.radius_of_gyration else "-", d.radius_of_gyration or None),
+                    (f"{d.qed:.2f}" if d.qed is not None else "-", d.qed),
+                    (alerts, len(d.pains_alerts) + len(d.brenk_alerts)),
+                    (chiral, d.unspecified_chiral_centers),
+                    (msg, msg),
+                ]
+                for col, (text, sval) in enumerate(cells):
+                    item = SortableTableWidgetItem(text, sort_value=sval)
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    if col != 8:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if col == 2:
+                        if lig.status in {LigandStatus.READY, LigandStatus.COMPLETED}:
+                            item.setForeground(QColor(p["success"]))
+                        elif lig.status == LigandStatus.FAILED:
+                            item.setForeground(QColor(p["danger"]))
+                        elif lig.status == LigandStatus.SKIPPED:
+                            item.setForeground(QColor(p["warning"]))
+                    elif col == 6 and (d.pains_alerts or d.brenk_alerts):
+                        item.setForeground(QColor(p["warning"]))
+                    elif col == 7 and d.unspecified_chiral_centers > 0:
+                        item.setForeground(QColor(p["warning"]))
+                    self.qc_table.setItem(row, col, item)
+        finally:
+            self.qc_table.setSortingEnabled(was_sort)
+
+    def _save_as_default(self) -> None:
+        self._config.pdb2pqr.forcefield = self.ff_combo.currentText()
+        self._config.protonation.enabled = self.protonate_cb.isChecked()
+        self._config.protonation.strip_salts = self.strip_salts_cb.isChecked()
+        self._config.protonation.standardize_tautomers = self.tautomers_cb.isChecked()
+        self._config.protonation.enumerate_undefined_stereo = self.enum_stereo_cb.isChecked()
+        self._config.batch.max_parallel_ligands = self.workers_spin.value()
+        self._config.save()
+        self.config_default_saved.emit(self._config)
+        self.log_message.emit("info", "Saved Step 5 preparation defaults to config.json.")
+
+    def reset(self) -> None:
+        self._project = None
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.set_running(False, "Ready to prepare receptor(s) and ligands.")
+        self.refresh_from_project(None)

@@ -11,6 +11,7 @@ import tempfile
 from carbondock import __version__
 from carbondock.analysis.analytics import export_ifp_heatmap_svg
 from carbondock.analysis.complex_builder import build_complex_pdb
+from carbondock.analysis.html_report import export_html_report
 from carbondock.analysis.plip_export import (
     export_report_csv,
     export_report_json,
@@ -33,6 +34,7 @@ from carbondock.core.citations import export_citations_txt
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import LigandItem, LigandStatus, PoseResult, Project, Receptor
 from carbondock.core.paths import KNOWN_TOOLS, ToolRegistry, check_python_dependencies, has_python_vina
+from carbondock.core.project_io import load_project
 from carbondock.core.runner import TaskRunner, TaskSpec
 from carbondock.core.workflow import run_headless_workflow
 
@@ -100,18 +102,46 @@ def _cmd_inspect(pdb_file: Path) -> int:
         print(f"Error: file not found: {pdb_file}", file=sys.stderr)
         return 1
     info = StructureInfo(pdb_file)
+    classified = info.classify_hetatms()
+    health = info.inspect_health()
     print(f"File           : {info.path}")
     print(f"Format         : {'PDBQT' if info.is_pdbqt else 'PDB'}")
     print(f"Total atoms    : {len(info.atoms)}")
     print(f"Heavy atoms    : {info.heavy_atom_count()}")
     print(f"Chains         : {', '.join(info.chains) if info.chains else '-'}")
     print(f"Protein res    : {len(info.protein_residues)}")
+    print(f"Waters         : {health.water_count}")
     print(f"Hetero res     : {info.het_residues}")
     print(f"Zn atoms       : {info.zn_atoms}")
     print(f"Other metals   : {info.metals}")
     if info.heavy_atom_count() > 0:
         print(f"Rg (heavy)     : {info.radius_of_gyration():.3f} A")
         print(f"Optimal box    : {info.optimal_box_size()} A")
+    print("\nChain Summary:")
+    for row in info.chain_summary():
+        ch = row["chain"] or "(blank)"
+        print(
+            f"  Chain {ch:<3}: {row['protein_residues']} res, {row['heavy_atoms']} heavy atoms, "
+            f"{row['cofactors']} cofactor(s), {row['metals']} metal(s), {row['ligands']} ligand(s), {row['waters']} water(s)"
+        )
+    if classified["cofactors"]:
+        print("\nBiological Cofactors:")
+        for h in classified["cofactors"]:
+            print(f"  {h.selection:<16} ({h.atom_count} heavy atoms)")
+    if classified["metals"]:
+        print("\nMetal Ions:")
+        for h in classified["metals"]:
+            print(f"  {h.selection:<16} (default charge {h.default_charge:+.2f})")
+    if classified["ligands"]:
+        print("\nCo-Crystal Ligands:")
+        for h in classified["ligands"]:
+            print(f"  {h.selection:<16} ({h.atom_count} heavy atoms)")
+    print("\nReceptor Health:")
+    if health.warnings:
+        for w in health.warnings:
+            print(f"  [WARN] {w}")
+    else:
+        print("  Clean — no altlocs, chain breaks, or missing backbone atoms detected.")
     return 0
 
 
@@ -153,7 +183,19 @@ def _cmd_prep_ligands(
     return 0 if fail_count == 0 else 1
 
 
-def _cmd_prep_receptor(pdb_file: Path, out_dir: Path, ph: float, forcefield: str, keep_metals: bool) -> int:
+def _cmd_prep_receptor(
+    pdb_file: Path,
+    out_dir: Path,
+    ph: float,
+    forcefield: str,
+    keep_metals: bool,
+    *,
+    chains: str = "",
+    keep_cofactors: str = "",
+    keep_waters: bool = False,
+    water_cutoff: float = 4.5,
+    water_ref: str = "",
+) -> int:
     if not pdb_file.is_file():
         if is_pdb_code(str(pdb_file)):
             pdb_file = fetch_pdb_from_rcsb(str(pdb_file), out_dir)
@@ -161,10 +203,27 @@ def _cmd_prep_receptor(pdb_file: Path, out_dir: Path, ph: float, forcefield: str
         else:
             print(f"Error: file not found (and not a valid 4-char PDB ID): {pdb_file}", file=sys.stderr)
             return 1
-    rec = Receptor(name=pdb_file.stem, source_path=pdb_file, keep_metals=keep_metals)
+    selected_chains = [c.strip() for c in chains.split(",") if c.strip()]
+    kept_cofactors = [c.strip() for c in keep_cofactors.split(",") if c.strip()]
+    rec = Receptor(
+        name=pdb_file.stem,
+        source_path=pdb_file,
+        keep_metals=keep_metals,
+        selected_chains=selected_chains,
+        kept_cofactors=kept_cofactors,
+        keep_waters=keep_waters,
+        water_distance_cutoff=water_cutoff,
+        water_reference_selection=water_ref.strip(),
+    )
     prepare_receptor(rec, output_dir=out_dir, ph=ph, forcefield=forcefield)
     print(f"Receptor PDB  : {rec.prepared_pdb}")
     print(f"Receptor PDBQT: {rec.prepared_pdbqt}")
+    if selected_chains:
+        print(f"Chains kept   : {', '.join(selected_chains)}")
+    if kept_cofactors:
+        print(f"Cofactors kept: {', '.join(kept_cofactors)}")
+    if keep_waters:
+        print(f"Waters kept   : within {water_cutoff:.1f} A of {water_ref.strip() or 'primary ligand'}")
     print(f"Zn atoms      : {rec.zn_atoms}")
     print(f"Other metals  : {rec.metals}")
     return 0
@@ -239,6 +298,46 @@ def _cmd_ifp_heatmap(xml_files: list[Path], out_svg: Path, top_n: int) -> int:
         reports.append(parse_plip_xml(xml_path, ligand_id=f"lig_{idx:04d}", ligand_name=xml_path.stem))
     written = export_ifp_heatmap_svg(reports, out_svg, top_n_features=top_n)
     print(f"IFP heatmap SVG: {written}")
+    return 0
+
+
+def _cmd_report(project_json: Path, out_html: Path | None) -> int:
+    if not project_json.is_file():
+        print(f"Error: project manifest not found: {project_json}", file=sys.stderr)
+        return 1
+    proj = load_project(project_json)
+    reports: list[PLIPReport] = []
+    seen_keys: set[tuple[str, int]] = set()
+    rec_name = proj.target.name if proj.target else ""
+    for lig in proj.ligands:
+        for pose in (*lig.target_poses, *lig.offtarget_poses):
+            key = (lig.id, pose.pose_id)
+            if key in seen_keys:
+                continue
+            candidates = []
+            if pose.plip_report_path:
+                candidates.append(Path(pose.plip_report_path))
+            candidates.append(proj.ligand_results_dir(lig.id) / "plip" / f"pose_{pose.pose_id:02d}" / "report.xml")
+            xml_file = next((c for c in candidates if c.is_file()), None)
+            if xml_file is None:
+                continue
+            try:
+                reports.append(
+                    parse_plip_xml(
+                        xml_file,
+                        ligand_id=lig.id,
+                        ligand_name=lig.name,
+                        receptor_name=rec_name,
+                        pose_id=pose.pose_id,
+                    )
+                )
+                seen_keys.add(key)
+            except Exception:
+                continue
+    prefix = series_export_prefix(proj, reports)
+    dest = out_html if out_html is not None else (proj.results_dir / f"{prefix}_report.html")
+    written = export_html_report(proj, dest, reports=reports)
+    print(f"HTML Report: {written} ({len(proj.ligands)} ligands, {len(reports)} PLIP report(s))")
     return 0
 
 
@@ -359,6 +458,11 @@ def build_parser() -> argparse.ArgumentParser:
     prec.add_argument("--ph", type=float, default=7.4, help="Target protonation pH (default: 7.4)")
     prec.add_argument("--ff", default="AMBER", help="Forcefield for PDB2PQR (default: AMBER)")
     prec.add_argument("--keep-metals", action="store_true", help="Keep non-Zn metal ions")
+    prec.add_argument("--chains", default="", help="Comma-separated chains to retain (e.g. A,B)")
+    prec.add_argument("--keep-cofactors", default="", help="Comma-separated cofactor selections (e.g. A:HEM:500)")
+    prec.add_argument("--keep-waters", action="store_true", help="Retain crystallographic waters near the binding site")
+    prec.add_argument("--water-cutoff", type=float, default=4.5, help="Water retention cutoff in Angstroms (default: 4.5)")
+    prec.add_argument("--water-ref", default="", help="Reference selection for water retention (e.g. A:JXM:1876)")
 
     bcomp = sub.add_parser("build-complex", help="Assemble a normalized protein-ligand complex PDB")
     bcomp.add_argument("receptor_pdb", type=Path, help="Receptor PDB/PDBQT path")
@@ -377,6 +481,10 @@ def build_parser() -> argparse.ArgumentParser:
     hmap.add_argument("xml_files", nargs="+", type=Path, help="PLIP report.xml paths")
     hmap.add_argument("--out", required=True, type=Path, help="Output SVG path")
     hmap.add_argument("--top", type=int, default=25, help="Max interaction columns (default: 25)")
+
+    rep_p = sub.add_parser("report", help="Generate a standalone offline HTML report from project.carbondock.json")
+    rep_p.add_argument("project_json", type=Path, help="Path to project.carbondock.json")
+    rep_p.add_argument("--out", type=Path, default=None, help="Output HTML report path")
 
     run_p = sub.add_parser("run", help="Run a headless JSON batch docking + PLIP workflow")
     run_p.add_argument("workflow_json", type=Path, help="Path to workflow JSON spec")
@@ -413,6 +521,11 @@ def main(argv: list[str] | None = None) -> int:
             ph=args.ph,
             forcefield=args.ff,
             keep_metals=args.keep_metals,
+            chains=args.chains,
+            keep_cofactors=args.keep_cofactors,
+            keep_waters=args.keep_waters,
+            water_cutoff=args.water_cutoff,
+            water_ref=args.water_ref,
         )
     if args.command == "build-complex":
         return _cmd_build_complex(args.receptor_pdb, args.ligand_pose, args.out)
@@ -422,6 +535,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_rmsd(args.reference, args.pose)
     if args.command == "ifp-heatmap":
         return _cmd_ifp_heatmap(args.xml_files, args.out, args.top)
+    if args.command == "report":
+        return _cmd_report(args.project_json, out_html=args.out)
     if args.command == "run":
         return _cmd_run(args.workflow_json, prep_only=args.prep_only)
     parser.print_help()

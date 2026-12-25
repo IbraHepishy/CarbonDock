@@ -1,4 +1,4 @@
-"""PySide6 Multi-Ligand Results Dashboard & Embedded PLIP Interactions Viewer."""
+"""Step 8 — Unified Single/Consensus Results Dashboard & Embedded PLIP Interactions Viewer."""
 
 from __future__ import annotations
 
@@ -8,8 +8,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -19,18 +22,27 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QTableWidget,
-    QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from carbondock.analysis.analytics import export_ifp_heatmap_svg
+from carbondock.analysis.consensus import (
+    CONSENSUS_METHODS,
+    ConsensusLigandResult,
+    compute_consensus_ranking,
+    compute_efficiency_indices,
+)
+from carbondock.analysis.html_report import export_html_report
 from carbondock.analysis.plip_export import export_series_csv, export_series_xlsx, series_export_prefix
 from carbondock.analysis.plip_models import PLIPReport, parse_plip_xml
 from carbondock.analysis.plip_service import _has_xlsxwriter
 from carbondock.core.citations import export_citations_txt
+from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import (
     DockingMode,
+    DockingProgram,
     LigandItem,
     LigandStatus,
     PoseResult,
@@ -42,80 +54,108 @@ from carbondock.core.models import (
 from carbondock.core.project_io import load_project, save_project
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.mol_preview import LigandPreviewWidget
+from carbondock.gui.sar_panel import SARChartsPanel
+from carbondock.gui.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.table_utils import SortableTableWidgetItem, ki_to_molar
-from carbondock.gui.theme import INTERACTION_COLORS, get_palette, normalize_theme
+from carbondock.gui.theme import INTERACTION_COLORS, get_palette, normalize_theme, repolish
 
 
 class ResultsTab(QWidget):
-    """Unified multi-ligand ranking table, pose inspector, and PLIP interaction panel."""
+    """Unified single/consensus multi-ligand ranking table, pose inspector, and PLIP panel."""
 
     project_loaded = Signal(object)  # Project
     run_plip_pose_requested = Signal(object, int)  # (LigandItem, pose_id)
-    run_plip_batch_requested = Signal(int)  # top_n_ligands
+    run_plip_batch_requested = Signal(int)  # top_k_poses
     open_pymol_requested = Signal(object, list)  # (LigandItem, list[PoseResult])
+    open_pymol_consensus_requested = Signal(object)  # LigandItem
     compute_redock_rmsd_requested = Signal()
     open_pymol_redock_requested = Signal(object, list)  # (LigandItem, list[PoseResult])
     new_docking_requested = Signal()
+    config_default_saved = Signal(object)  # CarbonDockConfig
     log_message = Signal(str, str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, config: CarbonDockConfig | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("results_tab")
+        self._config = config or CarbonDockConfig()
         self._project: Project | None = None
         self._ranked_ligands: list[LigandItem] = []
+        self._consensus_by_id: dict[str, ConsensusLigandResult] = {}
         self._current_ligand: LigandItem | None = None
         self._current_report: PLIPReport | None = None
         self._reports_cache: dict[tuple[str, int], PLIPReport] = {}
+        self._active_engine_cols: list[str] = []
         self._theme = "light"
 
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 12, 16, 10)
+        root.setSpacing(8)
 
-        # Top bar
+        # Top action bar
         top_bar = QHBoxLayout()
-        self.load_btn = QPushButton("Load Project...", self)
-        self.save_btn = QPushButton("Save Project", self)
-        self.export_btn = QPushButton("Export Series (CSV / IFP / XLSX / SVG)...", self)
+        top_bar.setSpacing(6)
+        self.load_btn = QPushButton("Load...", self)
+        self.save_btn = QPushButton("Save", self)
+        self.export_btn = QPushButton("Export Series...", self)
+        self.export_btn.setToolTip("Export CSV, IFP Matrix, XLSX, SVG IFP Heatmap, HTML Report & Citations")
         self.export_btn.setProperty("variant", "primary")
-        self.export_cit_btn = QPushButton("Export Citations...", self)
-        self.redock_rmsd_btn = QPushButton("Redock RMSD...", self)
-        self.redock_rmsd_btn.setToolTip(
-            "Compute heavy-atom RMSD of docked poses against the co-crystallized / reference ligand"
-        )
-        self.pymol_align_btn = QPushButton("Align Co-Crystal in PyMOL", self)
-        self.pymol_align_btn.setToolTip(
-            "Open Target, Co-Crystallized Reference, and Docked Pose(s) superposed & aligned in PyMOL"
-        )
-        self.pymol_btn = QPushButton("Open in PyMOL", self)
-        self.new_docking_btn = QPushButton("New Docking / Reset", self)
+        self.export_html_btn = QPushButton("HTML Report...", self)
+        self.export_html_btn.setToolTip("Export standalone offline interactive HTML report")
+        self.export_cit_btn = QPushButton("Citations...", self)
+        self.redock_rmsd_btn = QPushButton("Redock RMSD", self)
+        self.pymol_align_btn = QPushButton("Align Ref", self)
+        self.pymol_align_btn.setToolTip("Align docked poses onto co-crystallized reference in PyMOL")
+        self.pymol_overlay_btn = QPushButton("Overlay Engines", self)
+        self.pymol_overlay_btn.setToolTip("Overlay top docked poses from all engines in PyMOL")
+        self.pymol_btn = QPushButton("PyMOL", self)
+        self.pymol_btn.setToolTip("Open selected pose(s) in PyMOL")
+        self.new_docking_btn = QPushButton("Reset", self)
         self.new_docking_btn.setProperty("variant", "danger")
-        self.new_docking_btn.setToolTip("Clear current project results and reinitialize to dock a new target/ligand")
+        self.new_docking_btn.hide()  # Global New / Reset lives in TopHeaderBar
+
         top_bar.addWidget(self.load_btn)
         top_bar.addWidget(self.save_btn)
         top_bar.addWidget(self.export_btn)
+        top_bar.addWidget(self.export_html_btn)
         top_bar.addWidget(self.export_cit_btn)
         top_bar.addStretch(1)
         top_bar.addWidget(self.redock_rmsd_btn)
         top_bar.addWidget(self.pymol_align_btn)
+        top_bar.addWidget(self.pymol_overlay_btn)
         top_bar.addWidget(self.pymol_btn)
-        top_bar.addWidget(self.new_docking_btn)
         root.addLayout(top_bar)
 
+        # Consensus Live Re-Ranking Bar
+        self.consensus_bar = QHBoxLayout()
+        self.consensus_badge = QLabel("Single Engine", self)
+        self.consensus_badge.setProperty("pill", "info")
+        self.consensus_label = QLabel("Consensus Method:", self)
+        self.consensus_method_combo = QComboBox(self)
+        for key, label in CONSENSUS_METHODS:
+            self.consensus_method_combo.addItem(label, key)
+        idx_cm = self.consensus_method_combo.findData(self._config.consensus.method)
+        if idx_cm >= 0:
+            self.consensus_method_combo.setCurrentIndex(idx_cm)
+        self.consensus_hint = QLabel("Live re-ranking without re-docking • High confidence ≤ 2.0 Å cross-engine RMSD", self)
+        self.consensus_hint.setProperty("role", "muted")
+        self.consensus_bar.addWidget(self.consensus_badge)
+        self.consensus_bar.addWidget(self.consensus_label)
+        self.consensus_bar.addWidget(self.consensus_method_combo)
+        self.consensus_bar.addWidget(self.consensus_hint, 1)
+        root.addLayout(self.consensus_bar)
+
+        # Inner Tabs: Ranking/Poses/PLIP & SAR Charts/Analytics
+        self.inner_tabs = QTabWidget(self)
+        self.ranking_page = QWidget(self.inner_tabs)
+        rp_lay = QVBoxLayout(self.ranking_page)
+        rp_lay.setContentsMargins(0, 6, 0, 0)
+        rp_lay.setSpacing(8)
+
         # Master Ranking Table + 2D Structure Preview
-        rank_box = QGroupBox("Ligand Series Ranking", self)
+        rank_box = QGroupBox("Ligand Series Ranking", self.ranking_page)
         rank_layout = QHBoxLayout(rank_box)
         top_splitter = QSplitter(Qt.Orientation.Horizontal, rank_box)
         self.ranking_table = QTableWidget(0, 14, top_splitter)
-        self.ranking_table.setHorizontalHeaderLabels(
-            [
-                "Rank", "Ligand ID", "Ligand Name", "Status", "Best Affinity (kcal/mol)",
-                "CNN Score", "CNN Affinity",
-                "Est. Ki", "Unit", "LE", "Ref RMSD (A)", "H-Bonds", "Total PLIP", "Selectivity",
-            ]
-        )
-        r_header = self.ranking_table.horizontalHeader()
-        for col in range(14):
-            r_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        self.ranking_table.setColumnWidth(2, 150)
         self.ranking_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.ranking_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.ranking_table.setAlternatingRowColors(True)
@@ -127,22 +167,32 @@ class ResultsTab(QWidget):
         top_splitter.setStretchFactor(0, 5)
         top_splitter.setStretchFactor(1, 1)
         rank_layout.addWidget(top_splitter)
-        root.addWidget(rank_box, 2)
+        rp_lay.addWidget(rank_box, 2)
 
         # Lower Splitter: Poses (left) + Embedded PLIP Panel (right)
-        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        splitter = QSplitter(Qt.Orientation.Horizontal, self.ranking_page)
 
         self.poses_box = QGroupBox("Poses for Selected Ligand", splitter)
         poses_layout = QVBoxLayout(self.poses_box)
-        self.poses_table = QTableWidget(0, 11, self.poses_box)
+
+        pose_top_bar = QHBoxLayout()
+        self.pose_engine_label = QLabel("Pose Engine:", self.poses_box)
+        self.pose_engine_combo = QComboBox(self.poses_box)
+        self.pose_engine_combo.setMinimumWidth(140)
+        pose_top_bar.addWidget(self.pose_engine_label)
+        pose_top_bar.addWidget(self.pose_engine_combo)
+        pose_top_bar.addStretch(1)
+        poses_layout.addLayout(pose_top_bar)
+
+        self.poses_table = QTableWidget(0, 12, self.poses_box)
         self.poses_table.setHorizontalHeaderLabels(
             [
-                "Pose", "Affinity (kcal/mol)", "CNN Score", "CNN Aff", "CNN_VS",
+                "Pose", "Affinity (kcal/mol)", "CNN Score", "CNN Aff", "CNN_VS", "Intramol",
                 "Est. Ki", "Unit", "LE", "RMSD l.b.", "Ref RMSD (A)", "PLIP",
             ]
         )
         p_header = self.poses_table.horizontalHeader()
-        for col in range(11):
+        for col in range(12):
             p_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
         p_header.setStretchLastSection(True)
         self.poses_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -164,10 +214,8 @@ class ResultsTab(QWidget):
         self.plip_pose_btn.setProperty("variant", "primary")
         self.plip_batch_spin = QSpinBox(plip_box)
         self.plip_batch_spin.setRange(1, 50)
-        self.plip_batch_spin.setValue(3)
-        self.plip_batch_spin.setToolTip("Top N poses per ligand to analyze across all completed ligands")
-        self.plip_batch_btn = QPushButton("Batch PLIP (Top N Poses)", plip_box)
-        self.plip_batch_btn.setToolTip("Run PLIP profiling on the top N poses for every completed ligand")
+        self.plip_batch_spin.setValue(max(1, self._config.plip.top_n_poses))
+        self.plip_batch_btn = QPushButton("Batch PLIP (Top N)", plip_box)
         plip_bar.addWidget(self.plip_filter)
         plip_bar.addStretch(1)
         plip_bar.addWidget(self.plip_pose_btn)
@@ -202,23 +250,67 @@ class ResultsTab(QWidget):
         splitter.addWidget(plip_box)
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 6)
-        root.addWidget(splitter, 3)
+        rp_lay.addWidget(splitter, 3)
+
+        self.sar_panel = SARChartsPanel(self.inner_tabs)
+        self.inner_tabs.addTab(self.ranking_page, "Ranking, Poses && PLIP")
+        self.inner_tabs.addTab(self.sar_panel, "SAR Charts && Analytics")
+        root.addWidget(self.inner_tabs, 1)
+
+        # Collapsible Step Settings
+        self.settings_panel = CollapsibleSettingsPanel("Step 8 Settings — Results Analysis && PLIP", self)
+        sf = QFormLayout()
+        self.plip_xlsx_cb = QCheckBox("Generate styled Excel (.xlsx) reports", self.settings_panel.body_widget)
+        self.plip_xml_cb = QCheckBox("Save PLIP XML report", self.settings_panel.body_widget)
+        self.plip_pse_cb = QCheckBox("Generate PyMOL session (.pse)", self.settings_panel.body_widget)
+        self.rmsd_cutoff_spin = QDoubleSpinBox(self.settings_panel.body_widget)
+        self.rmsd_cutoff_spin.setRange(0.5, 5.0)
+        self.rmsd_cutoff_spin.setSingleStep(0.25)
+        sf.addRow(self.plip_xlsx_cb)
+        sf.addRow(self.plip_xml_cb)
+        sf.addRow(self.plip_pse_cb)
+        sf.addRow("High-Confidence Pose RMSD Cutoff (Å):", self.rmsd_cutoff_spin)
+        self.settings_panel.body_layout.addLayout(sf)
+        root.addWidget(self.settings_panel)
 
         # Signals
         self.load_btn.clicked.connect(self._load_project_dialog)
         self.save_btn.clicked.connect(self._save_project)
         self.export_btn.clicked.connect(self._export_series)
+        self.export_html_btn.clicked.connect(self._export_html_report)
         self.export_cit_btn.clicked.connect(self._export_citations)
+        self.sar_panel.export_html_requested.connect(self._export_html_report)
         self.redock_rmsd_btn.clicked.connect(self.compute_redock_rmsd_requested.emit)
         self.pymol_align_btn.clicked.connect(self._emit_open_pymol_redock)
+        self.pymol_overlay_btn.clicked.connect(self._emit_open_pymol_consensus)
         self.pymol_btn.clicked.connect(self._emit_open_pymol)
         self.new_docking_btn.clicked.connect(self.new_docking_requested.emit)
+        self.consensus_method_combo.currentIndexChanged.connect(self._on_consensus_method_changed)
+        self.rmsd_cutoff_spin.valueChanged.connect(self._on_consensus_method_changed)
+        self.pose_engine_combo.currentIndexChanged.connect(self._on_pose_engine_changed)
         self.ranking_table.itemSelectionChanged.connect(self._on_ligand_selected)
         self.poses_table.itemSelectionChanged.connect(self._on_pose_selected)
         self.plip_filter.currentTextChanged.connect(self._refresh_plip_table)
         self.plip_pose_btn.clicked.connect(self._emit_run_plip_pose)
         self.plip_batch_btn.clicked.connect(lambda: self.run_plip_batch_requested.emit(self.plip_batch_spin.value()))
+        self.settings_panel.save_as_default_requested.connect(self._save_as_default)
+        self.settings_panel.reset_to_default_requested.connect(lambda: self.apply_config(self._config))
+
+        self.apply_config(self._config)
         self.apply_theme("light")
+
+    def apply_config(self, cfg: CarbonDockConfig) -> None:
+        self._config = cfg
+        self.plip_xlsx_cb.setChecked(cfg.plip.generate_xlsx)
+        self.plip_xml_cb.setChecked(cfg.plip.generate_xml)
+        self.plip_pse_cb.setChecked(cfg.plip.generate_pse)
+        self.plip_batch_spin.setValue(max(1, cfg.plip.top_n_poses))
+        self.rmsd_cutoff_spin.setValue(cfg.consensus.pose_rmsd_cutoff)
+        idx = self.consensus_method_combo.findData(cfg.consensus.method)
+        if idx >= 0:
+            self.consensus_method_combo.blockSignals(True)
+            self.consensus_method_combo.setCurrentIndex(idx)
+            self.consensus_method_combo.blockSignals(False)
 
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
@@ -226,11 +318,15 @@ class ResultsTab(QWidget):
         self.load_btn.setIcon(svg_icon("folder", color=p["text"], size=14, theme=self._theme))
         self.save_btn.setIcon(svg_icon("save", color=p["text"], size=14, theme=self._theme))
         self.export_btn.setIcon(svg_icon("export", color=p["primary_text"], size=14, theme=self._theme))
+        self.export_html_btn.setIcon(svg_icon("export", color=p["primary"], size=14, theme=self._theme))
         self.pymol_btn.setIcon(svg_icon("eye", color=p["primary"], size=14, theme=self._theme))
+        self.pymol_overlay_btn.setIcon(svg_icon("layers", color=p["primary"], size=14, theme=self._theme))
         self.pymol_align_btn.setIcon(svg_icon("sparkles", color=p["primary"], size=14, theme=self._theme))
         self.plip_pose_btn.setIcon(svg_icon("flask", color=p["primary_text"], size=14, theme=self._theme))
         self.new_docking_btn.setIcon(svg_icon("reset", color=p["danger"], size=14, theme=self._theme))
         self.preview_widget.set_theme(self._theme)
+        self.sar_panel.apply_theme(self._theme)
+        self.settings_panel.apply_theme(self._theme)
         if self._project is not None:
             sel_id = self._current_ligand.id if self._current_ligand else None
             self.refresh_ranking(select_ligand_id=sel_id)
@@ -246,14 +342,56 @@ class ResultsTab(QWidget):
     def set_project(self, project: Project | None) -> None:
         self._project = project
         self._reports_cache.clear()
+        self._consensus_by_id.clear()
         self._current_ligand = None
         self._current_report = None
         self.poses_box.setTitle("Poses for Selected Ligand")
         self.set_plip_running(False)
-        if project is None:
+        if project is not None:
+            idx = self.consensus_method_combo.findData(project.consensus_method)
+            if idx >= 0:
+                self.consensus_method_combo.blockSignals(True)
+                self.consensus_method_combo.setCurrentIndex(idx)
+                self.consensus_method_combo.blockSignals(False)
+        else:
             self.preview_widget.clear()
             self.plip_summary_lbl.setText("Select a pose to view or run PLIP analysis.")
         self.refresh_ranking()
+
+    def set_consensus_method(self, method: str, rmsd_cutoff: float | None = None) -> None:
+        idx = self.consensus_method_combo.findData(method)
+        if idx >= 0:
+            self.consensus_method_combo.blockSignals(True)
+            self.consensus_method_combo.setCurrentIndex(idx)
+            self.consensus_method_combo.blockSignals(False)
+        if rmsd_cutoff is not None:
+            self.rmsd_cutoff_spin.blockSignals(True)
+            self.rmsd_cutoff_spin.setValue(float(rmsd_cutoff))
+            self.rmsd_cutoff_spin.blockSignals(False)
+        if self._project is not None:
+            self._project.consensus_method = method
+            self.refresh_ranking(
+                select_ligand_id=self._current_ligand.id if self._current_ligand else None,
+                recompute_rmsd=False,
+            )
+
+    def _on_consensus_method_changed(self) -> None:
+        method = str(self.consensus_method_combo.currentData() or "ecr")
+        if self._project is not None:
+            self._project.consensus_method = method
+            sel_id = self._current_ligand.id if self._current_ligand else None
+            self.refresh_ranking(select_ligand_id=sel_id, recompute_rmsd=False)
+            self.log_message.emit("info", f"Live re-ranked results using consensus method: {method.upper()}.")
+
+    def _engine_names_for_project(self) -> list[str]:
+        if self._project is None:
+            return []
+        names = [e.value for e in self._project.effective_engines()]
+        for lig in self._project.ligands:
+            for k in lig.engine_poses:
+                if k not in names:
+                    names.append(k)
+        return names
 
     def register_plip_report(self, report: PLIPReport) -> None:
         self._reports_cache[(report.ligand_id, report.pose_id)] = report
@@ -261,101 +399,238 @@ class ResultsTab(QWidget):
         selected_poses = self._selected_poses()
         prev_pose_id = selected_poses[0].pose_id if selected_poses else None
 
-        self.refresh_ranking(select_ligand_id=prev_lig_id or report.ligand_id)
+        self.refresh_ranking(select_ligand_id=prev_lig_id or report.ligand_id, recompute_rmsd=False)
         if self._current_ligand and self._current_ligand.id == report.ligand_id:
             self._populate_poses(self._current_ligand, select_pose_id=report.pose_id)
             self._show_plip_report(report)
         elif self._current_ligand and prev_pose_id is not None:
             self._populate_poses(self._current_ligand, select_pose_id=prev_pose_id)
 
-    def refresh_ranking(self, select_ligand_id: str | None = None) -> None:
+    def refresh_ranking(
+        self,
+        select_ligand_id: str | None = None,
+        *,
+        recompute_rmsd: bool = True,
+    ) -> None:
         if self._project is None:
             self._ranked_ligands = []
+            self._consensus_by_id = {}
             self.ranking_table.setRowCount(0)
             self.poses_table.setRowCount(0)
             self.plip_table.setRowCount(0)
+            self.consensus_badge.setText("No Project")
+            self.consensus_badge.setProperty("pill", "neutral")
+            repolish(self.consensus_badge)
+            self.pymol_overlay_btn.setVisible(False)
             return
 
-        ranked = rank_ligands(self._project.ligands)
-        self._ranked_ligands = ranked
-        has_cnn = any(
-            lig.best_target_pose is not None and lig.best_target_pose.cnn_score is not None
-            for lig in ranked
-        )
-        default_sort_col = 5 if has_cnn else 4
-        default_sort_order = Qt.SortOrder.DescendingOrder if has_cnn else Qt.SortOrder.AscendingOrder
+        eng_names = self._engine_names_for_project()
+        is_consensus = len(eng_names) >= 2
+        self._active_engine_cols = eng_names if is_consensus else []
+        cutoff = float(self.rmsd_cutoff_spin.value())
+        method = str(self.consensus_method_combo.currentData() or self._project.consensus_method or "ecr")
 
+        self.pymol_overlay_btn.setVisible(is_consensus)
+        self.consensus_label.setVisible(is_consensus)
+        self.consensus_method_combo.setVisible(is_consensus)
+        self.pose_engine_label.setVisible(is_consensus)
+        self.pose_engine_combo.setVisible(is_consensus)
+        self.consensus_hint.setText(
+            f"Live re-ranking without re-docking • High confidence ≤ {cutoff:.1f} Å cross-engine RMSD"
+            if is_consensus
+            else "Single-engine docking results with MedChem efficiency indices"
+        )
+        if is_consensus:
+            self.consensus_badge.setText(f"Consensus • {len(eng_names)} Engines")
+            self.consensus_badge.setProperty("pill", "consensus")
+        else:
+            self.consensus_badge.setText(f"Single • {eng_names[0] if eng_names else self._project.program.value}")
+            self.consensus_badge.setProperty("pill", "info")
+        repolish(self.consensus_badge)
+
+        # Compute consensus ranking (also updates LE/LLE/BEI/SEI in lig.consensus_metrics)
+        cons_results = compute_consensus_ranking(
+            self._project.ligands,
+            eng_names,
+            method=method,
+            ecr_sigma=self._config.consensus.ecr_sigma,
+            pose_rmsd_cutoff=cutoff,
+            compute_pose_rmsd=recompute_rmsd,
+        )
+        self._consensus_by_id = {r.ligand_id: r for r in cons_results}
+        by_id = {lig.id: lig for lig in self._project.ligands}
+
+        if is_consensus:
+            ranked = [by_id[r.ligand_id] for r in cons_results if r.ligand_id in by_id]
+        else:
+            ranked = rank_ligands(self._project.ligands)
+        self._ranked_ligands = ranked
+
+        # Build column list dynamically (showing ALL GNINA scores whenever GNINA is present)
+        has_gnina = (
+            DockingProgram.GNINA.value in eng_names
+            or any(
+                (p.cnn_score is not None or p.cnn_affinity is not None or p.cnn_vs is not None)
+                for lig in self._project.ligands
+                for p in (*lig.target_poses, *(pp for ep in lig.engine_poses.values() for pp in ep))
+            )
+        )
+        has_intramol = any(
+            p.intramol_kcal is not None
+            for lig in self._project.ligands
+            for p in (*lig.target_poses, *(pp for ep in lig.engine_poses.values() for pp in ep))
+        )
+
+        headers: list[str] = ["Rank", "Ligand ID", "Ligand Name", "Status"]
+        if is_consensus:
+            cons_hdr = {"ecr": "ECR Score", "mean_rank": "Mean Rank", "zscore": "Z-Score"}.get(method, "Consensus")
+            headers.extend([cons_hdr, "Pose RMSD (Å)"])
+            for eng in eng_names:
+                if eng == DockingProgram.GNINA.value:
+                    headers.extend(["GNINA Affinity", "CNN Score", "CNN Affinity", "CNN_VS"])
+                    if has_intramol:
+                        headers.append("GNINA Intramol")
+                else:
+                    headers.append(f"{eng} (kcal/mol)")
+        else:
+            headers.append("Best Affinity (kcal/mol)")
+            if has_gnina:
+                headers.extend(["CNN Score", "CNN Affinity", "CNN_VS"])
+                if has_intramol:
+                    headers.append("Intramol")
+        headers.extend(["Est. Ki", "LE", "LLE", "BEI", "SEI", "QED", "Ref RMSD (A)", "H-Bonds", "Total PLIP", "Selectivity"])
+
+        p = get_palette(self._theme)
         was_sorting = self.ranking_table.isSortingEnabled()
         self.ranking_table.setSortingEnabled(False)
         try:
+            self.ranking_table.setColumnCount(len(headers))
+            self.ranking_table.setHorizontalHeaderLabels(headers)
+            r_header = self.ranking_table.horizontalHeader()
+            for col in range(len(headers)):
+                r_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+
             self.ranking_table.setRowCount(len(ranked))
             for row, lig in enumerate(ranked):
                 best = lig.best_target_pose
                 best_off = lig.best_offtarget_pose
+                cres = self._consensus_by_id.get(lig.id)
                 sel_val: float | None = None
                 if self._project.mode == DockingMode.OFF_TARGET and best and best_off:
                     sel_val = compute_selectivity(best.affinity_kcal, best_off.affinity_kcal)
-                sel_str = f"{sel_val:.1f}" if sel_val is not None else "-"
+
+                eff = (
+                    {
+                        "le": cres.le if cres else None,
+                        "lle": cres.lle if cres else None,
+                        "bei": cres.bei if cres else None,
+                        "sei": cres.sei if cres else None,
+                    }
+                    if cres is not None
+                    else (
+                        compute_efficiency_indices(best.affinity_kcal, lig.descriptors)
+                        if best is not None
+                        else {"le": None, "lle": None, "bei": None, "sei": None}
+                    )
+                )
 
                 hb_raw = lig.plip_summary.get("hbonds") if lig.plip_summary else None
                 tot_raw = lig.plip_summary.get("total") if lig.plip_summary else None
                 hb_val = int(hb_raw) if isinstance(hb_raw, (int, float)) and not isinstance(hb_raw, bool) else None
                 tot_val = int(tot_raw) if isinstance(tot_raw, (int, float)) and not isinstance(tot_raw, bool) else None
 
-                cells: list[tuple[str, object]] = [
-                    (str(row + 1), row + 1),
-                    (lig.id, lig.id),
-                    (lig.name, lig.name),
-                    (lig.status.value, lig.status.value),
-                    (f"{best.affinity_kcal:.2f}" if best else "-", best.affinity_kcal if best else None),
-                    (f"{best.cnn_score:.4f}" if (best and best.cnn_score is not None) else "-", best.cnn_score if best else None),
-                    (f"{best.cnn_affinity:.3f}" if (best and best.cnn_affinity is not None) else "-", best.cnn_affinity if best else None),
+                cells: list[tuple[str, object, QColor | None]] = [
+                    (str(row + 1), row + 1, None),
+                    (lig.id, lig.id, None),
+                    (lig.name, lig.name, None),
                     (
-                        f"{best.estimated_ki:.2f}" if (best and best.estimated_ki is not None) else "-",
-                        ki_to_molar(best.estimated_ki, best.ki_unit) if best else None,
+                        lig.status.value,
+                        lig.status.value,
+                        QColor(p["success"])
+                        if lig.status == LigandStatus.COMPLETED
+                        else (QColor(p["danger"]) if lig.status == LigandStatus.FAILED else (QColor(p["warning"]) if lig.status == LigandStatus.SKIPPED else None)),
                     ),
-                    (best.ki_unit if best else "-", best.ki_unit if best else None),
-                    (f"{best.ligand_efficiency:.3f}" if (best and best.ligand_efficiency is not None) else "-", best.ligand_efficiency if best else None),
-                    (f"{best.ref_rmsd:.3f}" if (best and best.ref_rmsd is not None) else "-", best.ref_rmsd if best else None),
-                    (str(hb_val) if hb_val is not None else "-", hb_val),
-                    (str(tot_val) if tot_val is not None else "-", tot_val),
-                    (sel_str, sel_val),
                 ]
-                p = get_palette(self._theme)
-                for col, (text, sort_val) in enumerate(cells):
+                if is_consensus:
+                    cs = cres.consensus_score if cres else None
+                    cs_txt = f"{cs:.4f}" if (cs is not None and method == "ecr") else (f"{cs:.2f}" if cs is not None else "-")
+                    pr = cres.pose_agreement_rmsd if cres else None
+                    if pr is not None and cres and cres.high_confidence:
+                        pr_txt = f"{pr:.2f} ★ High Conf"
+                        pr_col = QColor(p["success"])
+                    elif pr is not None:
+                        pr_txt = f"{pr:.2f}"
+                        pr_col = QColor(p["warning"]) if pr <= cutoff + 1.0 else QColor(p["danger"])
+                    else:
+                        pr_txt = "-"
+                        pr_col = None
+                    cells.append((cs_txt, cs, None))
+                    cells.append((pr_txt, pr, pr_col))
+                    for eng in eng_names:
+                        eb = lig.best_pose_for_engine(eng)
+                        if eng == DockingProgram.GNINA.value:
+                            c_col = (
+                                QColor(p["success"])
+                                if (eb and eb.cnn_score is not None and eb.cnn_score >= 0.70)
+                                else (QColor(p["warning"]) if (eb and eb.cnn_score is not None and eb.cnn_score < 0.35) else None)
+                            )
+                            cells.append((f"{eb.affinity_kcal:.2f}" if eb else "-", eb.affinity_kcal if eb else None, None))
+                            cells.append((f"{eb.cnn_score:.4f}" if (eb and eb.cnn_score is not None) else "-", eb.cnn_score if eb else None, c_col))
+                            cells.append((f"{eb.cnn_affinity:.3f}" if (eb and eb.cnn_affinity is not None) else "-", eb.cnn_affinity if eb else None, None))
+                            cells.append((f"{eb.cnn_vs:.3f}" if (eb and eb.cnn_vs is not None) else "-", eb.cnn_vs if eb else None, None))
+                            if has_intramol:
+                                cells.append((f"{eb.intramol_kcal:.2f}" if (eb and eb.intramol_kcal is not None) else "-", eb.intramol_kcal if eb else None, None))
+                        else:
+                            cells.append((f"{eb.affinity_kcal:.2f}" if eb else "-", eb.affinity_kcal if eb else None, None))
+                else:
+                    cells.append((f"{best.affinity_kcal:.2f}" if best else "-", best.affinity_kcal if best else None, None))
+                    if has_gnina:
+                        c_col = (
+                            QColor(p["success"])
+                            if (best and best.cnn_score is not None and best.cnn_score >= 0.70)
+                            else (QColor(p["warning"]) if (best and best.cnn_score is not None and best.cnn_score < 0.35) else None)
+                        )
+                        cells.append((f"{best.cnn_score:.4f}" if (best and best.cnn_score is not None) else "-", best.cnn_score if best else None, c_col))
+                        cells.append((f"{best.cnn_affinity:.3f}" if (best and best.cnn_affinity is not None) else "-", best.cnn_affinity if best else None, None))
+                        cells.append((f"{best.cnn_vs:.3f}" if (best and best.cnn_vs is not None) else "-", best.cnn_vs if best else None, None))
+                        if has_intramol:
+                            cells.append((f"{best.intramol_kcal:.2f}" if (best and best.intramol_kcal is not None) else "-", best.intramol_kcal if best else None, None))
+
+                ki_txt = f"{best.estimated_ki:.2f} {best.ki_unit}" if (best and best.estimated_ki is not None) else "-"
+                ref_col = None
+                if best and best.ref_rmsd is not None:
+                    ref_col = QColor(p["success"]) if best.ref_rmsd <= 2.0 else (QColor(p["warning"]) if best.ref_rmsd <= 3.0 else QColor(p["danger"]))
+                cells.extend([
+                    (ki_txt, ki_to_molar(best.estimated_ki, best.ki_unit) if best else None, None),
+                    (f"{eff['le']:.3f}" if eff["le"] is not None else "-", eff["le"], None),
+                    (f"{eff['lle']:.2f}" if eff["lle"] is not None else "-", eff["lle"], None),
+                    (f"{eff['bei']:.1f}" if eff["bei"] is not None else "-", eff["bei"], None),
+                    (f"{eff['sei']:.1f}" if eff["sei"] is not None else "-", eff["sei"], None),
+                    (f"{lig.descriptors.qed:.2f}" if lig.descriptors.qed is not None else "-", lig.descriptors.qed, None),
+                    (f"{best.ref_rmsd:.3f}" if (best and best.ref_rmsd is not None) else "-", best.ref_rmsd if best else None, ref_col),
+                    (str(hb_val) if hb_val is not None else "-", hb_val, None),
+                    (str(tot_val) if tot_val is not None else "-", tot_val, None),
+                    (f"{sel_val:.1f}" if sel_val is not None else "-", sel_val, None),
+                ])
+
+                for col, (text, sort_val, fg) in enumerate(cells):
                     item = SortableTableWidgetItem(text, sort_value=sort_val)
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     item.setToolTip(text)
                     item.setData(Qt.ItemDataRole.UserRole, lig)
-                    if col == 3:
-                        if lig.status == LigandStatus.COMPLETED:
-                            item.setForeground(QColor(p["success"]))
-                        elif lig.status == LigandStatus.FAILED:
-                            item.setForeground(QColor(p["danger"]))
-                        elif lig.status == LigandStatus.SKIPPED:
-                            item.setForeground(QColor(p["warning"]))
-                    elif col == 5 and best and best.cnn_score is not None:
-                        if best.cnn_score >= 0.70:
-                            item.setForeground(QColor(p["success"]))
-                        elif best.cnn_score < 0.35:
-                            item.setForeground(QColor(p["warning"]))
-                    elif col == 10 and best and best.ref_rmsd is not None:
-                        if best.ref_rmsd <= 2.0:
-                            item.setForeground(QColor(p["success"]))
-                        elif best.ref_rmsd <= 3.0:
-                            item.setForeground(QColor(p["warning"]))
-                        else:
-                            item.setForeground(QColor(p["danger"]))
+                    if fg is not None:
+                        item.setForeground(fg)
                     self.ranking_table.setItem(row, col, item)
         finally:
             self.ranking_table.setSortingEnabled(was_sorting)
             r_hdr = self.ranking_table.horizontalHeader()
             r_hdr.blockSignals(True)
-            r_hdr.setSortIndicator(default_sort_col, default_sort_order)
+            r_hdr.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
             r_hdr.blockSignals(False)
+            self.ranking_table.sortItems(0, Qt.SortOrder.AscendingOrder)
 
-        self._fit_columns(self.ranking_table, padding=12, min_widths={2: 150})
+        self._fit_columns(self.ranking_table, padding=12, min_widths={2: 140})
         if ranked:
             target_row = 0
             if select_ligand_id is not None:
@@ -366,6 +641,7 @@ class ResultsTab(QWidget):
                         target_row = row
                         break
             self.ranking_table.selectRow(target_row)
+        self.sar_panel.set_data(self._project, list(self._reports_cache.values()))
 
     @staticmethod
     def _fit_columns(
@@ -394,11 +670,35 @@ class ResultsTab(QWidget):
         if isinstance(lig, LigandItem):
             self._current_ligand = lig
             self.preview_widget.set_ligand(lig)
+            self._sync_pose_engine_combo(lig)
             self._populate_poses(self._current_ligand)
 
+    def _sync_pose_engine_combo(self, lig: LigandItem) -> None:
+        prev = self.pose_engine_combo.currentText()
+        eng_keys = list(lig.engine_poses.keys())
+        self.pose_engine_combo.blockSignals(True)
+        self.pose_engine_combo.clear()
+        for k in eng_keys:
+            self.pose_engine_combo.addItem(k)
+        if prev and prev in eng_keys:
+            self.pose_engine_combo.setCurrentText(prev)
+        self.pose_engine_combo.blockSignals(False)
+
+    def _on_pose_engine_changed(self) -> None:
+        if self._current_ligand is not None:
+            self._populate_poses(self._current_ligand)
+
+    def _active_poses_for_ligand(self, lig: LigandItem) -> list[PoseResult]:
+        if lig.engine_poses and self.pose_engine_combo.count() > 0:
+            eng = self.pose_engine_combo.currentText()
+            if eng in lig.engine_poses:
+                return sort_poses(lig.engine_poses[eng])
+        return sort_poses(lig.target_poses)
+
     def _populate_poses(self, lig: LigandItem, select_pose_id: int | None = None) -> None:
-        self.poses_box.setTitle(f"Poses for {lig.id} — {lig.name}")
-        poses = sort_poses(lig.target_poses)
+        eng_note = f" [{self.pose_engine_combo.currentText()}]" if (lig.engine_poses and len(lig.engine_poses) >= 2) else ""
+        self.poses_box.setTitle(f"Poses for {lig.id} — {lig.name}{eng_note}")
+        poses = self._active_poses_for_ligand(lig)
         has_cnn = any(p.cnn_score is not None for p in poses)
         default_sort_col = 2 if has_cnn else 1
         default_sort_order = Qt.SortOrder.DescendingOrder if has_cnn else Qt.SortOrder.AscendingOrder
@@ -415,6 +715,7 @@ class ResultsTab(QWidget):
                     (f"{pose.cnn_score:.4f}" if pose.cnn_score is not None else "-", pose.cnn_score),
                     (f"{pose.cnn_affinity:.3f}" if pose.cnn_affinity is not None else "-", pose.cnn_affinity),
                     (f"{pose.cnn_vs:.3f}" if pose.cnn_vs is not None else "-", pose.cnn_vs),
+                    (f"{pose.intramol_kcal:.2f}" if pose.intramol_kcal is not None else "-", pose.intramol_kcal),
                     (
                         f"{pose.estimated_ki:.2f}" if pose.estimated_ki is not None else "-",
                         ki_to_molar(pose.estimated_ki, pose.ki_unit),
@@ -437,14 +738,14 @@ class ResultsTab(QWidget):
                             item.setForeground(QColor(p["success"]))
                         elif pose.cnn_score < 0.35:
                             item.setForeground(QColor(p["warning"]))
-                    elif col == 9 and pose.ref_rmsd is not None:
+                    elif col == 10 and pose.ref_rmsd is not None:
                         if pose.ref_rmsd <= 2.0:
                             item.setForeground(QColor(p["success"]))
                         elif pose.ref_rmsd <= 3.0:
                             item.setForeground(QColor(p["warning"]))
                         else:
                             item.setForeground(QColor(p["danger"]))
-                    elif col == 10 and has_plip == "Yes":
+                    elif col == 11 and has_plip == "Yes":
                         item.setForeground(QColor(p["primary"]))
                     self.poses_table.setItem(row, col, item)
         finally:
@@ -542,9 +843,7 @@ class ResultsTab(QWidget):
         try:
             self.plip_table.setRowCount(len(interactions))
             for row, inter in enumerate(interactions):
-                res_sort_nr: int | str = (
-                    int(inter.res_nr) if inter.res_nr.lstrip("-").isdigit() else inter.res_nr
-                )
+                res_sort_nr: int | str = int(inter.res_nr) if inter.res_nr.lstrip("-").isdigit() else inter.res_nr
                 cells: list[tuple[str, object]] = [
                     (inter.kind, inter.kind),
                     (f"{inter.res_type}{inter.res_nr}", (res_sort_nr, inter.res_type)),
@@ -557,20 +856,17 @@ class ResultsTab(QWidget):
                 for col, (text, sort_val) in enumerate(cells):
                     cell = SortableTableWidgetItem(text, sort_value=sort_val)
                     cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                    if col in (0, 5):
-                        cell.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-                    else:
-                        cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    cell.setTextAlignment(
+                        (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                        if col in (0, 5)
+                        else Qt.AlignmentFlag.AlignCenter
+                    )
                     if col == 0 and inter.kind in inter_colors:
                         cell.setForeground(QColor(inter_colors[inter.kind]))
                     cell.setToolTip(text)
                     self.plip_table.setItem(row, col, cell)
         finally:
             self.plip_table.setSortingEnabled(was_sorting)
-            plip_hdr = self.plip_table.horizontalHeader()
-            plip_hdr.blockSignals(True)
-            plip_hdr.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
-            plip_hdr.blockSignals(False)
         self._fit_columns(
             self.plip_table,
             padding=14,
@@ -588,14 +884,18 @@ class ResultsTab(QWidget):
     def _emit_open_pymol(self) -> None:
         if self._current_ligand is None:
             return
-        poses = self._selected_poses() or self._current_ligand.target_poses[:1]
+        poses = self._selected_poses() or self._active_poses_for_ligand(self._current_ligand)[:1]
         self.open_pymol_requested.emit(self._current_ligand, poses)
 
     def _emit_open_pymol_redock(self) -> None:
         if self._current_ligand is None:
             return
-        poses = self._selected_poses() or sort_poses(self._current_ligand.target_poses)[:1]
+        poses = self._selected_poses() or self._active_poses_for_ligand(self._current_ligand)[:1]
         self.open_pymol_redock_requested.emit(self._current_ligand, poses)
+
+    def _emit_open_pymol_consensus(self) -> None:
+        if self._current_ligand is not None:
+            self.open_pymol_consensus_requested.emit(self._current_ligand)
 
     def _load_project_dialog(self) -> None:
         path_str, _ = QFileDialog.getOpenFileName(
@@ -617,6 +917,17 @@ class ResultsTab(QWidget):
             return
         saved = save_project(self._project)
         self.log_message.emit("success", f"Saved project manifest: {saved}")
+
+    def _save_as_default(self) -> None:
+        self._config.plip.generate_xlsx = self.plip_xlsx_cb.isChecked()
+        self._config.plip.generate_xml = self.plip_xml_cb.isChecked()
+        self._config.plip.generate_pse = self.plip_pse_cb.isChecked()
+        self._config.plip.top_n_poses = self.plip_batch_spin.value()
+        self._config.consensus.pose_rmsd_cutoff = self.rmsd_cutoff_spin.value()
+        self._config.consensus.method = str(self.consensus_method_combo.currentData() or "ecr")
+        self._config.save()
+        self.config_default_saved.emit(self._config)
+        self.log_message.emit("info", "Saved Step 8 results & PLIP defaults to config.json.")
 
     def _collect_all_plip_reports(self) -> list[PLIPReport]:
         """Collect all PLIP reports from cache or on-disk report.xml files for the active project."""
@@ -700,8 +1011,40 @@ class ResultsTab(QWidget):
             include_xlsx=has_xlsx,
         )
         msg += f"\n- {cit_txt}"
+        html_path = export_html_report(
+            self._project,
+            out_dir / f"{prefix}_report.html",
+            reports=reports,
+            theme=self._theme,
+        )
+        msg += f"\n- {html_path}"
         self.log_message.emit("success", msg)
         QMessageBox.information(self, "Export Complete", msg)
+
+    def _export_html_report(self) -> None:
+        if self._project is None:
+            QMessageBox.warning(self, "No Project", "Load or run a docking project first.")
+            return
+        reports = self._collect_all_plip_reports()
+        prefix = series_export_prefix(self._project, reports)
+        default_path = self._project.results_dir / f"{prefix}_report.html"
+        path_str, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Self-Contained HTML Report",
+            str(default_path),
+            "HTML Reports (*.html);;All Files (*)",
+        )
+        if not path_str:
+            return
+        written = export_html_report(
+            self._project,
+            path_str,
+            reports=reports,
+            theme=self._theme,
+        )
+        msg = f"Exported interactive HTML report:\n- {written}"
+        self.log_message.emit("success", msg)
+        QMessageBox.information(self, "HTML Report Exported", msg)
 
     def _export_citations(self) -> None:
         if self._project is None:

@@ -393,6 +393,63 @@ SMALL
             self.assertIn("4uwh.pdb", rejected_names)
             self.assertIn("complex.pdb", rejected_names)
 
+    def test_paste_smiles_dedup_stereo_and_medchem_descriptors(self) -> None:
+        try:
+            from rdkit import Chem  # noqa: F401
+        except ImportError:
+            self.skipTest("RDKit not available")
+
+        from carbondock.chemistry.ligand_prep import ingest_pasted_smiles, parse_pasted_smiles
+
+        text = (
+            "# comment\n"
+            "CC(=O)Oc1ccccc1C(=O)O aspirin\n"
+            "O=C(O)c1ccccc1OC(C)=O,aspirin_dup\n"
+            "NOT_A_SMILES bad_line\n"
+            "CC(O)C(=O)O\tlactic_acid\n"
+            "CC(O)C(N)C(=O)O threonine\n"
+        )
+        parsed = parse_pasted_smiles(text, deduplicate=True)
+        self.assertEqual(len(parsed), 5)
+        self.assertTrue(parsed[0].valid and parsed[0].duplicate_of is None)
+        self.assertTrue(parsed[1].valid and parsed[1].duplicate_of == "aspirin")
+        self.assertFalse(parsed[2].valid)
+        self.assertEqual(parsed[3].unspecified_chiral_centers, 1)
+        self.assertEqual(parsed[4].unspecified_chiral_centers, 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Default: stereo enumeration OFF
+            items_off, _ = ingest_pasted_smiles(text, Path(tmp) / "off", deduplicate=True, enumerate_stereoisomers=False)
+            self.assertEqual(len(items_off), 3)
+            by_name = {i.name: i for i in items_off}
+            self.assertIsNotNone(by_name["aspirin"].descriptors.qed)
+            self.assertIsNotNone(by_name["aspirin"].descriptors.fsp3)
+            self.assertEqual(by_name["lactic_acid"].descriptors.unspecified_chiral_centers, 1)
+
+            # Tanimoto vs reference
+            d_ref = compute_descriptors(smiles="CC(=O)Oc1ccccc1C(=O)O", reference_smiles="CC(=O)Oc1ccccc1C(=O)O")
+            self.assertAlmostEqual(d_ref.tanimoto_ref, 1.0, places=3)
+
+            # PAINS alert (rhodanine-like) & Brenk alert (nitro)
+            d_nitro = compute_descriptors(smiles="O=[N+]([O-])c1ccccc1")
+            self.assertTrue(bool(d_nitro.brenk_alerts))
+            d_pains = compute_descriptors(smiles="O=C1NC(=S)S/C1=C/c1ccccc1")
+            self.assertTrue(bool(d_pains.pains_alerts))
+
+            # Filter rejects Brenk & low QED
+            ok_b, reasons_b = evaluate_filter(d_nitro, FilterCriteria(exclude_brenk=True))
+            self.assertFalse(ok_b)
+            self.assertIn("Brenk alert", reasons_b)
+
+            # Opt-in stereoisomer enumeration (max 4 per molecule)
+            items_on, _ = ingest_pasted_smiles(
+                "CC(O)C(N)C(=O)O threonine\n",
+                Path(tmp) / "on",
+                enumerate_stereoisomers=True,
+                max_stereoisomers=4,
+            )
+            self.assertEqual(len(items_on), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

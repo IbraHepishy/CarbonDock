@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 import json
 import os
 from pathlib import Path
 import sys
-from typing import Any
+from typing import Any, TypeVar
+
+
+_DC = TypeVar("_DC")
+
+
+def _filter_dataclass_kwargs(cls: type[_DC], raw: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    allowed = {f.name for f in fields(cls)}  # type: ignore[arg-type]
+    return {k: v for k, v in raw.items() if k in allowed}
 
 
 def _default_cpu_count() -> int:
@@ -54,6 +64,44 @@ class ProtonationConfig:
     program: str = "obabel"
     strip_salts: bool = True
     standardize_tautomers: bool = True
+    enumerate_undefined_stereo: bool = False
+    max_stereoisomers: int = 4
+
+
+@dataclass
+class ReceptorPrepConfig:
+    keep_cofactors_by_default: bool = True
+    keep_metals_by_default: bool = False
+    keep_waters: bool = False
+    water_distance_cutoff: float = 4.5
+
+
+@dataclass
+class SminaConfig:
+    cpu: int = field(default_factory=_default_cpu_count)
+    exhaustiveness: int = 32
+    num_poses: int = 10
+    scoring: str = "vinardo"
+    seed: int | None = 42
+
+
+@dataclass
+class GninaConfig:
+    cpu: int = field(default_factory=_default_cpu_count)
+    exhaustiveness: int = 16
+    num_poses: int = 10
+    scoring: str = "default"
+    cnn_scoring: str = "rescore"
+    cnn_model: str = "default"
+    no_gpu: bool = False
+    seed: int | None = 42
+
+
+@dataclass
+class ConsensusConfig:
+    method: str = "ecr"  # "ecr" | "mean_rank" | "zscore"
+    ecr_sigma: float = 0.05
+    pose_rmsd_cutoff: float = 2.0
 
 
 @dataclass
@@ -87,8 +135,12 @@ class UIConfig:
 @dataclass
 class CarbonDockConfig:
     pdb2pqr: PDB2PQRConfig = field(default_factory=PDB2PQRConfig)
+    receptor_prep: ReceptorPrepConfig = field(default_factory=ReceptorPrepConfig)
     vina: VinaConfig = field(default_factory=VinaConfig)
+    smina: SminaConfig = field(default_factory=SminaConfig)
+    gnina: GninaConfig = field(default_factory=GninaConfig)
     ad4: AD4Config = field(default_factory=AD4Config)
+    consensus: ConsensusConfig = field(default_factory=ConsensusConfig)
     protonation: ProtonationConfig = field(default_factory=ProtonationConfig)
     plip: PLIPConfig = field(default_factory=PLIPConfig)
     batch: BatchConfig = field(default_factory=BatchConfig)
@@ -117,13 +169,17 @@ class CarbonDockConfig:
         raw_recent = raw_ui.get("recent_projects") or []
         recent_projects = [str(p) for p in raw_recent if p] if isinstance(raw_recent, list) else []
         return cls(
-            pdb2pqr=PDB2PQRConfig(**data.get("pdb2pqr", {})),
-            vina=VinaConfig(**data.get("vina", {})),
-            ad4=AD4Config(**data.get("ad4", {})),
-            protonation=ProtonationConfig(**data.get("protonation", {})),
-            plip=PLIPConfig(**data.get("plip", {})),
-            batch=BatchConfig(**data.get("batch", {})),
-            log=LogConfig(**data.get("log", {})),
+            pdb2pqr=PDB2PQRConfig(**_filter_dataclass_kwargs(PDB2PQRConfig, data.get("pdb2pqr"))),
+            receptor_prep=ReceptorPrepConfig(**_filter_dataclass_kwargs(ReceptorPrepConfig, data.get("receptor_prep"))),
+            vina=VinaConfig(**_filter_dataclass_kwargs(VinaConfig, data.get("vina"))),
+            smina=SminaConfig(**_filter_dataclass_kwargs(SminaConfig, data.get("smina"))),
+            gnina=GninaConfig(**_filter_dataclass_kwargs(GninaConfig, data.get("gnina"))),
+            ad4=AD4Config(**_filter_dataclass_kwargs(AD4Config, data.get("ad4"))),
+            consensus=ConsensusConfig(**_filter_dataclass_kwargs(ConsensusConfig, data.get("consensus"))),
+            protonation=ProtonationConfig(**_filter_dataclass_kwargs(ProtonationConfig, data.get("protonation"))),
+            plip=PLIPConfig(**_filter_dataclass_kwargs(PLIPConfig, data.get("plip"))),
+            batch=BatchConfig(**_filter_dataclass_kwargs(BatchConfig, data.get("batch"))),
+            log=LogConfig(**_filter_dataclass_kwargs(LogConfig, data.get("log"))),
             ui=UIConfig(theme=theme, recent_projects=recent_projects),
             tool_paths=tool_paths,
         )

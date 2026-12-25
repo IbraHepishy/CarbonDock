@@ -11,7 +11,9 @@ from carbondock.chemistry.structure import (
     METAL_PROPERTIES,
     STANDARD_AA,
     StructureInfo,
+    _parse_sel_key,
     merge_metals_into_pqr,
+    resolve_altlocs,
     sanitize_receptor_pdbqt,
 )
 from carbondock.core.models import Project, Receptor
@@ -20,11 +22,16 @@ from carbondock.core.runner import TaskRunner, TaskSpec
 
 
 def _resolve_metals_to_keep(receptor: Receptor, info: StructureInfo) -> list[tuple[str, str, float]]:
-    """Build list of (chain, res_label, charge) for Zn and optionally kept metals."""
+    """Build list of (chain, res_label, charge) for selected Zn and non-Zn metal ions."""
     selected: list[tuple[str, str, float]] = []
+    chain_filter = set(receptor.selected_chains) if receptor.selected_chains else None
 
-    def _charge_for(res_label: str, existing: float) -> float:
+    def _charge_for(chain: str, res_name: str, res_seq: str, existing: float) -> float:
+        res_label = f"{res_name}{res_seq}"
+        sel_key = f"{chain}:{res_name}:{res_seq}"
         elem = re.sub(r"[^A-Za-z]", "", res_label[:3]).upper()
+        if sel_key in receptor.custom_metal_charges:
+            return float(receptor.custom_metal_charges[sel_key])
         if elem in receptor.custom_metal_charges:
             return float(receptor.custom_metal_charges[elem])
         if existing != 0.0:
@@ -33,31 +40,99 @@ def _resolve_metals_to_keep(receptor: Receptor, info: StructureInfo) -> list[tup
             return METAL_PROPERTIES[elem][0]
         return 0.0
 
+    if receptor.metal_selection_explicit:
+        het_metals = info.classify_hetatms(receptor.selected_chains or None)["metals"]
+        kept_keys = {k for s in receptor.kept_metals if (k := _parse_sel_key(s)) is not None}
+        for m in het_metals:
+            key = (m.chain, m.res_name, m.res_seq)
+            if key in kept_keys:
+                res_label = f"{m.res_name}{m.res_seq}"
+                selected.append((m.chain, res_label, _charge_for(m.chain, m.res_name, m.res_seq, m.default_charge)))
+        return selected
+
     for chain, res_label, chg in info.zn_atoms:
-        selected.append((chain, res_label, _charge_for(res_label, chg)))
+        if chain_filter is not None and chain not in chain_filter:
+            continue
+        match = re.match(r"^([A-Za-z]+)(-?\d+[A-Za-z]?)$", res_label)
+        rn, rs = (match.group(1), match.group(2)) if match else (res_label[:2], res_label[2:])
+        selected.append((chain, res_label, _charge_for(chain, rn, rs, chg)))
 
     if receptor.keep_metals:
         for chain, res_label, chg in info.metals:
-            selected.append((chain, res_label, _charge_for(res_label, chg)))
+            if chain_filter is not None and chain not in chain_filter:
+                continue
+            match = re.match(r"^([A-Za-z]+)(-?\d+[A-Za-z]?)$", res_label)
+            rn, rs = (match.group(1), match.group(2)) if match else (res_label[:2], res_label[2:])
+            selected.append((chain, res_label, _charge_for(chain, rn, rs, chg)))
 
     return selected
+
+
+def _resolve_waters_to_keep(
+    receptor: Receptor,
+    info: StructureInfo,
+    project: Project | None = None,
+) -> list[tuple[str, str, str]]:
+    """Identify crystallographic water residues within receptor.water_distance_cutoff of the site."""
+    if not receptor.keep_waters:
+        return []
+    chain_list = receptor.selected_chains or None
+    ref_coords: list[tuple[float, float, float]] = []
+
+    if receptor.water_reference_selection:
+        ref_coords = info.coords_for_selection(receptor.water_reference_selection)
+
+    if not ref_coords and project is not None and project.reference_ligand is not None:
+        ref_path = Path(project.reference_ligand)
+        if ref_path.is_file():
+            ref_info = StructureInfo(ref_path)
+            ref_coords = [a.coords for a in ref_info.atoms if not a.is_hydrogen]
+
+    if not ref_coords:
+        ligs = info.classify_hetatms(chain_list)["ligands"]
+        if ligs:
+            ref_coords = info.coords_for_selection(ligs[0].selection)
+
+    if not ref_coords:
+        return []
+
+    return info.waters_within_distance(
+        ref_coords,
+        cutoff=receptor.water_distance_cutoff,
+        selected_chains=chain_list,
+    )
 
 
 def _write_clean_receptor_pdb(
     info: StructureInfo,
     out_pdb: Path,
     metals_to_keep: list[tuple[str, str, float]],
+    *,
+    selected_chains: list[str] | None = None,
+    kept_cofactors: list[str] | None = None,
+    kept_waters: list[tuple[str, str, str]] | None = None,
 ) -> Path:
-    """Keep standard protein residues and explicitly selected metal ions; drop waters & HETATM ligands."""
+    """Keep selected protein chains, cofactors, metals, and waters; drop ligands & resolve altlocs."""
+    chain_filter = set(selected_chains) if selected_chains else None
     keep_metal_keys = {(chain, res_label) for chain, res_label, _chg in metals_to_keep}
-    kept = []
+    keep_cof_keys = {k for s in (kept_cofactors or []) if (k := _parse_sel_key(s)) is not None}
+    keep_wat_keys = set(kept_waters or [])
+
+    raw_kept = []
     for atom in info.atoms:
+        if chain_filter is not None and atom.chain not in chain_filter:
+            continue
         res_upper = atom.res_name.upper()
         if atom.record == "ATOM" and res_upper in STANDARD_AA:
-            kept.append(atom)
+            raw_kept.append(atom)
         elif (atom.chain, f"{atom.res_name}{atom.res_seq}") in keep_metal_keys:
-            kept.append(atom)
+            raw_kept.append(atom)
+        elif atom.residue_key in keep_cof_keys:
+            raw_kept.append(atom)
+        elif atom.residue_key in keep_wat_keys:
+            raw_kept.append(atom)
 
+    kept = resolve_altlocs(raw_kept)
     lines = []
     for idx, atom in enumerate(kept, start=1):
         atom.serial = idx
@@ -90,6 +165,7 @@ def prepare_receptor(
     receptor.het_residues = info.het_residues
     receptor.zn_atoms = info.zn_atoms
     receptor.metals = info.metals
+    receptor.health_warnings = info.inspect_health(receptor.selected_chains or None).warnings
 
     if src.suffix.lower() == ".pdbqt" or not receptor.needs_preparation:
         receptor.needs_preparation = False
@@ -102,9 +178,20 @@ def prepare_receptor(
         receptor.prepared_pdb = target_pdb
         return receptor
 
+    selected_chains = receptor.selected_chains or None
     metals_to_keep = _resolve_metals_to_keep(receptor, info)
+    kept_cofactors = list(receptor.kept_cofactors)
+    kept_waters = _resolve_waters_to_keep(receptor, info, project=project)
+
     clean_src = out_dir / f"{receptor.name}_input.pdb"
-    _write_clean_receptor_pdb(info, clean_src, metals_to_keep)
+    _write_clean_receptor_pdb(
+        info,
+        clean_src,
+        metals_to_keep,
+        selected_chains=selected_chains,
+        kept_cofactors=kept_cofactors,
+        kept_waters=kept_waters,
+    )
 
     prepared_pdb = out_dir / f"{receptor.name}_h.pdb"
     pqr_path = out_dir / f"{receptor.name}_h.pqr"
@@ -128,7 +215,15 @@ def prepare_receptor(
         ]
         res = runner.run(TaskSpec(name=f"pdb2pqr:{receptor.name}", command=cmd, cwd=out_dir))
         if res.ok and pqr_path.is_file() and pqr_path.stat().st_size > 0:
-            merge_metals_into_pqr(clean_src, pqr_path, prepared_pdb, metals=metals_to_keep)
+            merge_metals_into_pqr(
+                clean_src,
+                pqr_path,
+                prepared_pdb,
+                metals=metals_to_keep,
+                kept_cofactors=kept_cofactors,
+                kept_waters=kept_waters,
+                selected_chains=selected_chains,
+            )
             receptor.pqr_path = pqr_path
             used_pdb2pqr = True
             if project is not None:

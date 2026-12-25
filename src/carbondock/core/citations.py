@@ -297,8 +297,10 @@ def collect_used_citations(
     keys: set[str] = {"carbondock"}
 
     if project is not None:
-        for k in _PROGRAM_TO_KEYS.get(project.program, ()):
-            keys.add(k)
+        engines = project.effective_engines() if hasattr(project, "effective_engines") else [project.program]
+        for eng in engines:
+            for k in _PROGRAM_TO_KEYS.get(eng, ()):
+                keys.add(k)
 
         for raw in getattr(project, "used_tools", []) or []:
             canon = canonical_tool_key(raw)

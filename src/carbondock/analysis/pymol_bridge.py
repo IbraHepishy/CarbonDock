@@ -180,6 +180,135 @@ def generate_redock_pymol_script(
     return pml
 
 
+def generate_consensus_pymol_script(
+    target_pdb: Path | str,
+    engine_poses: dict[str, Path | str],
+    output_pml: Path | str,
+    *,
+    reference_ligand_pdb: Path | str | None = None,
+) -> Path:
+    """Generate a PyMOL .pml script overlaying top poses from multiple docking engines."""
+    pml = Path(output_pml)
+    pml.parent.mkdir(parents=True, exist_ok=True)
+    color_fns = ["util.cbac", "util.cbam", "util.cbay", "util.cbao", "util.cbas"]
+
+    lines: list[str] = [
+        "from pymol import cmd, util\n",
+        "cmd.bg_color('white')\n",
+        f"cmd.load('{_pymol_path(target_pdb)}', 'Target')\n",
+        "cmd.show('cartoon', 'Target')\n",
+        "cmd.color('gray80', 'Target and elem C')\n",
+    ]
+    if reference_ligand_pdb is not None:
+        lines.extend(
+            [
+                f"cmd.load('{_pymol_path(reference_ligand_pdb)}', 'CoCrystal_Ref')\n",
+                "cmd.show('sticks', 'CoCrystal_Ref')\n",
+                "util.cbag('CoCrystal_Ref')\n",
+                "cmd.set('stick_radius', 0.22, 'CoCrystal_Ref')\n",
+            ]
+        )
+
+    pose_objs: list[tuple[str, str]] = []
+    for idx, (eng_name, pose_path) in enumerate(engine_poses.items()):
+        safe = "".join(ch if ch.isalnum() else "_" for ch in eng_name).strip("_") or f"eng{idx + 1}"
+        obj = f"Pose_{safe}"
+        pose_objs.append((eng_name, obj))
+        cfn = color_fns[idx % len(color_fns)]
+        lines.extend(
+            [
+                f"cmd.load('{_pymol_path(pose_path)}', '{obj}')\n",
+                f"cmd.show('sticks', '{obj}')\n",
+                f"{cfn}('{obj}')\n",
+                f"cmd.set('stick_radius', 0.18, '{obj}')\n",
+            ]
+        )
+
+    for i in range(len(pose_objs)):
+        e1, o1 = pose_objs[i]
+        for j in range(i + 1, len(pose_objs)):
+            e2, o2 = pose_objs[j]
+            lines.extend(
+                [
+                    "try:\n",
+                    f"    _r = cmd.rms_cur('{o1} and not hydro', '{o2} and not hydro')\n",
+                    f"    print(f'Consensus RMSD ({e1} vs {e2}): {{_r:.3f}} A')\n",
+                    "except Exception:\n",
+                    "    pass\n",
+                ]
+            )
+
+    lines.append("cmd.remove('all & hydro & not nbr. (don.|acc.)')\n")
+    zoom_target = "CoCrystal_Ref" if reference_ligand_pdb is not None else (pose_objs[0][1] if pose_objs else "Target")
+    lines.append(f"cmd.zoom('{zoom_target}', 6)\n")
+    pml.write_text("".join(lines), encoding="utf-8")
+    return pml
+
+
+def generate_box_preview_pml(
+    target_pdb: Path | str,
+    center: tuple[float, float, float],
+    size: tuple[float, float, float],
+    output_pml: Path | str,
+    *,
+    pocket_residues: list[str] | None = None,
+) -> Path:
+    """Generate a PyMOL .pml script previewing the receptor and docking search box wireframe."""
+    pml = Path(output_pml)
+    pml.parent.mkdir(parents=True, exist_ok=True)
+    cx, cy, cz = center
+    sx, sy, sz = size
+    x0, x1 = cx - sx / 2.0, cx + sx / 2.0
+    y0, y1 = cy - sy / 2.0, cy + sy / 2.0
+    z0, z1 = cz - sz / 2.0, cz + sz / 2.0
+
+    lines: list[str] = [
+        "from pymol import cmd\n",
+        "from pymol.cgo import BEGIN, COLOR, END, LINEWIDTH, LINES, VERTEX\n",
+        "cmd.bg_color('white')\n",
+        f"cmd.load('{_pymol_path(target_pdb)}', 'Target')\n",
+        "cmd.show('cartoon', 'Target')\n",
+        "cmd.color('gray80', 'Target')\n",
+        "box_cgo = [\n",
+        "    LINEWIDTH, 2.5,\n",
+        "    BEGIN, LINES,\n",
+        "    COLOR, 0.06, 0.46, 0.43,\n",
+        f"    VERTEX, {x0:.3f}, {y0:.3f}, {z0:.3f}, VERTEX, {x1:.3f}, {y0:.3f}, {z0:.3f},\n",
+        f"    VERTEX, {x0:.3f}, {y1:.3f}, {z0:.3f}, VERTEX, {x1:.3f}, {y1:.3f}, {z0:.3f},\n",
+        f"    VERTEX, {x0:.3f}, {y0:.3f}, {z1:.3f}, VERTEX, {x1:.3f}, {y0:.3f}, {z1:.3f},\n",
+        f"    VERTEX, {x0:.3f}, {y1:.3f}, {z1:.3f}, VERTEX, {x1:.3f}, {y1:.3f}, {z1:.3f},\n",
+        f"    VERTEX, {x0:.3f}, {y0:.3f}, {z0:.3f}, VERTEX, {x0:.3f}, {y1:.3f}, {z0:.3f},\n",
+        f"    VERTEX, {x1:.3f}, {y0:.3f}, {z0:.3f}, VERTEX, {x1:.3f}, {y1:.3f}, {z0:.3f},\n",
+        f"    VERTEX, {x0:.3f}, {y0:.3f}, {z1:.3f}, VERTEX, {x0:.3f}, {y1:.3f}, {z1:.3f},\n",
+        f"    VERTEX, {x1:.3f}, {y0:.3f}, {z1:.3f}, VERTEX, {x1:.3f}, {y1:.3f}, {z1:.3f},\n",
+        f"    VERTEX, {x0:.3f}, {y0:.3f}, {z0:.3f}, VERTEX, {x0:.3f}, {y0:.3f}, {z1:.3f},\n",
+        f"    VERTEX, {x1:.3f}, {y0:.3f}, {z0:.3f}, VERTEX, {x1:.3f}, {y0:.3f}, {z1:.3f},\n",
+        f"    VERTEX, {x0:.3f}, {y1:.3f}, {z0:.3f}, VERTEX, {x0:.3f}, {y1:.3f}, {z1:.3f},\n",
+        f"    VERTEX, {x1:.3f}, {y1:.3f}, {z0:.3f}, VERTEX, {x1:.3f}, {y1:.3f}, {z1:.3f},\n",
+        "    END,\n",
+        "]\n",
+        "cmd.load_cgo(box_cgo, 'Docking_Box')\n",
+    ]
+    if pocket_residues:
+        sel_parts = []
+        for token in pocket_residues[:30]:
+            parts = token.split(":")
+            if len(parts) == 3:
+                sel_parts.append(f"(chain {parts[0]} and resi {parts[2]})")
+        if sel_parts:
+            sel_expr = " or ".join(sel_parts)
+            lines.extend(
+                [
+                    f"cmd.select('Pocket_Res', 'Target and ({sel_expr})')\n",
+                    "cmd.show('sticks', 'Pocket_Res')\n",
+                    "cmd.color('amber', 'Pocket_Res and elem C')\n",
+                ]
+            )
+    lines.append("cmd.zoom('Docking_Box', 6)\n")
+    pml.write_text("".join(lines), encoding="utf-8")
+    return pml
+
+
 def launch_pymol(
     script_path: Path | str,
     tools: ToolRegistry | None = None,

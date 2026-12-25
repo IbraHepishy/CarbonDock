@@ -765,6 +765,210 @@ QCheckBox::indicator:disabled {{
     background-color: {p['subtle_bg']};
     border-color: {p['border_soft']};
 }}
+
+/* 8-Step Guided Shell */
+QFrame[top_header="true"] {{
+    background-color: {p['surface_bg']};
+    border: none;
+    border-bottom: 1px solid {p['border']};
+}}
+
+QFrame[stepper_rail="true"] {{
+    background-color: {p['surface_bg']};
+    border: none;
+    border-right: 1px solid {p['border']};
+}}
+
+QFrame[step_footer="true"] {{
+    background-color: {p['surface_bg']};
+    border: none;
+    border-top: 1px solid {p['border']};
+}}
+
+QPushButton[step_item="true"] {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 7px 10px;
+    text-align: left;
+    font-weight: 500;
+    color: {p['text']};
+}}
+
+QPushButton[step_item="true"]:hover {{
+    background-color: {p['subtle_bg']};
+    border-color: {p['border_soft']};
+}}
+
+QPushButton[step_active="true"] {{
+    background-color: {p['selection_bg']};
+    border: 1px solid {p['primary']};
+    border-radius: 7px;
+    padding: 7px 10px;
+    text-align: left;
+    font-weight: 700;
+    color: {p['selection_fg']};
+}}
+
+QFrame[step_settings="true"] {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+
+QFrame[engine_card="true"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 9px;
+}}
+
+QFrame[engine_card_selected="true"] {{
+    background-color: {p['surface_bg']};
+    border: 2px solid {p['primary']};
+    border-radius: 9px;
+}}
+
+QFrame[log_bar="true"] {{
+    background-color: {p['surface_bg']};
+    border: none;
+    border-top: 1px solid {p['border']};
+}}
+
+QFrame[log_drawer="true"] {{
+    background-color: {p['surface_bg']};
+    border: none;
+    border-top: 1px solid {p['border']};
+}}
+
+QLabel[pill="project"], QLabel[pill="info"] {{
+    background-color: {p['info_bg']};
+    color: {p['info']};
+    border: 1px solid {p['info']};
+    border-radius: 10px;
+    padding: 2px 9px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+
+QLabel[pill="consensus"] {{
+    background-color: {p['selection_bg']};
+    color: {p['primary']};
+    border: 1px solid {p['primary']};
+    border-radius: 10px;
+    padding: 2px 9px;
+    font-size: 8.5pt;
+    font-weight: 700;
+}}
+
+QLabel[pill="ok"], QLabel[pill="high_conf"] {{
+    background-color: {p['success_bg']};
+    color: {p['success']};
+    border: 1px solid {p['success']};
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 8pt;
+    font-weight: 600;
+}}
+
+QLabel[pill="warn"], QPushButton[pill="warn"] {{
+    background-color: {p['warning_bg']};
+    color: {p['warning']};
+    border: 1px solid {p['warning']};
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 8pt;
+    font-weight: 600;
+}}
+
+QLabel[pill="err"], QPushButton[pill="err"] {{
+    background-color: {p['danger_bg']};
+    color: {p['danger']};
+    border: 1px solid {p['danger']};
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 8pt;
+    font-weight: 600;
+}}
+
+QLabel[pill="neutral"] {{
+    background-color: {p['subtle_bg']};
+    color: {p['muted']};
+    border: 1px solid {p['border']};
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 8pt;
+    font-weight: 600;
+}}
+
+QLabel[badge="step_num"] {{
+    background-color: {p['header_bg']};
+    color: {p['text']};
+    border-radius: 11px;
+    font-size: 8pt;
+    font-weight: 700;
+}}
+
+QLabel[badge="step_num_active"] {{
+    background-color: {p['primary']};
+    color: {p['primary_text']};
+    border-radius: 11px;
+    font-size: 8pt;
+    font-weight: 700;
+}}
+
+QLabel[badge="step_num_done"] {{
+    background-color: {p['success']};
+    color: #FFFFFF;
+    border-radius: 11px;
+    font-size: 8pt;
+    font-weight: 700;
+}}
+
+QLabel[badge="step_num_warn"] {{
+    background-color: {p['warning']};
+    color: #FFFFFF;
+    border-radius: 11px;
+    font-size: 8pt;
+    font-weight: 700;
+}}
+
+QLabel[badge="step_num_err"] {{
+    background-color: {p['danger']};
+    color: #FFFFFF;
+    border-radius: 11px;
+    font-size: 8pt;
+    font-weight: 700;
+}}
+
+QFrame[health_banner="true"] {{
+    background-color: {p['warning_bg']};
+    border: 1px solid {p['warning']};
+    border-radius: 7px;
+}}
+
+QFrame[health_ok="true"] {{
+    background-color: {p['success_bg']};
+    border: 1px solid {p['success']};
+    border-radius: 7px;
+}}
+
+QFrame[smiles_drawer="true"] {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['primary']};
+    border-radius: 8px;
+}}
+
+QLabel[role="page_title"] {{
+    font-size: 13pt;
+    font-weight: 700;
+    color: {p['text']};
+}}
+
+QLabel[role="kpi_value"] {{
+    font-size: 15pt;
+    font-weight: 700;
+    color: {p['text']};
+}}
 """
 
 

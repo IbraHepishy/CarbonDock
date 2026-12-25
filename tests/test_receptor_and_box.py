@@ -84,6 +84,71 @@ class TestReceptorAndBox(unittest.TestCase):
         boxes_fixed = compute_series_box(rec_info, fixed_base, [lig1, lig2], strategy="fixed")
         self.assertEqual(boxes_fixed["lig_0001"].size, (24.0, 24.0, 24.0))
 
+    def test_chain_cofactor_metal_water_curation_and_health(self) -> None:
+        if ToolRegistry().find_executable("obabel") is None:
+            self.skipTest("obabel binary not available")
+        pdb_text = (
+            "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00           N\n"
+            "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  0.60 10.00           C\n"
+            "ATOM      3  CA BALA A   1       1.500   0.100   0.000  0.40 10.00           C\n"
+            "ATOM      4  C   ALA A   1       2.009   1.420   0.000  1.00 10.00           C\n"
+            "ATOM      5  O   ALA A   1       1.251   2.390   0.000  1.00 10.00           O\n"
+            "ATOM      6  N   GLY A   5      10.000   0.000   0.000  1.00 10.00           N\n"
+            "ATOM      7  CA  GLY A   5      11.458   0.000   0.000  1.00 10.00           C\n"
+            "ATOM      8  N   VAL B   1      30.000   0.000   0.000  1.00 10.00           N\n"
+            "ATOM      9  CA  VAL B   1      31.458   0.000   0.000  1.00 10.00           C\n"
+            "ATOM     10  C   VAL B   1      32.000   1.400   0.000  1.00 10.00           C\n"
+            "ATOM     11  O   VAL B   1      31.200   2.300   0.000  1.00 10.00           O\n"
+            "HETATM   12  FE  HEM A 500       5.000   0.000   0.000  1.00 10.00          FE\n"
+            "HETATM   13 ZN    ZN A 501       6.000   0.000   0.000  1.00 10.00          ZN\n"
+            "HETATM   14 MG    MG A 502       7.000   0.000   0.000  1.00 10.00          MG\n"
+            "HETATM   15  C1  DRG A 600       3.000   0.000   0.000  1.00 10.00           C\n"
+            "HETATM   16  O   HOH A 701       3.000   3.000   0.000  1.00 10.00           O\n"
+            "HETATM   17  O   HOH A 702      20.000  20.000  20.000  1.00 10.00           O\n"
+            "END\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb_path = Path(tmp) / "curate.pdb"
+            pdb_path.write_text(pdb_text, encoding="utf-8")
+            info = StructureInfo(pdb_path)
+
+            classified = info.classify_hetatms(["A"])
+            self.assertEqual([c.res_name for c in classified["cofactors"]], ["HEM"])
+            self.assertEqual([m.res_name for m in classified["metals"]], ["ZN", "MG"])
+            self.assertEqual([l.res_name for l in classified["ligands"]], ["DRG"])
+
+            health = info.inspect_health(["A"])
+            self.assertTrue(health.altloc_residues)
+            self.assertTrue(health.chain_breaks)
+            self.assertTrue(health.missing_backbone_atoms)
+            self.assertTrue(len(health.warnings) >= 3)
+
+            near_waters = info.waters_within_distance([(3.0, 0.0, 0.0)], cutoff=4.5, selected_chains=["A"])
+            self.assertEqual(near_waters, [("A", "HOH", "701")])
+
+            # Prepare Chain A only, keep HEM & MG (drop ZN via explicit selection), keep waters <= 4.5 A
+            rec = Receptor(
+                name="curate",
+                source_path=pdb_path,
+                selected_chains=["A"],
+                kept_cofactors=["A:HEM:500"],
+                kept_metals=["A:MG:502"],
+                metal_selection_explicit=True,
+                custom_metal_charges={"A:MG:502": 1.5},
+                keep_waters=True,
+                water_distance_cutoff=4.5,
+                water_reference_selection="A:DRG:600",
+            )
+            prepare_receptor(rec, output_dir=Path(tmp) / "out", ph=7.4)
+            out_txt = rec.prepared_pdb.read_text(encoding="utf-8")
+            self.assertIn("HEM", out_txt)
+            self.assertIn("MG", out_txt)
+            self.assertNotIn("ZN", out_txt)
+            self.assertNotIn("DRG", out_txt)
+            self.assertNotIn("VAL B", out_txt)
+            self.assertIn("701", out_txt)
+            self.assertNotIn("702", out_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

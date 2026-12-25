@@ -113,6 +113,14 @@ class Receptor:
     custom_metal_charges: dict[str, float] = field(default_factory=dict)
     keep_metals: bool = False
     needs_preparation: bool = True
+    selected_chains: list[str] = field(default_factory=list)
+    kept_cofactors: list[str] = field(default_factory=list)
+    kept_metals: list[str] = field(default_factory=list)
+    metal_selection_explicit: bool = False
+    keep_waters: bool = False
+    water_distance_cutoff: float = 4.5
+    water_reference_selection: str = ""
+    health_warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -126,6 +134,12 @@ class LigandDescriptors:
     tpsa: float | None = None
     rot_bonds: int | None = None
     lipinski_violations: int | None = None
+    qed: float | None = None
+    fsp3: float | None = None
+    pains_alerts: list[str] = field(default_factory=list)
+    brenk_alerts: list[str] = field(default_factory=list)
+    unspecified_chiral_centers: int = 0
+    tanimoto_ref: float | None = None
 
 
 @dataclass
@@ -144,6 +158,7 @@ class PoseResult:
     cnn_affinity: float | None = None
     cnn_vs: float | None = None
     intramol_kcal: float | None = None
+    engine: str = ""
 
 
 def sort_poses(poses: list[PoseResult]) -> list[PoseResult]:
@@ -205,6 +220,11 @@ class LigandItem:
     target_poses: list[PoseResult] = field(default_factory=list)
     offtarget_poses: list[PoseResult] = field(default_factory=list)
     plip_summary: dict[str, Any] = field(default_factory=dict)
+    engine_poses: dict[str, list[PoseResult]] = field(default_factory=dict)
+    offtarget_engine_poses: dict[str, list[PoseResult]] = field(default_factory=dict)
+    engine_statuses: dict[str, str] = field(default_factory=dict)
+    engine_errors: dict[str, str] = field(default_factory=dict)
+    consensus_metrics: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, LigandStatus):
@@ -222,6 +242,23 @@ class LigandItem:
             return None
         return sort_poses(self.offtarget_poses)[0]
 
+    def poses_for_engine(self, engine_key: str | None = None) -> list[PoseResult]:
+        """Return target poses for a given engine key (or default target_poses)."""
+        if not engine_key:
+            return list(self.target_poses)
+        if engine_key in self.engine_poses:
+            return list(self.engine_poses[engine_key])
+        if self.target_poses and all(p.engine == engine_key for p in self.target_poses):
+            return list(self.target_poses)
+        return []
+
+    def best_pose_for_engine(self, engine_key: str | None = None) -> PoseResult | None:
+        """Return the highest-ranked pose for a specific engine key."""
+        poses = self.poses_for_engine(engine_key)
+        if not poses:
+            return None
+        return sort_poses(poses)[0]
+
 
 @dataclass
 class Project:
@@ -232,6 +269,7 @@ class Project:
     ph: float = 7.4
     para_file: Path | None = None
     reference_ligand: Path | None = None
+    reference_ligand_selection: str = ""
     target: Receptor | None = None
     offtarget: Receptor | None = None
     ligands: list[LigandItem] = field(default_factory=list)
@@ -240,12 +278,38 @@ class Project:
     spacing_autoligand: float = 1.0
     spacing_autodock: float = 0.375
     used_tools: list[str] = field(default_factory=list)
+    selected_engines: list[DockingProgram] = field(default_factory=list)
+    consensus_method: str = "ecr"
+    step_settings: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.program, DockingProgram):
             self.program = DockingProgram(self.program)
         if not isinstance(self.mode, DockingMode):
             self.mode = DockingMode(self.mode)
+        coerced_engines: list[DockingProgram] = []
+        for eng in self.selected_engines:
+            e = eng if isinstance(eng, DockingProgram) else DockingProgram(eng)
+            if e not in coerced_engines:
+                coerced_engines.append(e)
+        self.selected_engines = coerced_engines
+        if self.selected_engines:
+            self.program = self.selected_engines[0]
+
+    def effective_engines(self) -> list[DockingProgram]:
+        """Return deduplicated list of selected engines, falling back to [self.program]."""
+        raw = self.selected_engines if self.selected_engines else [self.program]
+        coerced: list[DockingProgram] = []
+        for item in raw:
+            eng = item if isinstance(item, DockingProgram) else DockingProgram(item)
+            if eng not in coerced:
+                coerced.append(eng)
+        return coerced
+
+    @property
+    def is_consensus(self) -> bool:
+        """True when two or more docking engines are selected."""
+        return len(self.effective_engines()) >= 2
 
     @property
     def work_dir(self) -> Path:

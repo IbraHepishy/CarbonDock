@@ -1,33 +1,36 @@
 # CarbonDock
 
-**CarbonDock** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** molecular docking and protein-ligand interaction profiling suite supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA**, with **multi-ligand series screening**, **broad chemical format & SMILES list ingestion**, **native in-process PLIP profiling with SVG IFP heatmaps**, **co-crystal redocking validation**, and **RCSB PDB fetching**.
+**CarbonDock** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** molecular docking, multi-engine consensus, SAR analytics, and protein-ligand interaction profiling suite supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA**, with an **8-step guided medicinal chemistry workflow**, **multi-ligand series screening**, **Paste SMILES & MedChem alerts**, **native in-process PLIP profiling with SVG IFP heatmaps**, **standalone offline HTML reports**, **co-crystal redocking validation**, and **RCSB PDB fetching**.
 
 ---
 
 ## Key Features (Ordered by Importance)
 
-1. **Multi-Engine Docking & Deep-Learning Scoring**
-   - Supports **AutoDock Vina 1.2.x** (CLI or Python API with affinity-map reuse across sequential batch ligands), **AutoDock4 / AutoDock4Zn** (shared AutoGrid4 map caching), **Smina**, and **GNINA (CNN)** in dedicated workflow tabs activated automatically when their binaries are detected.
-   - Parses, ranks, and exports `CNNscore`, `CNNaffinity`, `CNN_VS`, and `intramol` alongside empirical Vina affinity (`CNNscore` prioritized for GNINA top-pose selection and post-docking PLIP profiling), with selectable CNN models (`default`, `fast`, `crossdock_default2018`, `dense`) and CPU-only execution (`--no_gpu`).
-   - Reproducible defaults out of the box: `exhaustiveness = 32`, deterministic `seed = 42` (`0` for random trajectories), and `AMBER` receptor parameterization at pH `7.4`.
+1. **Unified 8-Step Guided Medicinal Chemistry Workflow & Per-Step Settings**
+   - Collapsible left vertical stepper rail with live status badges guiding users through **1. Project → 2. Engines & Consensus → 3. Receptor → 4. Ligands → 5. Preparation & QC → 6. Pocket & Search Box → 7. Run Docking → 8. Results Analysis**, paired with a slim top header bar and minimized 32 px bottom activity log bar with an expandable drawer.
+   - Collapsible per-step **Step Settings** panels initialized from `config.json`, stored per-project in `project.carbondock.json` (schema v1.1, backward-compatible with v1.0), with one-click **Save as Default**.
 
-2. **Multi-Ligand Series Screening & Automated Chemistry Preparation**
-   - Run single-ligand, off-target selectivity, score-only, or batch series docking with automatic per-worker CPU budgeting for parallel Vina/Smina/GNINA batches.
-   - Broad ligand format ingestion: `.sdf`/`.sd`, `.mol`, `.mol2`, `.smi`/`.smiles`, `.csv`/`.tsv`, `.pdb`, `.pdbqt`, `.xyz`, `.cml`, and folders — automatically splitting multi-molecule files and SMILES tables into per-ligand jobs.
-   - Built-in **protein/macromolecule ingestion validator** prevents receptor PDB/PDBQT/MOL2 files or complexes from being accidentally added as ligands (including mixed-folder filtering).
-   - Automated standardization & preparation: salt/counterion stripping, functional group cleanup, stereo-preserving tautomer canonicalization (1D/2D inputs), RDKit `ETKDGv3` + `MMFF94` 3D embedding, two-step 3D + physiological pH protonation into Meeko/Open Babel PDBQT, bond-order-perceived neutral physicochemical descriptors (`MW`, `LogP`, `HBD`, `HBA`, `TPSA`, rotatable bonds, Lipinski violations), and Lipinski/Veber/PAINS library filtering.
+2. **Multi-Engine Consensus Docking & Deep-Learning Scoring**
+   - Select 1 engine or 2+ engines (**AutoDock Vina 1.2.x**, **AutoDock4 / AutoDock4Zn**, **Smina**, **GNINA (CNN)**) for sequential batch consensus docking with a live ligand×engine progress matrix.
+   - Live consensus re-ranking without re-docking using **Exponential Consensus Rank (ECR, default)**, **Mean Rank**, or **Z-Score**, cross-engine heavy-atom **Pose Agreement RMSD** (`≤ 2.0 Å` High Confidence badge), MedChem efficiency indices (**LE**, **LLE**, **BEI**, **SEI**), engine pose switcher, and **PyMOL consensus overlay**.
+   - Parses, ranks, and exports `CNNscore`, `CNNaffinity`, `CNN_VS`, and `intramol` alongside empirical Vina affinity (`CNNscore` prioritized for GNINA top-pose selection and post-docking PLIP profiling), with selectable CNN models (`default`, `fast`, `crossdock_default2018`, `dense`), CPU-only execution (`--no_gpu`), reproducible `seed = 42`, and `AMBER` receptor parameterization at pH `7.4`.
 
-3. **Native In-Process PLIP Profiling, IFP Matrices & SVG Heatmaps**
-   - Race-free complex assembly (`complex_builder.py`) with interactive single-pose PLIP and **Batch PLIP (Top N Poses)** across all completed ligands.
-   - Automatically generates target-/engine-prefixed **CSV** summaries, **Interaction Fingerprint (IFP)** matrices, styled multi-sheet **Excel (`.xlsx`)** workbooks, standalone **SVG IFP heatmaps**, and paper-only `citations.txt` files for the scientific engines and tools actually used — automatically discovering on-disk `report.xml` files even after reopening a saved project.
+3. **Focused-Target Receptor Curation, Paste SMILES & MedChem Descriptors**
+   - Per-chain focus checkboxes, HETATM classification into **Biological Cofactors**, **Metal Ions** (with editable charges), and **Co-Crystal Ligands** (one-click **Redock Co-Crystal**), distance-based crystallographic water retention, altloc resolution, and pre-prep receptor health warnings (altlocs, chain breaks, missing backbone atoms).
+   - Dedicated embedded **Paste SMILES** drawer with live RDKit validation, canonical SMILES deduplication, optional undefined chiral stereoisomer enumeration (off by default with warning badge), and broad file ingestion (`.sdf`/`.sd`, `.mol`, `.mol2`, `.smi`/`.smiles`, `.csv`/`.tsv`, `.pdb`, `.pdbqt`, `.xyz`, `.cml`, folders).
+   - Built-in **protein/macromolecule ingestion validator**, salt/counterion stripping, stereo-preserving tautomer canonicalization, two-step 3D + pH protonation into Meeko/Open Babel PDBQT, and extended descriptors (`MW`, `LogP`, `HBD`, `HBA`, `TPSA`, `QED`, `Fsp3`, `PAINS`, `Brenk`, `unspecified_chiral_centers`, Morgan `Tanimoto` similarity vs. reference).
 
-4. **Automatic Binding-Site Detection & Co-Crystal Redocking Validation**
+4. **Native In-Process PLIP Profiling, SAR Charts & Offline HTML Reports**
+   - Race-free complex assembly (`complex_builder.py`) with interactive single-pose PLIP, **Batch PLIP (Top N Poses)**, target-/engine-prefixed **CSV** summaries, **IFP** matrices, styled **`.xlsx`** workbooks, standalone **SVG IFP heatmaps**, and paper-only `citations.txt`.
+   - Step 8 **SAR Charts & Analytics** tab with pure-Python SVG 1.2 Tiny charts and self-contained offline interactive **HTML report** export (`carbondock-cli report`).
+
+5. **Automatic Binding-Site Detection & Co-Crystal Redocking Validation**
    - Cavity detection powered by **`pyKVFinder`**, optional **`fpocket`**, and a built-in geometric cavity detector that scores pockets for ligand volume fit and recommends search boxes.
    - Load Target/Off-Target receptors by browsing local `.pdb`/`.pdbqt` files or fetching directly from **RCSB PDB** by 4-character PDB ID (e.g., `4ASD`).
-   - One-click **Redock Co-Crystal...** extraction, symmetry-corrected heavy-atom in-pocket RMSD (`Ref RMSD (A)`), and **Align Co-Crystal in PyMOL** 3D superposition.
+   - One-click **Redock Co-Crystal** extraction synced across Steps 3, 4, and 6, symmetry-corrected heavy-atom in-pocket RMSD (`Ref RMSD (A)`), interactive reference ligand confirmation on **Redock RMSD**, and **Align Co-Crystal in PyMOL** 3D superposition.
 
-5. **Headless CLI Automation (`carbondock-cli`)**
-   - Reproducible JSON batch workflows (`carbondock-cli run workflow.json`) plus standalone utilities for environment checks, pocket detection, receptor/ligand preparation, complex building, PLIP export, SVG heatmap generation, and heavy-atom RMSD.
+6. **Headless CLI Automation (`carbondock-cli`)**
+   - Reproducible JSON batch workflows (`carbondock-cli run workflow.json`) supporting multi-engine consensus, receptor curation (`selected_chains`, `kept_cofactors`, `kept_metals`, `keep_waters`), inline `smiles`, `extract_cocrystal` + `redock_cocrystal`, extended MedChem filters, and automatic HTML report export.
 
 6. **Cross-Platform Packaging, Tool Discovery & Modern PySide6 Workspace**
    - Native full-stack **Conda `constructor`** installers (`.exe`, `.pkg`, `.sh`) with GitHub Actions release automation, plus an **Environment** tab to browse/scan external tools (`smina`, `gnina`, `autodock4`, `autogrid4`, `obabel`, `pdb2pqr`, `pymol`, `AD4Zn.dat`) and view/copy/export scientific tool citations.
@@ -112,10 +115,21 @@ Create a `workflow.json`:
 {
   "project_name": "Kinase_Series",
   "location": "./runs",
-  "program": "AutoDock Vina",
+  "programs": ["AutoDock Vina", "Smina"],
+  "consensus_method": "ecr",
   "mode": "batch",
   "ph": 7.4,
   "target": "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb",
+  "receptor_prep": {
+    "selected_chains": ["A"],
+    "keep_waters": true,
+    "water_distance_cutoff": 4.5
+  },
+  "extract_cocrystal": "A:JXM:1876",
+  "redock_cocrystal": true,
+  "smiles": [
+    "CCO ethanol"
+  ],
   "ligands": [
     "Doc/Tutorials/V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/lig1.mol2",
     "Doc/Tutorials/V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/lig2.mol2"
@@ -128,12 +142,15 @@ Create a `workflow.json`:
   "filter": {
     "max_mw": 500.0,
     "max_logp": 5.0,
-    "max_heavy_atoms": 60
+    "max_heavy_atoms": 60,
+    "min_qed": 0.3,
+    "exclude_brenk": true
   },
-  "run_plip": true
+  "run_plip": true,
+  "generate_html_report": true
 }
 ```
-Execute preparation, docking, PLIP profiling, Excel/CSV/IFP export, and SVG heatmap generation:
+Execute preparation, single or consensus docking, PLIP profiling, Excel/CSV/IFP export, SVG heatmap, and offline HTML report generation:
 ```bash
 carbondock-cli run workflow.json
 # Or dry-run preparation & box sizing only:
@@ -143,13 +160,14 @@ carbondock-cli run workflow.json --prep-only
 ## Additional CLI Utilities
 - `carbondock-cli set-tool <name> <path>` — Persist a custom path for an external tool or parameter file.
 - `carbondock-cli scan-tools <directory>` — Scan a directory tree for docking/chemistry tools and save them.
-- `carbondock-cli inspect <structure.pdb|pdbqt>` — Inspect chains, metals, Zn atoms, heavy atoms, and optimal box size.
+- `carbondock-cli inspect <structure.pdb|pdbqt>` — Inspect chain summary, biological cofactors, metals, co-crystal ligands, waters, health warnings, heavy atoms, and optimal box size.
 - `carbondock-cli detect-pockets <receptor.pdb> [--ligand <file>] [--backend auto|pykvfinder|fpocket|builtin]` — Detect binding pockets, score ligand volume fit, and recommend search boxes.
 - `carbondock-cli prep-ligands <files_or_folders...> --out <dir>` — Split, validate, and prepare multi-format ligand libraries into PDBQT.
-- `carbondock-cli prep-receptor <receptor.pdb|PDB_ID> --out <dir>` — Prepare local receptor structures (or fetch by 4-character RCSB PDB ID) for docking.
+- `carbondock-cli prep-receptor <receptor.pdb|PDB_ID> --out <dir> [--chains A,B] [--keep-cofactors A:HEM:500] [--keep-waters] [--water-cutoff 4.5] [--water-ref A:JXM:1876]` — Prepare local receptor structures (or fetch by 4-character RCSB PDB ID) with optional chain/cofactor/water curation.
 - `carbondock-cli build-complex <receptor.pdb> <pose.pdb> --out <complex.pdb>` — Assemble a normalized complex PDB for PLIP.
 - `carbondock-cli export-plip <report.xml...> --out <dir>` — Generate JSON, CSV, IFP matrix, and styled `.xlsx` workbooks.
 - `carbondock-cli ifp-heatmap <report.xml...> --out <heatmap.svg>` — Render a standalone Interaction Fingerprint SVG heatmap.
+- `carbondock-cli report <project.carbondock.json> [--out <report.html>]` — Generate a self-contained offline interactive HTML report with embedded SAR SVG charts.
 - `carbondock-cli rmsd <reference.pdb> <pose.pdb>` — Compute heavy-atom redocking RMSD.
 
 ---

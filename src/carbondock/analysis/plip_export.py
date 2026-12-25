@@ -50,6 +50,8 @@ def series_export_prefix(
     if offtarget_name:
         base = f"{base}_vs_{sanitize_export_token(offtarget_name, fallback='offtarget')}"
     if project is not None:
+        if getattr(project, "is_consensus", False):
+            return f"{base}_consensus"
         prog_tag = _PROG_TAGS.get(project.program, sanitize_export_token(project.program.value.lower(), "dock"))
         return f"{base}_{prog_tag}"
     return f"{base}_plip"
@@ -163,6 +165,8 @@ def _series_summary_rows(project: Project, reports: list[PLIPReport]) -> list[di
         best = lig.best_target_pose
         rep = rep_by_lig.get(lig.id)
         counts = rep.total_counts() if rep else {}
+        cm = getattr(lig, "consensus_metrics", None) or {}
+        d = lig.descriptors
         rows.append(
             {
                 "rank": rank,
@@ -179,9 +183,9 @@ def _series_summary_rows(project: Project, reports: list[PLIPReport]) -> list[di
                 "ki_unit": best.ki_unit if best else "-",
                 "ligand_efficiency": best.ligand_efficiency if best else None,
                 "ref_rmsd": best.ref_rmsd if best else None,
-                "heavy_atoms": lig.descriptors.heavy_atoms,
-                "mw": lig.descriptors.mw,
-                "logp": lig.descriptors.logp,
+                "heavy_atoms": d.heavy_atoms,
+                "mw": d.mw,
+                "logp": d.logp,
                 "hbonds": counts.get("hbonds", 0),
                 "hydrophobics": counts.get("hydrophobics", 0),
                 "pistacks": counts.get("pistacks", 0),
@@ -191,6 +195,19 @@ def _series_summary_rows(project: Project, reports: list[PLIPReport]) -> list[di
                 "metal": counts.get("metal", 0),
                 "wbridges": counts.get("wbridges", 0),
                 "total_interactions": counts.get("total", 0),
+                "qed": d.qed,
+                "fsp3": d.fsp3,
+                "pains_count": len(d.pains_alerts),
+                "brenk_count": len(d.brenk_alerts),
+                "tanimoto_ref": d.tanimoto_ref,
+                "le_hopkins": cm.get("le"),
+                "lle": cm.get("lle"),
+                "bei": cm.get("bei"),
+                "sei": cm.get("sei"),
+                "consensus_rank": cm.get("rank"),
+                "consensus_score": cm.get("score"),
+                "pose_agreement_rmsd": cm.get("pose_agreement_rmsd"),
+                "high_confidence": cm.get("high_confidence"),
             }
         )
     return rows
@@ -216,6 +233,9 @@ def export_series_csv(
         "heavy_atoms", "mw", "logp",
         "hbonds", "hydrophobics", "pistacks", "pications", "sbridges",
         "halogens", "metal", "wbridges", "total_interactions",
+        "qed", "fsp3", "pains_count", "brenk_count", "tanimoto_ref",
+        "le_hopkins", "lle", "bei", "sei",
+        "consensus_rank", "consensus_score", "pose_agreement_rmsd", "high_confidence",
     ]
     with open(summary_path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=summary_fields)

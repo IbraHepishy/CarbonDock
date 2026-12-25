@@ -81,6 +81,12 @@ carbondock = ["data/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "unit: fast unit tests",
+    "gui: offscreen PySide6 GUI tests",
+    "integration: chemistry/engine integration tests",
+    "benchmark: performance or accuracy benchmark tests",
+]
 
 [tool.ruff]
 line-length = 100

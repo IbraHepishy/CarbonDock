@@ -20,7 +20,7 @@ from carbondock.core.models import (
     Receptor,
 )
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 
 
 def _path_to_str(value: Path | None) -> str | None:
@@ -103,6 +103,14 @@ def _serialize_receptor(rec: Receptor | None) -> dict[str, Any] | None:
         "custom_metal_charges": rec.custom_metal_charges,
         "keep_metals": rec.keep_metals,
         "needs_preparation": rec.needs_preparation,
+        "selected_chains": list(rec.selected_chains),
+        "kept_cofactors": list(rec.kept_cofactors),
+        "kept_metals": list(rec.kept_metals),
+        "metal_selection_explicit": rec.metal_selection_explicit,
+        "keep_waters": rec.keep_waters,
+        "water_distance_cutoff": rec.water_distance_cutoff,
+        "water_reference_selection": rec.water_reference_selection,
+        "health_warnings": list(rec.health_warnings),
     }
 
 
@@ -122,6 +130,14 @@ def _deserialize_receptor(data: dict[str, Any] | None) -> Receptor | None:
         custom_metal_charges={str(k): float(v) for k, v in data.get("custom_metal_charges", {}).items()},
         keep_metals=bool(data.get("keep_metals", False)),
         needs_preparation=bool(data.get("needs_preparation", True)),
+        selected_chains=[str(c) for c in data.get("selected_chains", [])],
+        kept_cofactors=[str(x) for x in data.get("kept_cofactors", [])],
+        kept_metals=[str(x) for x in data.get("kept_metals", [])],
+        metal_selection_explicit=bool(data.get("metal_selection_explicit", False)),
+        keep_waters=bool(data.get("keep_waters", False)),
+        water_distance_cutoff=float(data.get("water_distance_cutoff", 4.5)),
+        water_reference_selection=str(data.get("water_reference_selection", "")),
+        health_warnings=[str(w) for w in data.get("health_warnings", [])],
     )
 
 
@@ -141,6 +157,7 @@ def _serialize_pose(pose: PoseResult) -> dict[str, Any]:
         "cnn_affinity": pose.cnn_affinity,
         "cnn_vs": pose.cnn_vs,
         "intramol_kcal": pose.intramol_kcal,
+        "engine": pose.engine,
     }
 
 
@@ -160,6 +177,7 @@ def _deserialize_pose(data: dict[str, Any]) -> PoseResult:
         cnn_affinity=float(data["cnn_affinity"]) if data.get("cnn_affinity") is not None else None,
         cnn_vs=float(data["cnn_vs"]) if data.get("cnn_vs") is not None else None,
         intramol_kcal=float(data["intramol_kcal"]) if data.get("intramol_kcal") is not None else None,
+        engine=str(data.get("engine", "")),
     )
 
 
@@ -186,10 +204,21 @@ def _serialize_ligand(lig: LigandItem) -> dict[str, Any]:
             "tpsa": d.tpsa,
             "rot_bonds": d.rot_bonds,
             "lipinski_violations": d.lipinski_violations,
+            "qed": d.qed,
+            "fsp3": d.fsp3,
+            "pains_alerts": list(d.pains_alerts),
+            "brenk_alerts": list(d.brenk_alerts),
+            "unspecified_chiral_centers": d.unspecified_chiral_centers,
+            "tanimoto_ref": d.tanimoto_ref,
         },
         "target_poses": [_serialize_pose(p) for p in lig.target_poses],
         "offtarget_poses": [_serialize_pose(p) for p in lig.offtarget_poses],
         "plip_summary": lig.plip_summary,
+        "engine_poses": {k: [_serialize_pose(p) for p in v] for k, v in lig.engine_poses.items()},
+        "offtarget_engine_poses": {k: [_serialize_pose(p) for p in v] for k, v in lig.offtarget_engine_poses.items()},
+        "engine_statuses": dict(lig.engine_statuses),
+        "engine_errors": dict(lig.engine_errors),
+        "consensus_metrics": dict(lig.consensus_metrics),
     }
 
 
@@ -205,7 +234,15 @@ def _deserialize_ligand(data: dict[str, Any]) -> LigandItem:
         tpsa=desc_raw.get("tpsa"),
         rot_bonds=desc_raw.get("rot_bonds"),
         lipinski_violations=desc_raw.get("lipinski_violations"),
+        qed=float(desc_raw["qed"]) if desc_raw.get("qed") is not None else None,
+        fsp3=float(desc_raw["fsp3"]) if desc_raw.get("fsp3") is not None else None,
+        pains_alerts=[str(x) for x in desc_raw.get("pains_alerts", [])],
+        brenk_alerts=[str(x) for x in desc_raw.get("brenk_alerts", [])],
+        unspecified_chiral_centers=int(desc_raw.get("unspecified_chiral_centers", 0)),
+        tanimoto_ref=float(desc_raw["tanimoto_ref"]) if desc_raw.get("tanimoto_ref") is not None else None,
     )
+    raw_ep = data.get("engine_poses") or {}
+    raw_oep = data.get("offtarget_engine_poses") or {}
     return LigandItem(
         id=data["id"],
         name=data["name"],
@@ -221,6 +258,11 @@ def _deserialize_ligand(data: dict[str, Any]) -> LigandItem:
         target_poses=[_deserialize_pose(p) for p in data.get("target_poses", [])],
         offtarget_poses=[_deserialize_pose(p) for p in data.get("offtarget_poses", [])],
         plip_summary=dict(data.get("plip_summary", {})),
+        engine_poses={str(k): [_deserialize_pose(p) for p in v] for k, v in raw_ep.items()},
+        offtarget_engine_poses={str(k): [_deserialize_pose(p) for p in v] for k, v in raw_oep.items()},
+        engine_statuses={str(k): str(v) for k, v in (data.get("engine_statuses") or {}).items()},
+        engine_errors={str(k): str(v) for k, v in (data.get("engine_errors") or {}).items()},
+        consensus_metrics=dict(data.get("consensus_metrics") or {}),
     )
 
 
@@ -237,6 +279,7 @@ def save_project(project: Project, path: Path | str | None = None) -> Path:
         "ph": project.ph,
         "para_file": _path_to_str(project.para_file),
         "reference_ligand": _path_to_str(project.reference_ligand),
+        "reference_ligand_selection": project.reference_ligand_selection,
         "target": _serialize_receptor(project.target),
         "offtarget": _serialize_receptor(project.offtarget),
         "ligands": [_serialize_ligand(lig) for lig in project.ligands],
@@ -245,6 +288,9 @@ def save_project(project: Project, path: Path | str | None = None) -> Path:
         "spacing_autoligand": project.spacing_autoligand,
         "spacing_autodock": project.spacing_autodock,
         "used_tools": list(project.used_tools),
+        "selected_engines": [_enum_val(e) for e in project.selected_engines],
+        "consensus_method": project.consensus_method,
+        "step_settings": dict(project.step_settings),
     }
     target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return target
@@ -254,6 +300,15 @@ def load_project(path: Path | str) -> Project:
     """Load a Project from a project.carbondock.json file."""
     src = Path(path)
     data = json.loads(src.read_text(encoding="utf-8"))
+    raw_engines = data.get("selected_engines") or []
+    selected_engines: list[DockingProgram] = []
+    for item in raw_engines:
+        try:
+            eng = DockingProgram(item)
+            if eng not in selected_engines:
+                selected_engines.append(eng)
+        except ValueError:
+            pass
     return Project(
         name=data["name"],
         location=Path(data["location"]),
@@ -262,6 +317,7 @@ def load_project(path: Path | str) -> Project:
         ph=float(data.get("ph", 7.4)),
         para_file=_str_to_path(data.get("para_file")),
         reference_ligand=_str_to_path(data.get("reference_ligand")),
+        reference_ligand_selection=str(data.get("reference_ligand_selection", "")),
         target=_deserialize_receptor(data.get("target")),
         offtarget=_deserialize_receptor(data.get("offtarget")),
         ligands=[_deserialize_ligand(item) for item in data.get("ligands", [])],
@@ -270,4 +326,7 @@ def load_project(path: Path | str) -> Project:
         spacing_autoligand=float(data.get("spacing_autoligand", 1.0)),
         spacing_autodock=float(data.get("spacing_autodock", 0.375)),
         used_tools=[str(t) for t in data.get("used_tools", []) if t],
+        selected_engines=selected_engines,
+        consensus_method=str(data.get("consensus_method", "ecr")),
+        step_settings=dict(data.get("step_settings") or {}),
     )

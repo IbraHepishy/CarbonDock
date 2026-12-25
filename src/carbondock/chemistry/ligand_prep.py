@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -494,6 +495,280 @@ def ingest_ligands(
     return items
 
 
+@dataclass
+class ParsedSmilesEntry:
+    """Validation and deduplication metadata for a single pasted SMILES line."""
+
+    line_number: int
+    raw_line: str
+    smiles: str
+    canonical_smiles: str | None
+    name: str
+    valid: bool
+    error: str | None = None
+    duplicate_of: str | None = None
+    unspecified_chiral_centers: int = 0
+
+
+def _split_pasted_smiles_line(line: str, idx: int, default_prefix: str) -> tuple[str, str]:
+    """Parse a CSV, TSV, or whitespace-delimited SMILES [name] line."""
+    if "\t" in line:
+        parts = [p.strip().strip('"') for p in line.split("\t") if p.strip()]
+    elif "," in line:
+        parts = [p.strip().strip('"') for p in next(csv.reader([line])) if p.strip()]
+    else:
+        parts = line.split()
+    if not parts:
+        return "", f"{default_prefix}_{idx}"
+    smi = parts[0]
+    name = parts[1] if len(parts) > 1 else f"{default_prefix}_{idx}"
+    return smi, name
+
+
+def parse_pasted_smiles(
+    text: str,
+    *,
+    deduplicate: bool = True,
+    default_prefix: str = "cpd",
+    existing_canonical_smiles: set[str] | None = None,
+) -> list[ParsedSmilesEntry]:
+    """Parse, validate, canonicalize, and optionally deduplicate pasted SMILES text."""
+    try:
+        from rdkit import Chem, RDLogger
+
+        has_rdkit = True
+    except ImportError:
+        Chem = None  # type: ignore[assignment]
+        RDLogger = None  # type: ignore[assignment]
+        has_rdkit = False
+
+    entries: list[ParsedSmilesEntry] = []
+    seen_canonical: dict[str, str] = {s: "existing library" for s in (existing_canonical_smiles or set()) if s}
+    name_is_first = False
+    header_checked = False
+    seq = 0
+
+    for line_no, raw in enumerate(text.splitlines(), start=1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        if not header_checked:
+            header_checked = True
+            low = stripped.lower()
+            if any(sep in stripped for sep in (",", "\t")) and ("smiles" in low or low.startswith("smi")):
+                if "\t" in stripped:
+                    hdr = [p.strip().lower() for p in stripped.split("\t")]
+                else:
+                    hdr = [p.strip().lower() for p in next(csv.reader([stripped]))]
+                if len(hdr) >= 2 and hdr[0] in {"name", "id", "title", "compound_id", "ligand"} and hdr[1] in {"smiles", "smi", "canonical_smiles"}:
+                    name_is_first = True
+                    continue
+                if hdr[0] in {"smiles", "smi", "canonical_smiles"}:
+                    continue
+
+        seq += 1
+        smi, name = _split_pasted_smiles_line(stripped, seq, default_prefix)
+        if name_is_first and any(sep in stripped for sep in (",", "\t")):
+            sep_char = "\t" if "\t" in stripped else ","
+            parts = [p.strip().strip('"') for p in (stripped.split("\t") if sep_char == "\t" else next(csv.reader([stripped])))]
+            if len(parts) >= 2:
+                name, smi = parts[0], parts[1]
+
+        if not smi:
+            entries.append(
+                ParsedSmilesEntry(
+                    line_number=line_no,
+                    raw_line=raw,
+                    smiles="",
+                    canonical_smiles=None,
+                    name=name,
+                    valid=False,
+                    error="Empty SMILES",
+                )
+            )
+            continue
+
+        if has_rdkit and Chem is not None and RDLogger is not None:
+            RDLogger.DisableLog("rdApp.error")
+            try:
+                mol = Chem.MolFromSmiles(smi)
+            finally:
+                RDLogger.EnableLog("rdApp.error")
+            if mol is None:
+                entries.append(
+                    ParsedSmilesEntry(
+                        line_number=line_no,
+                        raw_line=raw,
+                        smiles=smi,
+                        canonical_smiles=None,
+                        name=name,
+                        valid=False,
+                        error="Invalid SMILES syntax",
+                    )
+                )
+                continue
+            can = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
+            centers = Chem.FindMolChiralCenters(mol, includeUnassigned=True)
+            unspec = sum(1 for _i, lbl in centers if lbl == "?")
+        else:
+            can = smi
+            unspec = 0
+
+        dup_of: str | None = None
+        if deduplicate and can in seen_canonical:
+            dup_of = seen_canonical[can]
+        else:
+            seen_canonical[can] = name
+
+        entries.append(
+            ParsedSmilesEntry(
+                line_number=line_no,
+                raw_line=raw,
+                smiles=smi,
+                canonical_smiles=can,
+                name=name,
+                valid=True,
+                duplicate_of=dup_of,
+                unspecified_chiral_centers=unspec,
+            )
+        )
+    return entries
+
+
+def enumerate_stereoisomers_smiles(smiles: str, max_isomers: int = 4) -> list[str]:
+    """Enumerate up to max_isomers unique stereoisomers for a SMILES with undefined chiral centers."""
+    try:
+        from rdkit import Chem
+        from rdkit.Chem.EnumerateStereoisomers import (
+            EnumerateStereoisomers,
+            StereoEnumerationOptions,
+        )
+    except ImportError:
+        return [smiles]
+
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return [smiles]
+    centers = Chem.FindMolChiralCenters(mol, includeUnassigned=True)
+    if not any(lbl == "?" for _i, lbl in centers):
+        return [Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)]
+
+    opts = StereoEnumerationOptions(
+        tryEmbedding=False,
+        unique=True,
+        maxIsomers=max(1, int(max_isomers)),
+    )
+    isomers = list(EnumerateStereoisomers(mol, options=opts))
+    if not isomers:
+        return [Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)]
+    return [Chem.MolToSmiles(iso, canonical=True, isomericSmiles=True) for iso in isomers[: max(1, int(max_isomers))]]
+
+
+def ingest_pasted_smiles(
+    text: str,
+    output_dir: Path | str,
+    *,
+    deduplicate: bool = True,
+    start_index: int = 1,
+    enumerate_stereoisomers: bool = False,
+    max_stereoisomers: int = 4,
+    existing_canonical_smiles: set[str] | None = None,
+    reference_path: Path | str | None = None,
+) -> tuple[list[LigandItem], list[ParsedSmilesEntry]]:
+    """Ingest pasted SMILES lines into isolated ligand folders with live MedChem descriptors."""
+    out_root = Path(output_dir)
+    out_root.mkdir(parents=True, exist_ok=True)
+    parsed = parse_pasted_smiles(
+        text,
+        deduplicate=deduplicate,
+        existing_canonical_smiles=existing_canonical_smiles,
+    )
+    items: list[LigandItem] = []
+    seen_names: set[str] = set()
+    counter = start_index
+
+    for entry in parsed:
+        if not entry.valid or entry.duplicate_of is not None:
+            continue
+        base_smi = entry.canonical_smiles or entry.smiles
+        if enumerate_stereoisomers and entry.unspecified_chiral_centers > 0:
+            iso_list = enumerate_stereoisomers_smiles(base_smi, max_isomers=max_stereoisomers)
+        else:
+            iso_list = [base_smi]
+
+        for iso_idx, iso_smi in enumerate(iso_list, start=1):
+            lig_id = f"lig_{counter:04d}"
+            counter += 1
+            raw_name = f"{entry.name}_iso{iso_idx}" if len(iso_list) > 1 else entry.name
+            name = _unique_name(_sanitize_name(raw_name, lig_id), seen_names)
+            lig_dir = out_root / lig_id
+            lig_dir.mkdir(parents=True, exist_ok=True)
+            dest = lig_dir / f"{name}.smi"
+            dest.write_text(f"{iso_smi} {name}\n", encoding="utf-8")
+            item = LigandItem(
+                id=lig_id,
+                name=name,
+                source_path=dest,
+                format="smi",
+                smiles=iso_smi,
+                descriptors=compute_descriptors(
+                    smiles=iso_smi,
+                    reference_path=reference_path,
+                ),
+            )
+            items.append(item)
+
+    return items, parsed
+
+
+def expand_undefined_stereoisomers(
+    items: list[LigandItem],
+    output_dir: Path | str,
+    *,
+    max_stereoisomers: int = 4,
+) -> list[LigandItem]:
+    """Return expanded ligand list enumerating undefined chiral centers (up to max_stereoisomers)."""
+    out_root = Path(output_dir)
+    out_root.mkdir(parents=True, exist_ok=True)
+    seen_names = {i.name for i in items}
+    next_idx = len(items) + 1
+    for existing in items:
+        m = re.search(r"(\d+)$", existing.id)
+        if m:
+            next_idx = max(next_idx, int(m.group(1)) + 1)
+
+    expanded: list[LigandItem] = []
+    for item in items:
+        if item.smiles and item.descriptors.unspecified_chiral_centers > 0:
+            iso_list = enumerate_stereoisomers_smiles(item.smiles, max_isomers=max_stereoisomers)
+            if len(iso_list) > 1:
+                item.smiles = iso_list[0]
+                item.descriptors = compute_descriptors(smiles=iso_list[0])
+                expanded.append(item)
+                for iso_idx, iso_smi in enumerate(iso_list[1:], start=2):
+                    lig_id = f"lig_{next_idx:04d}"
+                    next_idx += 1
+                    name = _unique_name(_sanitize_name(f"{item.name}_iso{iso_idx}", lig_id), seen_names)
+                    lig_dir = out_root / lig_id
+                    lig_dir.mkdir(parents=True, exist_ok=True)
+                    dest = lig_dir / f"{name}.smi"
+                    dest.write_text(f"{iso_smi} {name}\n", encoding="utf-8")
+                    expanded.append(
+                        LigandItem(
+                            id=lig_id,
+                            name=name,
+                            source_path=dest,
+                            format="smi",
+                            smiles=iso_smi,
+                            descriptors=compute_descriptors(smiles=iso_smi),
+                        )
+                    )
+                continue
+        expanded.append(item)
+    return expanded
+
+
 def _standardize_rdkit_mol(
     mol,
     *,
@@ -662,6 +937,7 @@ def prepare_ligand(
                 smiles=item.smiles,
                 structure_path=prepared_pdbqt,
                 obabel_bin=obabel_bin,
+                reference_path=project.reference_ligand if project is not None else None,
             )
             item.status = LigandStatus.READY
             return item
@@ -777,6 +1053,7 @@ def prepare_ligand(
             smiles=item.smiles,
             structure_path=prepared_pdb,
             obabel_bin=obabel,
+            reference_path=project.reference_ligand if project is not None else None,
         )
         item.status = LigandStatus.READY
         return item

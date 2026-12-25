@@ -1,4 +1,4 @@
-"""Main PySide6 application window orchestrating CarbonDock workflows."""
+"""Main PySide6 application window with the unified 8-step CarbonDock guided shell."""
 
 from __future__ import annotations
 
@@ -12,33 +12,42 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
-    QProgressBar,
     QPushButton,
-    QStatusBar,
+    QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from carbondock import __version__
+from carbondock.analysis.consensus import compute_consensus_ranking
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.analysis.plip_service import PLIPService
-from carbondock.analysis.pymol_bridge import generate_redock_pymol_script, generate_results_pml, launch_pymol
+from carbondock.analysis.pymol_bridge import (
+    generate_box_preview_pml,
+    generate_consensus_pymol_script,
+    generate_redock_pymol_script,
+    generate_results_pml,
+    launch_pymol,
+)
 from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd
-from carbondock.chemistry.ligand_prep import prepare_ligand_batch
+from carbondock.chemistry.filters import annotate_tanimoto_vs_reference
+from carbondock.chemistry.ligand_prep import expand_undefined_stereoisomers, prepare_ligand_batch
 from carbondock.chemistry.receptor_prep import prepare_receptor
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.citations import CitationEntry, format_citations_text, get_citation
-from carbondock.core.config import CarbonDockConfig
+from carbondock.core.config import CarbonDockConfig, VinaConfig
 from carbondock.core.models import (
+    BoxMode,
     DockingBox,
     DockingMode,
     DockingProgram,
@@ -53,20 +62,33 @@ from carbondock.engines.ad4_engine import AD4Engine
 from carbondock.engines.base import DockingJob, DockingOutcome
 from carbondock.engines.smina_engine import SminaEngine
 from carbondock.engines.vina_engine import VinaEngine
-from carbondock.gui.docking_panel import DockingPanel
-from carbondock.gui.grid_panel import GridPanel
+from carbondock.gui.activity_log import ActivityLogBar
 from carbondock.gui.icons import svg_icon
-from carbondock.gui.input_panel import InputPanel
-from carbondock.gui.lobby_tab import LobbyTab
-from carbondock.gui.log_dock import LogDockWidget
 from carbondock.gui.results_tab import ResultsTab
 from carbondock.gui.settings_tab import SettingsTab
-from carbondock.gui.smina_gnina_tab import SminaGninaTab
+from carbondock.gui.stepper_rail import STEP_DEFINITIONS, StepperRail
+from carbondock.gui.steps import (
+    EnginesStepWidget,
+    LigandsStepWidget,
+    PocketBoxStepWidget,
+    PrepQCStepWidget,
+    ProjectStepWidget,
+    ReceptorStepWidget,
+    RunDockingStepWidget,
+)
 from carbondock.gui.theme import apply_theme, get_palette, load_app_icon, load_app_pixmap, normalize_theme
+from carbondock.gui.top_header import TopHeaderBar
 from carbondock.gui.workers import FunctionWorker
 
 
 _OPTIONAL_TOOLS = frozenset({"smina", "gnina", "fpocket"})
+_ENGINE_DIR_TAGS: dict[DockingProgram, str] = {
+    DockingProgram.VINA: "vina",
+    DockingProgram.SMINA: "smina",
+    DockingProgram.GNINA: "gnina",
+    DockingProgram.AD4: "ad4",
+    DockingProgram.AD4ZN: "ad4zn",
+}
 
 
 class _AboutDialog(QDialog):
@@ -107,8 +129,9 @@ class _AboutDialog(QDialog):
         layout.addLayout(header)
 
         body = QLabel(
-            "Supports AutoDock Vina, AutoDock4/4Zn, Smina, GNINA (CNN), multi-ligand "
-            "series screening, co-crystal redocking RMSD, and native PLIP interaction profiling.\n\n"
+            "8-step guided workflow supporting AutoDock Vina, AutoDock4/4Zn, Smina, GNINA (CNN), "
+            "multi-engine consensus docking (ECR / Mean Rank / Z-Score), MedChem curation, "
+            "co-crystal redocking RMSD, and native PLIP interaction profiling.\n\n"
             "Authored by Ibrahim Hepishy. Licensed under GNU GPLv3.",
             self,
         )
@@ -140,7 +163,7 @@ class _AboutDialog(QDialog):
 
 
 class _EnvironmentTab(QWidget):
-    """Diagnostics tab displaying external binaries and Python 3 package status."""
+    """Diagnostics widget displaying external binaries and Python 3 package status."""
 
     tools_updated = Signal()
 
@@ -199,12 +222,7 @@ class _EnvironmentTab(QWidget):
 
     def _browse_tool(self, name: str) -> None:
         file_filter = "AD4Zn parameter file (AD4Zn.dat);;All Files (*)" if name == "AD4Zn.dat" else "All Files (*)"
-        chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            f"Locate {name}",
-            str(Path.home()),
-            file_filter,
-        )
+        chosen, _ = QFileDialog.getOpenFileName(self, f"Locate {name}", str(Path.home()), file_filter)
         if not chosen:
             return
         path = Path(chosen)
@@ -214,11 +232,7 @@ class _EnvironmentTab(QWidget):
         self.refresh()
 
     def _scan_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(
-            self,
-            "Select Folder Containing Docking / Chemistry Binaries",
-            str(Path.home()),
-        )
+        folder = QFileDialog.getExistingDirectory(self, "Select Folder Containing Docking / Chemistry Binaries", str(Path.home()))
         if not folder:
             return
         found = self._tools.scan_directory(folder)
@@ -264,9 +278,7 @@ class _EnvironmentTab(QWidget):
         py_deps = check_python_dependencies()
         py_vina = has_python_vina()
         p = get_palette(self._theme)
-        rows: list[tuple[str, str, str, bool, bool]] = [
-            ("Core", "CarbonDock", f"v{__version__}", False, True),
-        ]
+        rows: list[tuple[str, str, str, bool, bool]] = [("Core", "CarbonDock", f"v{__version__}", False, True)]
         for name, path in self._tools.discover_all().items():
             if path is not None:
                 status = str(path)
@@ -294,15 +306,12 @@ class _EnvironmentTab(QWidget):
                     w.setParent(None)
                     w.deleteLater()
         self.table.clearContents()
-        self.table.setRowCount(0)
-
         self.table.setRowCount(len(rows))
         for idx, (cat, comp, status, can_browse, available) in enumerate(rows):
             entry = get_citation(comp)
             if available and entry is not None and entry.is_paper and entry.key not in seen_cit_keys:
                 seen_cit_keys.add(entry.key)
                 self._available_citations.append(entry)
-
             for col, text in enumerate((cat, comp, status)):
                 cell = QTableWidgetItem(text)
                 cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -317,25 +326,18 @@ class _EnvironmentTab(QWidget):
                     else:
                         cell.setForeground(QColor(p["danger"]))
                 self.table.setItem(idx, col, cell)
-
             if entry is not None:
                 cit_item = QTableWidgetItem("")
                 cit_item.setFlags(cit_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(idx, 3, cit_item)
-                link = QLabel(
-                    f'<a href="{entry.url}" style="color:{p["info"]}; text-decoration:none;">{entry.short_ref}</a>'
-                )
+                link = QLabel(f'<a href="{entry.url}" style="color:{p["info"]}; text-decoration:none;">{entry.short_ref}</a>')
                 link.setOpenExternalLinks(True)
-                link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
                 link.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                link.setContentsMargins(6, 0, 6, 0)
-                link.setToolTip(f"{entry.citation}\n{entry.url}")
                 self.table.setCellWidget(idx, 3, link)
             else:
                 cit_item = QTableWidgetItem("-")
                 cit_item.setFlags(cit_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(idx, 3, cit_item)
-
             if can_browse:
                 btn = QPushButton("Browse...")
                 btn.clicked.connect(lambda _checked=False, n=comp: self._browse_tool(n))
@@ -348,7 +350,7 @@ class _EnvironmentTab(QWidget):
 
 
 class MainWindow(QMainWindow):
-    """Top-level CarbonDock PySide6 MainWindow."""
+    """Unified 8-step CarbonDock PySide6 MainWindow."""
 
     _batch_progress = Signal(int, int, str)
     _live_log = Signal(str, str)
@@ -366,180 +368,248 @@ class MainWindow(QMainWindow):
         self._running_workers: set[FunctionWorker] = set()
         self.thread_pool = QThreadPool.globalInstance()
 
-        self.setWindowTitle(f"CarbonDock v{__version__} — Molecular Docking Suite")
+        self.setWindowTitle(f"CarbonDock v{__version__} — Guided Molecular Docking Suite")
         icon = load_app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
-        self.resize(1280, 840)
+        self.resize(1340, 860)
 
-        self.tabs = QTabWidget(self)
-        self.setCentralWidget(self.tabs)
+        central = QWidget(self)
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
-        self.lobby_tab = LobbyTab(self)
-        self.workflow_tabs = QTabWidget(self)
-        self.input_panel = InputPanel(self.workflow_tabs)
-        self.grid_panel = GridPanel(self.workflow_tabs)
-        self.grid_panel.set_tools(self.tools)
-        self.docking_panel = DockingPanel(self.workflow_tabs)
-        self.workflow_tabs.addTab(self.input_panel, "1. Project && Inputs")
-        self.workflow_tabs.addTab(self.grid_panel, "2. Search Space")
-        self.workflow_tabs.addTab(self.docking_panel, "3. Run && Progress")
+        # 1. Slim Top Header Bar
+        self.top_header = TopHeaderBar(central)
+        root_layout.addWidget(self.top_header)
 
-        self.smina_tab = SminaGninaTab(
-            self.config, self.tools, self, fixed_program=DockingProgram.SMINA
-        )
-        self.gnina_tab = SminaGninaTab(
-            self.config, self.tools, self, fixed_program=DockingProgram.GNINA
-        )
-        self.results_tab = ResultsTab(self)
+        # 2. Vertical Splitter: (Stepper + Active Step) above (Minimized 32 px Activity Log Bar / Drawer)
+        self.main_splitter = QSplitter(Qt.Orientation.Vertical, central)
+        self.main_splitter.setChildrenCollapsible(False)
+
+        workspace = QWidget(self.main_splitter)
+        ws_lay = QHBoxLayout(workspace)
+        ws_lay.setContentsMargins(0, 0, 0, 0)
+        ws_lay.setSpacing(0)
+
+        self.stepper_rail = StepperRail(workspace)
+        ws_lay.addWidget(self.stepper_rail)
+
+        content_col = QWidget(workspace)
+        c_lay = QVBoxLayout(content_col)
+        c_lay.setContentsMargins(0, 0, 0, 0)
+        c_lay.setSpacing(0)
+
+        self.step_stack = QStackedWidget(content_col)
+        self.step1_project = ProjectStepWidget(self.config, self.step_stack)
+        self.step2_engines = EnginesStepWidget(self.config, self.tools, self.step_stack)
+        self.step3_receptor = ReceptorStepWidget(self.config, self.step_stack)
+        self.step4_ligands = LigandsStepWidget(self.config, self.step_stack)
+        self.step5_prep = PrepQCStepWidget(self.config, self.step_stack)
+        self.step6_pocket = PocketBoxStepWidget(self.config, self.tools, self.step_stack)
+        self.step7_run = RunDockingStepWidget(self.config, self.step_stack)
+        self.results_tab = ResultsTab(self.step_stack, config=self.config)
+
+        for w in (
+            self.step1_project,
+            self.step2_engines,
+            self.step3_receptor,
+            self.step4_ligands,
+            self.step5_prep,
+            self.step6_pocket,
+            self.step7_run,
+            self.results_tab,
+        ):
+            self.step_stack.addWidget(w)
+        c_lay.addWidget(self.step_stack, 1)
+
+        # Slim step footer (Back / Next navigation)
+        self.step_footer = QFrame(content_col)
+        self.step_footer.setProperty("step_footer", True)
+        self.step_footer.setFixedHeight(42)
+        f_lay = QHBoxLayout(self.step_footer)
+        f_lay.setContentsMargins(16, 4, 16, 4)
+        self.back_btn = QPushButton("← Back", self.step_footer)
+        self.step_indicator_lbl = QLabel("Step 1 of 8 — Project", self.step_footer)
+        self.step_indicator_lbl.setProperty("role", "muted")
+        self.next_btn = QPushButton("Next →", self.step_footer)
+        self.next_btn.setProperty("variant", "primary")
+        f_lay.addWidget(self.back_btn)
+        f_lay.addStretch(1)
+        f_lay.addWidget(self.step_indicator_lbl)
+        f_lay.addStretch(1)
+        f_lay.addWidget(self.next_btn)
+        c_lay.addWidget(self.step_footer)
+
+        ws_lay.addWidget(content_col, 1)
+        self.main_splitter.addWidget(workspace)
+
+        # 3. Minimized 32 px Bottom Activity Log Bar + Expandable Drawer
+        self.activity_log = ActivityLogBar(self.main_splitter)
+        self.log_dock = self.activity_log  # compatibility alias
+        self.main_splitter.addWidget(self.activity_log)
+        self.main_splitter.setStretchFactor(0, 1)
+        self.main_splitter.setStretchFactor(1, 0)
+        root_layout.addWidget(self.main_splitter, 1)
+
+        self.setCentralWidget(central)
+
+        # Reusable Global Settings & Environment widgets (shown in clean dialogs)
         self.settings_tab = SettingsTab(self.config, self)
+        self.settings_tab.hide()
         self.env_tab = _EnvironmentTab(self.config, self.tools, self)
-
-        self.tabs.addTab(self.lobby_tab, "Lobby")
-        self.tabs.addTab(self.workflow_tabs, "Docking Workflow")
-        self._smina_tab_index = self.tabs.addTab(self.smina_tab, "Smina")
-        self._gnina_tab_index = self.tabs.addTab(self.gnina_tab, "GNINA")
-        self.tabs.addTab(self.results_tab, "Results && PLIP")
-        self.tabs.addTab(self.settings_tab, "Configuration")
-        self.tabs.addTab(self.env_tab, "Environment")
-
-        corner = QWidget(self)
-        corner_layout = QHBoxLayout(corner)
-        corner_layout.setContentsMargins(0, 2, 4, 2)
-        corner_layout.setSpacing(6)
-
-        self.theme_btn = QPushButton("Dark", corner)
-        self.theme_btn.setProperty("variant", "ghost")
-        self.theme_btn.setToolTip("Toggle Light / Dark theme")
-        self.log_toggle_btn = QPushButton("Log", corner)
-        self.log_toggle_btn.setProperty("variant", "ghost")
-        self.log_toggle_btn.setToolTip("Show / hide the CarbonDock Log panel")
-        self.about_btn = QPushButton("About", corner)
-        self.about_btn.setProperty("variant", "ghost")
-        self.about_btn.setToolTip("About CarbonDock, version & citations")
-        self.new_docking_btn = QPushButton("New Docking / Reset", corner)
-        self.new_docking_btn.setProperty("variant", "danger")
-        self.new_docking_btn.setToolTip("Reinitialize the workspace to start a new docking project")
-
-        corner_layout.addWidget(self.theme_btn)
-        corner_layout.addWidget(self.log_toggle_btn)
-        corner_layout.addWidget(self.about_btn)
-        corner_layout.addWidget(self.new_docking_btn)
-        self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
-
-        self.log_dock = LogDockWidget(self)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.log_dock)
-        self.log_dock.setVisible(self.config.log.show_window)
-
-        self.status_bar = QStatusBar(self)
-        self.setStatusBar(self.status_bar)
-        self.busy_label = QLabel("", self)
-        self.busy_bar = QProgressBar(self)
-        self.busy_bar.setFixedWidth(180)
-        self.busy_bar.setTextVisible(True)
-        self.busy_bar.setVisible(False)
-        self.status_bar.addPermanentWidget(self.busy_label)
-        self.status_bar.addPermanentWidget(self.busy_bar)
-        self.status_bar.showMessage(f"CarbonDock v{__version__} ready")
+        self.env_tab.hide()
 
         self._wire_signals()
         self._apply_ui_theme(self.config.ui.theme)
-        self.lobby_tab.set_recent_projects(self.config.ui.recent_projects)
-        self._refresh_optional_engine_tabs()
-
-    def _wire_optional_tab(self, tab: SminaGninaTab) -> None:
-        tab.project_created.connect(lambda p, t=tab: self._on_optional_project_created(t, p))
-        tab.prepare_requested.connect(lambda t=tab: self._run_preparation(source_tab=t))
-        tab.boxes_ready.connect(lambda tb, ob, t=tab: self._on_boxes_ready(tb, ob, source_tab=t))
-        tab.start_docking_requested.connect(
-            lambda t=tab: self._run_docking(rerun_failed_only=False, source_tab=t)
-        )
-        tab.rerun_failed_requested.connect(
-            lambda t=tab: self._run_docking(rerun_failed_only=True, source_tab=t)
-        )
-        tab.cancel_requested.connect(self._cancel_active)
-        tab.log_message.connect(self.log_dock.append_log)
+        self.go_to_step(0)
+        self._update_header_badges()
+        self._update_step_statuses()
 
     def _wire_signals(self) -> None:
-        self.lobby_tab.program_selected.connect(self._on_program_selected)
-        self.lobby_tab.analyze_requested.connect(lambda: self.tabs.setCurrentWidget(self.results_tab))
-        self.lobby_tab.open_recent_requested.connect(self._open_recent_project)
-        self.lobby_tab.open_environment_requested.connect(lambda: self.tabs.setCurrentWidget(self.env_tab))
+        # Top Header Bar
+        self.top_header.settings_requested.connect(self._open_settings_dialog)
+        self.top_header.environment_requested.connect(self._open_environment_dialog)
+        self.top_header.theme_toggled.connect(self._toggle_theme)
+        self.top_header.reset_requested.connect(self._reset_for_new_docking)
+        self.top_header.about_requested.connect(self._show_about_dialog)
 
-        self.theme_btn.clicked.connect(self._toggle_theme)
-        self.log_toggle_btn.clicked.connect(lambda: self.log_dock.setVisible(not self.log_dock.isVisible()))
-        self.about_btn.clicked.connect(self._show_about_dialog)
+        # Navigation
+        self.stepper_rail.step_selected.connect(self.go_to_step)
+        self.back_btn.clicked.connect(lambda: self.go_to_step(self.step_stack.currentIndex() - 1))
+        self.next_btn.clicked.connect(lambda: self.go_to_step(self.step_stack.currentIndex() + 1))
 
-        self.input_panel.project_created.connect(self._on_project_created)
-        self.input_panel.prepare_requested.connect(lambda: self._run_preparation(source_tab=None))
-        self.input_panel.log_message.connect(self.log_dock.append_log)
+        # Activity log drawer resize in splitter
+        self.activity_log.drawer_toggled.connect(self._on_log_drawer_toggled)
 
-        self.grid_panel.boxes_ready.connect(lambda tb, ob: self._on_boxes_ready(tb, ob, source_tab=None))
-        self.grid_panel.log_message.connect(self.log_dock.append_log)
+        # Step 1
+        self.step1_project.project_created.connect(self._on_project_created)
+        self.step1_project.open_project_requested.connect(self._open_recent_project)
+        self.step1_project.config_default_saved.connect(self._on_config_changed)
+        self.step1_project.log_message.connect(self.activity_log.append_log)
 
-        self.docking_panel.start_docking_requested.connect(
-            lambda: self._run_docking(rerun_failed_only=False, source_tab=None)
-        )
-        self.docking_panel.rerun_failed_requested.connect(
-            lambda: self._run_docking(rerun_failed_only=True, source_tab=None)
-        )
-        self.docking_panel.cancel_requested.connect(self._cancel_active)
+        # Step 2
+        self.step2_engines.engines_changed.connect(self._on_engines_changed)
+        self.step2_engines.consensus_changed.connect(self._on_consensus_changed)
+        self.step2_engines.config_default_saved.connect(self._on_config_changed)
+        self.step2_engines.open_environment_requested.connect(self._open_environment_dialog)
+        self.step2_engines.log_message.connect(self.activity_log.append_log)
 
-        self._wire_optional_tab(self.smina_tab)
-        self._wire_optional_tab(self.gnina_tab)
+        # Step 3
+        self.step3_receptor.receptor_updated.connect(self._on_receptor_updated)
+        self.step3_receptor.reference_ligand_set.connect(self._on_reference_ligand_set)
+        self.step3_receptor.config_default_saved.connect(self._on_config_changed)
+        self.step3_receptor.log_message.connect(self.activity_log.append_log)
 
+        # Step 4
+        self.step4_ligands.ligands_changed.connect(self._on_ligands_changed)
+        self.step4_ligands.reference_ligand_set.connect(self._on_reference_ligand_set)
+        self.step4_ligands.config_default_saved.connect(self._on_config_changed)
+        self.step4_ligands.log_message.connect(self.activity_log.append_log)
+
+        # Step 5
+        self.step5_prep.prepare_requested.connect(lambda: self._run_preparation(failed_only=False))
+        self.step5_prep.reprepare_failed_requested.connect(lambda: self._run_preparation(failed_only=True))
+        self.step5_prep.config_default_saved.connect(self._on_config_changed)
+        self.step5_prep.log_message.connect(self.activity_log.append_log)
+
+        # Step 6
+        self.step6_pocket.boxes_ready.connect(self._on_boxes_ready)
+        self.step6_pocket.preview_box_requested.connect(self._preview_box_in_pymol)
+        self.step6_pocket.config_default_saved.connect(self._on_config_changed)
+        self.step6_pocket.log_message.connect(self.activity_log.append_log)
+
+        # Step 7
+        self.step7_run.start_docking_requested.connect(lambda: self._run_docking(rerun_failed_only=False))
+        self.step7_run.rerun_failed_requested.connect(lambda: self._run_docking(rerun_failed_only=True))
+        self.step7_run.cancel_requested.connect(self._cancel_active)
+        self.step7_run.config_default_saved.connect(self._on_config_changed)
+        self.step7_run.log_message.connect(self.activity_log.append_log)
+
+        # Step 8
         self.results_tab.project_loaded.connect(self._on_project_loaded)
         self.results_tab.run_plip_pose_requested.connect(self._run_plip_single)
         self.results_tab.run_plip_batch_requested.connect(self._run_plip_batch)
         self.results_tab.open_pymol_requested.connect(self._open_pymol)
+        self.results_tab.open_pymol_consensus_requested.connect(self._open_pymol_consensus)
         self.results_tab.compute_redock_rmsd_requested.connect(self._compute_redock_rmsd)
         self.results_tab.open_pymol_redock_requested.connect(self._open_pymol_redock)
         self.results_tab.new_docking_requested.connect(self._reset_for_new_docking)
-        self.results_tab.log_message.connect(self.log_dock.append_log)
-        self.new_docking_btn.clicked.connect(self._reset_for_new_docking)
+        self.results_tab.config_default_saved.connect(self._on_config_changed)
+        self.results_tab.log_message.connect(self.activity_log.append_log)
 
+        # Global config & env
         self.settings_tab.config_changed.connect(self._on_config_changed)
-        self.env_tab.tools_updated.connect(self._refresh_optional_engine_tabs)
+        self.env_tab.tools_updated.connect(lambda: self.step2_engines.refresh_availability(self.tools))
+
+        # Worker signals
         self._batch_progress.connect(self._on_docking_progress)
-        self._live_log.connect(self.log_dock.append_log)
+        self._live_log.connect(self.activity_log.append_log)
         self._busy_progress.connect(self._on_busy_progress)
 
-    def _refresh_optional_engine_tabs(self) -> None:
-        has_smina = self.smina_tab.refresh_availability(self.tools)
-        has_gnina = self.gnina_tab.refresh_availability(self.tools)
+    def go_to_step(self, index: int) -> None:
+        clamped = max(0, min(self.step_stack.count() - 1, index))
+        self.step_stack.setCurrentIndex(clamped)
+        self.stepper_rail.set_current_step(clamped)
+        title = STEP_DEFINITIONS[clamped][0]
+        self.step_indicator_lbl.setText(f"Step {clamped + 1} of 8 — {title}")
+        self.back_btn.setEnabled(clamped > 0)
+        self.next_btn.setEnabled(clamped < self.step_stack.count() - 1)
+        if clamped == 4:
+            self.step5_prep.refresh_from_project(self.project)
+        elif clamped == 5:
+            self.step6_pocket.set_project(self.project)
+        elif clamped == 6:
+            self.step7_run.refresh_from_project(self.project)
 
-        self.tabs.setTabEnabled(self._smina_tab_index, has_smina)
-        self.tabs.setTabToolTip(
-            self._smina_tab_index,
-            "Dedicated workflow for Smina."
-            if has_smina
-            else "Disabled: locate 'smina' in the Environment tab to enable.",
-        )
+    def _on_log_drawer_toggled(self, expanded: bool) -> None:
+        total = max(400, self.main_splitter.height())
+        if expanded:
+            drawer_h = 220
+            self.main_splitter.setSizes([max(220, total - drawer_h), drawer_h])
+        else:
+            self.main_splitter.setSizes([total - ActivityLogBar.BAR_HEIGHT, ActivityLogBar.BAR_HEIGHT])
 
-        self.tabs.setTabEnabled(self._gnina_tab_index, has_gnina)
-        self.tabs.setTabToolTip(
-            self._gnina_tab_index,
-            "Dedicated workflow for GNINA (CNN)."
-            if has_gnina
-            else "Disabled: locate 'gnina' in the Environment tab to enable.",
-        )
+    def _open_settings_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Global Default Settings (config.json)")
+        dlg.resize(680, 620)
+        lay = QVBoxLayout(dlg)
+        self.settings_tab.apply_config(self.config)
+        self.settings_tab.setParent(dlg)
+        self.settings_tab.show()
+        lay.addWidget(self.settings_tab, 1)
+        close_row = QHBoxLayout()
+        close_row.addStretch(1)
+        close_btn = QPushButton("Close", dlg)
+        close_btn.clicked.connect(dlg.accept)
+        close_row.addWidget(close_btn)
+        lay.addLayout(close_row)
+        dlg.exec()
+        self.settings_tab.setParent(self)
+        self.settings_tab.hide()
 
-        self.lobby_tab.set_optional_engines(has_smina, has_gnina)
+    def _open_environment_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Environment & Tool Diagnostics")
+        dlg.resize(860, 560)
+        lay = QVBoxLayout(dlg)
+        self.env_tab.refresh()
+        self.env_tab.setParent(dlg)
+        self.env_tab.show()
+        lay.addWidget(self.env_tab, 1)
+        close_row = QHBoxLayout()
+        close_row.addStretch(1)
+        close_btn = QPushButton("Close", dlg)
+        close_btn.clicked.connect(dlg.accept)
+        close_row.addWidget(close_btn)
+        lay.addLayout(close_row)
+        dlg.exec()
+        self.env_tab.setParent(self)
+        self.env_tab.hide()
 
-    def _on_program_selected(self, program: DockingProgram) -> None:
-        self.log_dock.append_log("info", f"Selected docking backend: {program.value}")
-        self.status_bar.showMessage(f"Backend: {program.value}")
-        if program == DockingProgram.SMINA:
-            self.tabs.setCurrentWidget(self.smina_tab)
-            self.smina_tab.workflow_tabs.setCurrentWidget(self.smina_tab.input_panel)
-            return
-        if program == DockingProgram.GNINA:
-            self.tabs.setCurrentWidget(self.gnina_tab)
-            self.gnina_tab.workflow_tabs.setCurrentWidget(self.gnina_tab.input_panel)
-            return
-        self.input_panel.set_program(program)
-        self.tabs.setCurrentWidget(self.workflow_tabs)
-        self.workflow_tabs.setCurrentWidget(self.input_panel)
+    def _show_about_dialog(self) -> None:
+        _AboutDialog(self, theme_name=self.config.ui.theme).exec()
 
     def _toggle_theme(self) -> None:
         next_theme = "light" if normalize_theme(self.config.ui.theme) == "dark" else "dark"
@@ -550,50 +620,93 @@ class MainWindow(QMainWindow):
 
     def _apply_ui_theme(self, theme_name: str) -> None:
         resolved = apply_theme(QApplication.instance() or self, theme_name)
-        p = get_palette(resolved)
-
-        tab_specs = [
-            (0, "home"),
-            (1, "workflow"),
-            (self._smina_tab_index, "smina"),
-            (self._gnina_tab_index, "gnina"),
-            (4, "results"),
-            (5, "settings"),
-            (6, "env"),
-        ]
-        for idx, name in tab_specs:
-            self.tabs.setTabIcon(idx, svg_icon(name, color=p["primary"], size=16, theme=resolved))
-
-        for idx, name in ((0, "folder"), (1, "grid"), (2, "play")):
-            self.workflow_tabs.setTabIcon(idx, svg_icon(name, color=p["primary"], size=15, theme=resolved))
-
-        if resolved == "dark":
-            self.theme_btn.setText("Light")
-            self.theme_btn.setIcon(svg_icon("sun", color=p["accent"], size=15, theme=resolved))
-        else:
-            self.theme_btn.setText("Dark")
-            self.theme_btn.setIcon(svg_icon("moon", color=p["primary"], size=15, theme=resolved))
-        self.log_toggle_btn.setIcon(svg_icon("terminal", color=p["muted"], size=15, theme=resolved))
-        self.about_btn.setIcon(svg_icon("info", color=p["muted"], size=15, theme=resolved))
-        self.new_docking_btn.setIcon(svg_icon("reset", color=p["danger"], size=15, theme=resolved))
-
-        self.lobby_tab.apply_theme_icons(resolved)
-        self.log_dock.apply_theme(resolved)
-        self.env_tab.apply_theme_icons(resolved)
-        self.input_panel.apply_theme(resolved)
-        self.docking_panel.apply_theme(resolved)
-        self.smina_tab.apply_theme(resolved)
-        self.gnina_tab.apply_theme(resolved)
+        self.top_header.apply_theme(resolved)
+        self.stepper_rail.apply_theme(resolved)
+        self.activity_log.apply_theme(resolved)
+        self.step1_project.apply_theme(resolved)
+        self.step2_engines.apply_theme(resolved)
+        self.step3_receptor.apply_theme(resolved)
+        self.step4_ligands.apply_theme(resolved)
+        self.step5_prep.apply_theme(resolved)
+        self.step6_pocket.apply_theme(resolved)
+        self.step7_run.apply_theme(resolved)
         self.results_tab.apply_theme(resolved)
-        idx_theme = self.settings_tab.theme_combo.findData(resolved)
-        if idx_theme >= 0 and self.settings_tab.theme_combo.currentIndex() != idx_theme:
-            self.settings_tab.theme_combo.blockSignals(True)
-            self.settings_tab.theme_combo.setCurrentIndex(idx_theme)
-            self.settings_tab.theme_combo.blockSignals(False)
+        self.env_tab.apply_theme_icons(resolved)
 
-    def _show_about_dialog(self) -> None:
-        dlg = _AboutDialog(self, theme_name=self.config.ui.theme)
-        dlg.exec()
+    def _update_header_badges(self) -> None:
+        self.top_header.set_project_info(self.project.name if self.project else None)
+        engines = self.step2_engines.selected_engines()
+        eng_names = [e.value if isinstance(e, DockingProgram) else str(e) for e in engines]
+        if len(eng_names) >= 2:
+            self.top_header.set_engine_badge(f"Consensus • {len(eng_names)} Engines", consensus=True)
+        elif len(eng_names) == 1:
+            self.top_header.set_engine_badge(f"Single • {eng_names[0]}", consensus=False)
+        else:
+            self.top_header.set_engine_badge("No Engine Selected", consensus=False)
+
+    def _update_step_statuses(self) -> None:
+        proj = self.project
+        if proj is None:
+            self.stepper_rail.set_step_status(0, "pending", "")
+            engines = self.step2_engines.selected_engines()
+            self.stepper_rail.set_step_status(
+                1,
+                "done" if engines else "warning",
+                f"{len(engines)} selected" if engines else "Pick engine",
+            )
+            for idx in range(2, 8):
+                self.stepper_rail.set_step_status(idx, "pending", "")
+            return
+
+        self.stepper_rail.set_step_status(0, "done", proj.name)
+        engines = proj.effective_engines()
+        eng_names = [e.value if isinstance(e, DockingProgram) else str(e) for e in engines]
+        self.stepper_rail.set_step_status(
+            1,
+            "done" if eng_names else "warning",
+            f"Consensus ({len(eng_names)})" if len(eng_names) >= 2 else (eng_names[0] if eng_names else "Pick engine"),
+        )
+        if proj.target is not None:
+            has_warn = bool(proj.target.health_warnings)
+            self.stepper_rail.set_step_status(
+                2,
+                "warning" if has_warn else "done",
+                f"{proj.target.name}" + (" (warn)" if has_warn else ""),
+            )
+        else:
+            self.stepper_rail.set_step_status(2, "pending", "")
+
+        n_lig = len(proj.ligands)
+        n_chiral = sum(1 for l in proj.ligands if l.descriptors.unspecified_chiral_centers > 0)
+        if n_lig > 0:
+            self.stepper_rail.set_step_status(
+                3,
+                "warning" if n_chiral > 0 else "done",
+                f"{n_lig} lig" + (f" • {n_chiral} chiral?" if n_chiral else ""),
+            )
+        else:
+            self.stepper_rail.set_step_status(3, "pending", "")
+
+        ready_n = sum(1 for l in proj.ligands if l.status in {LigandStatus.READY, LigandStatus.COMPLETED})
+        fail_n = sum(1 for l in proj.ligands if l.status == LigandStatus.FAILED)
+        rec_ready = proj.target is not None and proj.target.prepared_pdbqt is not None and Path(proj.target.prepared_pdbqt).is_file()
+        if rec_ready and ready_n > 0:
+            self.stepper_rail.set_step_status(4, "warning" if fail_n else "done", f"{ready_n}/{n_lig} ready")
+        elif fail_n:
+            self.stepper_rail.set_step_status(4, "error", f"{fail_n} failed")
+        else:
+            self.stepper_rail.set_step_status(4, "pending", "")
+
+        has_box = bool(self._target_boxes) or (proj.target_box.center is not None and proj.target_box.size is not None)
+        self.stepper_rail.set_step_status(5, "done" if has_box else "pending", "Box ready" if has_box else "")
+
+        done_n = sum(1 for l in proj.ligands if l.status == LigandStatus.COMPLETED)
+        if done_n > 0:
+            self.stepper_rail.set_step_status(6, "done", f"{done_n}/{n_lig} done")
+            self.stepper_rail.set_step_status(7, "done", f"{done_n} ranked")
+        else:
+            self.stepper_rail.set_step_status(6, "pending", "")
+            self.stepper_rail.set_step_status(7, "pending", "")
 
     def _record_recent_project(self, project: Project | None, explicit_path: Path | str | None = None) -> None:
         target = Path(explicit_path) if explicit_path is not None else (project.manifest_path if project else None)
@@ -601,7 +714,7 @@ class MainWindow(QMainWindow):
             return
         self.config.add_recent_project(target)
         self.config.save()
-        self.lobby_tab.set_recent_projects(self.config.ui.recent_projects)
+        self.step1_project.set_recent_projects(self.config.ui.recent_projects)
 
     def _open_recent_project(self, path_str: str) -> None:
         p = Path(path_str)
@@ -613,66 +726,112 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Failed to Open Project", str(exc))
             return
-        self.results_tab.set_project(proj)
         self._on_project_loaded(proj)
         self._record_recent_project(proj, p)
-        self.tabs.setCurrentWidget(self.results_tab)
-        self.log_dock.append_log("success", f"Loaded recent project: {p}")
+        self.go_to_step(7)
+        self.activity_log.append_log("success", f"Loaded project: {p}")
 
     def _on_project_created(self, project: Project) -> None:
+        raw_engines = self.step2_engines.selected_engines()
+        engines = [e if isinstance(e, DockingProgram) else DockingProgram(e) for e in raw_engines]
+        if engines:
+            project.selected_engines = list(engines)
+            project.program = engines[0]
+        project.consensus_method = self.step2_engines.consensus_method()
         self.project = project
         self._target_boxes.clear()
         self._offtarget_boxes.clear()
-        self.grid_panel.sync_from_project(project)
-        self.docking_panel.refresh_from_project(project)
-        self.results_tab.set_project(project)
+        self._sync_all_steps_from_project()
         self._record_recent_project(project)
-
-    def _on_optional_project_created(self, tab: SminaGninaTab, project: Project) -> None:
-        self.project = project
-        self._target_boxes.clear()
-        self._offtarget_boxes.clear()
-        tab.grid_panel.sync_from_project(project)
-        tab.docking_panel.refresh_from_project(project)
-        self.results_tab.set_project(project)
-        self._record_recent_project(project)
+        self.go_to_step(1)
 
     def _on_project_loaded(self, project: Project) -> None:
         self.project = project
-        if project.program == DockingProgram.SMINA:
-            self.smina_tab.set_project(project)
-        elif project.program == DockingProgram.GNINA:
-            self.gnina_tab.set_project(project)
-        else:
-            self.input_panel.set_project(project)
-            self.grid_panel.sync_from_project(project)
-            self.docking_panel.refresh_from_project(project)
+        if project.target_box.center and project.target_box.size:
+            self._target_boxes = {lig.id: project.target_box for lig in project.ligands}
+        self._sync_all_steps_from_project()
         self._record_recent_project(project)
+
+    def _sync_all_steps_from_project(self) -> None:
+        self.step1_project.set_project(self.project)
+        self.step2_engines.set_project(self.project)
+        self.step3_receptor.set_project(self.project)
+        self.step4_ligands.set_project(self.project)
+        self.step5_prep.set_project(self.project)
+        self.step6_pocket.set_project(self.project)
+        self.step7_run.refresh_from_project(self.project)
+        self.results_tab.set_project(self.project)
+        self._update_header_badges()
+        self._update_step_statuses()
+
+    def _on_engines_changed(self, engines: list[DockingProgram]) -> None:
+        coerced = [e if isinstance(e, DockingProgram) else DockingProgram(e) for e in engines]
+        if self.project is not None and coerced:
+            self.project.selected_engines = list(coerced)
+            self.project.program = coerced[0]
+        self._update_header_badges()
+        self._update_step_statuses()
+        self.step7_run.refresh_from_project(self.project)
+
+    def _on_consensus_changed(self, method: str, rmsd_cutoff: float) -> None:
+        self.results_tab.set_consensus_method(method, rmsd_cutoff=rmsd_cutoff)
+
+    def _on_receptor_updated(self) -> None:
+        self._update_step_statuses()
+        self.step5_prep.refresh_from_project(self.project)
+        self.step6_pocket.set_project(self.project)
+
+    def _on_reference_ligand_set(self, ref_path: Path) -> None:
+        if self.project is not None:
+            added = self.step4_ligands.add_reference_ligand_if_missing(Path(ref_path))
+            if self.project.ligands:
+                annotate_tanimoto_vs_reference(self.project.ligands, ref_path)
+            self.step3_receptor.refresh_reference_buttons()
+            self.step4_ligands.refresh_ligand_table()
+            self.step5_prep.refresh_from_project(self.project)
+            self.step6_pocket.set_project(self.project)
+            if self.project.reference_ligand_selection:
+                self.step6_pocket.sync_reference_selection(
+                    self.project.reference_ligand_selection,
+                    switch_to_hetero=True,
+                )
+            self.step7_run.refresh_from_project(self.project)
+            if added:
+                self.activity_log.append_log(
+                    "success",
+                    f"Co-crystal ligand '{Path(ref_path).name}' set as redocking reference and added to Step 4 Ligands.",
+                )
+        self._update_step_statuses()
+
+    def _on_ligands_changed(self) -> None:
+        self._update_step_statuses()
+        self.step5_prep.refresh_from_project(self.project)
+        self.step7_run.refresh_from_project(self.project)
 
     def _on_config_changed(self, cfg: CarbonDockConfig) -> None:
         self.config = cfg
         self.env_tab._config = cfg
-        self.smina_tab.apply_config(cfg)
-        self.gnina_tab.apply_config(cfg)
-        self.log_dock.setVisible(cfg.log.show_window)
+        self.step1_project.apply_config(cfg)
+        self.step2_engines.apply_config(cfg)
+        self.step3_receptor.apply_config(cfg)
+        self.step4_ligands.apply_config(cfg)
+        self.step5_prep.apply_config(cfg)
+        self.step6_pocket.apply_config(cfg)
+        self.step7_run.apply_config(cfg)
+        self.results_tab.apply_config(cfg)
         self._apply_ui_theme(cfg.ui.theme)
-        self.log_dock.append_log("info", "Configuration updated.")
+        self.activity_log.append_log("info", "Global configuration updated.")
 
     def _on_boxes_ready(
         self,
         target_boxes: dict[str, DockingBox],
         offtarget_boxes: dict[str, DockingBox],
-        *,
-        source_tab: SminaGninaTab | None = None,
     ) -> None:
         self._target_boxes = target_boxes
         self._offtarget_boxes = offtarget_boxes
-        if source_tab is not None:
-            source_tab.workflow_tabs.setCurrentWidget(source_tab.docking_panel)
-            source_tab.docking_panel.refresh_from_project(self.project)
-        else:
-            self.workflow_tabs.setCurrentWidget(self.docking_panel)
-            self.docking_panel.refresh_from_project(self.project)
+        self._update_step_statuses()
+        self.step7_run.refresh_from_project(self.project)
+        self.go_to_step(6)
 
     def _emit_process_output(self, *args: Any) -> None:
         if len(args) >= 2:
@@ -685,20 +844,13 @@ class MainWindow(QMainWindow):
             self._live_log.emit("process", f"[{task}] {line}" if task else line)
 
     def _on_busy_progress(self, done: int, total: int, message: str) -> None:
-        if total > 0:
-            self.busy_bar.setRange(0, total)
-            self.busy_bar.setValue(min(done, total))
-        else:
-            self.busy_bar.setRange(0, 0)
-        self.busy_bar.setVisible(True)
-        self.busy_label.setText(message)
-        self.status_bar.showMessage(message)
+        self.activity_log.set_progress(done, total, message)
+        self.step5_prep.update_progress(done, total, message)
 
     def _on_docking_progress(self, done: int, total: int, message: str) -> None:
-        for dp in (self.docking_panel, self.smina_tab.docking_panel, self.gnina_tab.docking_panel):
-            dp.update_progress(done, total, message)
-            dp.refresh_from_project(self.project)
-        self._on_busy_progress(done, total, f"Docking [{done}/{total}]: {message}")
+        self.step7_run.update_progress(done, total, message)
+        self.step7_run.refresh_from_project(self.project)
+        self.activity_log.set_progress(done, total, f"Docking [{done}/{total}]: {message}")
 
     def _submit_worker(
         self,
@@ -709,18 +861,15 @@ class MainWindow(QMainWindow):
         self._running_workers.add(worker)
         self._active_workers += 1
         label = busy_message or f"Running {worker.name}..."
-        self.busy_label.setText(label)
-        self.busy_bar.setRange(0, 0)
-        self.busy_bar.setVisible(True)
-        self.status_bar.showMessage(label)
-        worker.signals.log.connect(self.log_dock.append_log)
+        self.activity_log.set_progress(0, 0, label)
+        worker.signals.log.connect(self.activity_log.append_log)
 
         def _handle_finished(res: Any, w: FunctionWorker = worker) -> None:
             try:
                 if on_finished is not None:
                     on_finished(res)
             except Exception as exc:  # noqa: BLE001
-                self.log_dock.append_log("error", f"Post-task UI update failed: {exc}")
+                self.activity_log.append_log("error", f"Post-task UI update failed: {exc}")
             finally:
                 self._on_worker_done(w)
 
@@ -736,98 +885,101 @@ class MainWindow(QMainWindow):
             self._running_workers.discard(worker)
         self._active_workers = max(0, self._active_workers - 1)
         if self._active_workers == 0:
-            self.busy_bar.setVisible(False)
-            self.busy_label.setText("")
+            self.activity_log.clear_progress()
 
     def _on_worker_error(self, err_text: str, worker: FunctionWorker | None = None) -> None:
         if worker is not None:
             self._running_workers.discard(worker)
         self._active_workers = max(0, self._active_workers - 1)
         if self._active_workers == 0:
-            self.busy_bar.setVisible(False)
-            self.busy_label.setText("")
-        self.input_panel.set_preparing(False)
-        self.smina_tab.input_panel.set_preparing(False)
-        self.gnina_tab.input_panel.set_preparing(False)
+            self.activity_log.clear_progress()
+        self.step5_prep.set_running(False, "Preparation failed — check Activity Log.")
+        self.step7_run.set_running(False, "Docking failed — check Activity Log.")
         self.results_tab.set_plip_running(False)
-        self.docking_panel.set_running(False, "Failed — check Log window.")
-        self.smina_tab.docking_panel.set_running(False, "Failed — check Log window.")
-        self.gnina_tab.docking_panel.set_running(False, "Failed — check Log window.")
-        self.status_bar.showMessage("Task failed — check Log window.")
-        self.log_dock.append_log("error", err_text)
+        self.activity_log.append_log("error", err_text)
         QMessageBox.critical(self, "Execution Error", err_text.splitlines()[0])
 
     def _cancel_active(self) -> None:
         self._cancel_event.set()
-        self.log_dock.append_log("warning", "Cancellation requested...")
+        self.activity_log.append_log("warning", "Cancellation requested...")
 
-    def _run_preparation(self, *, source_tab: SminaGninaTab | None = None) -> None:
-        in_panel = source_tab.input_panel if source_tab is not None else self.input_panel
-        proj = in_panel.project
+    def _run_preparation(self, *, failed_only: bool = False) -> None:
+        proj = self.project
         if proj is None or proj.target is None:
-            QMessageBox.warning(self, "Missing Input", "Create a project and load a Target receptor first.")
+            QMessageBox.warning(self, "Missing Receptor", "Create a project (Step 1) and load a Target receptor (Step 3) first.")
             return
         if not proj.ligands:
-            QMessageBox.warning(self, "Missing Ligands", "Add at least one ligand to prepare.")
+            QMessageBox.warning(self, "Missing Ligands", "Add at least one ligand in Step 4 first.")
             return
         if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is None:
-            QMessageBox.warning(self, "Missing Off-Target", "Off-Target mode requires an Off-Target receptor.")
+            QMessageBox.warning(self, "Missing Off-Target", "Off-Target mode requires an Off-Target receptor in Step 3.")
             return
 
-        self.project = proj
         self._cancel_event.clear()
-        in_panel.set_preparing(True)
-        self.log_dock.append_log("process", f"Preparing receptor(s) and {len(proj.ligands)} ligand(s)...")
+        proj.ph = self.step5_prep.ph_spin.value()
+        ff = self.step5_prep.ff_combo.currentText()
+        enum_stereo = self.step5_prep.enum_stereo_cb.isChecked() or self.step4_ligands.enum_stereo_cb.isChecked()
+        max_stereo = self.step4_ligands.max_stereo_spin.value()
+        protonate = self.step5_prep.protonate_cb.isChecked()
+        strip_salts = self.step5_prep.strip_salts_cb.isChecked()
+        tautomers = self.step5_prep.tautomers_cb.isChecked()
+        max_workers = self.step5_prep.workers_spin.value()
+
+        self.step5_prep.set_running(True, f"Preparing receptor(s) and {len(proj.ligands)} ligand(s)...")
+        self.stepper_rail.set_step_status(4, "running", "Preparing...")
 
         def _prep_task() -> Project:
             assert proj.target is not None
-            self._live_log.emit("process", f"Preparing target receptor: {proj.target.name} (pH {proj.ph:.2f})...")
-            self._busy_progress.emit(0, 0, f"Preparing receptor {proj.target.name}...")
-            prepare_receptor(
-                proj.target,
-                output_dir=proj.receptors_dir,
-                ph=proj.ph,
-                forcefield=self.config.pdb2pqr.forcefield,
-                tools=self.tools,
-                project=proj,
-            )
-            self._live_log.emit("success", f"Target receptor ready: {proj.target.name}")
-            if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
-                self._live_log.emit("process", f"Preparing off-target receptor: {proj.offtarget.name}...")
-                self._busy_progress.emit(0, 0, f"Preparing off-target {proj.offtarget.name}...")
+            if not failed_only:
+                self._live_log.emit("process", f"Preparing target receptor: {proj.target.name} (pH {proj.ph:.2f})...")
+                self._busy_progress.emit(0, 0, f"Preparing receptor {proj.target.name}...")
                 prepare_receptor(
-                    proj.offtarget,
+                    proj.target,
                     output_dir=proj.receptors_dir,
                     ph=proj.ph,
-                    forcefield=self.config.pdb2pqr.forcefield,
+                    forcefield=ff,
                     tools=self.tools,
                     project=proj,
                 )
-                self._live_log.emit("success", f"Off-target receptor ready: {proj.offtarget.name}")
+                self._live_log.emit("success", f"Target receptor ready: {proj.target.name}")
+                if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
+                    self._live_log.emit("process", f"Preparing off-target receptor: {proj.offtarget.name}...")
+                    prepare_receptor(
+                        proj.offtarget,
+                        output_dir=proj.receptors_dir,
+                        ph=proj.ph,
+                        forcefield=ff,
+                        tools=self.tools,
+                        project=proj,
+                    )
+                    self._live_log.emit("success", f"Off-target receptor ready: {proj.offtarget.name}")
+
+            if enum_stereo and not failed_only:
+                proj.ligands = expand_undefined_stereoisomers(
+                    proj.ligands,
+                    proj.ligands_dir,
+                    max_stereoisomers=max_stereo,
+                )
+
+            target_ligs = [l for l in proj.ligands if l.status == LigandStatus.FAILED] if failed_only else proj.ligands
 
             def _on_lig_prog(done: int, total: int, res) -> None:
                 lig = res.value if isinstance(getattr(res, "value", None), LigandItem) else None
                 if lig is not None and lig.status == LigandStatus.READY:
-                    self._live_log.emit("process", f"Prepared ligand [{done}/{total}] {lig.id} ({lig.name})")
+                    self._live_log.emit("process", f"Prepared [{done}/{total}] {lig.id} ({lig.name})")
                     self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
                 elif lig is not None:
-                    self._live_log.emit(
-                        "warning",
-                        f"Ligand failed [{done}/{total}] {lig.id} ({lig.name}): {lig.error or 'error'}",
-                    )
+                    self._live_log.emit("warning", f"Ligand failed [{done}/{total}] {lig.id}: {lig.error or 'error'}")
                     self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
-                else:
-                    self._live_log.emit("warning", f"Prep task [{done}/{total}] {res.name}: {res.error or 'failed'}")
-                    self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]")
 
             prepare_ligand_batch(
-                proj.ligands,
+                target_ligs,
                 project=proj,
                 ph=proj.ph,
-                protonate=self.config.protonation.enabled,
-                strip_salts=self.config.protonation.strip_salts,
-                standardize_tautomers=self.config.protonation.standardize_tautomers,
-                max_workers=self.config.batch.max_parallel_ligands,
+                protonate=protonate,
+                strip_salts=strip_salts,
+                standardize_tautomers=tautomers,
+                max_workers=max_workers,
                 skip_failed=self.config.batch.skip_failed,
                 tools=self.tools,
                 on_progress=_on_lig_prog,
@@ -839,113 +991,20 @@ class MainWindow(QMainWindow):
         self._submit_worker(
             worker,
             busy_message=f"Preparing {len(proj.ligands)} ligand(s)...",
-            on_finished=lambda finished_proj: self._on_prep_finished(finished_proj, source_tab=source_tab),
+            on_finished=self._on_prep_finished,
         )
 
-    def _on_prep_finished(self, proj: Project, *, source_tab: SminaGninaTab | None = None) -> None:
-        in_panel = source_tab.input_panel if source_tab is not None else self.input_panel
-        gr_panel = source_tab.grid_panel if source_tab is not None else self.grid_panel
-        dk_panel = source_tab.docking_panel if source_tab is not None else self.docking_panel
-        wf_tabs = source_tab.workflow_tabs if source_tab is not None else self.workflow_tabs
-
-        in_panel.set_preparing(False)
-        in_panel.refresh_ligand_table()
-        gr_panel.sync_from_project(proj)
-        dk_panel.refresh_from_project(proj)
+    def _on_prep_finished(self, proj: Project) -> None:
+        self.step5_prep.set_running(False)
+        self.step4_ligands.refresh_ligand_table()
+        self.step5_prep.refresh_from_project(proj)
+        self.step6_pocket.set_project(proj)
+        self.step7_run.refresh_from_project(proj)
+        self._update_step_statuses()
         ready = sum(1 for l in proj.ligands if l.status == LigandStatus.READY)
         summary = f"Preparation complete: {ready}/{len(proj.ligands)} ligand(s) ready."
-        self.log_dock.append_log("success", summary)
-        self.status_bar.showMessage(summary)
-        if proj.mode != DockingMode.SCORING:
-            wf_tabs.setCurrentWidget(gr_panel)
-        else:
-            wf_tabs.setCurrentWidget(dk_panel)
-
-    def _build_engine(self, proj: Project, *, source_tab: SminaGninaTab | None = None):
-        if proj.program == DockingProgram.VINA:
-            return VinaEngine(
-                config=self.config.vina,
-                tools=self.tools,
-                cancel_event=self._cancel_event,
-                on_output=self._emit_process_output,
-            )
-        if proj.program in {DockingProgram.SMINA, DockingProgram.GNINA}:
-            tab = source_tab or (self.gnina_tab if proj.program == DockingProgram.GNINA else self.smina_tab)
-            smina_cfg = tab.build_vina_config()
-            cnn_scoring = tab.current_cnn_scoring() if proj.program == DockingProgram.GNINA else "rescore"
-            cnn_model = tab.current_cnn_model() if proj.program == DockingProgram.GNINA else "default"
-            no_gpu = tab.current_no_gpu() if proj.program == DockingProgram.GNINA else False
-            return SminaEngine(
-                use_gnina=(proj.program == DockingProgram.GNINA),
-                cnn_scoring=cnn_scoring,
-                config=smina_cfg,
-                tools=self.tools,
-                cancel_event=self._cancel_event,
-                on_output=self._emit_process_output,
-                cnn_model=cnn_model,
-                no_gpu=no_gpu,
-            )
-        return AD4Engine(
-            is_zn=(proj.program == DockingProgram.AD4ZN),
-            config=self.config.ad4,
-            parameter_file=proj.para_file,
-            tools=self.tools,
-            cancel_event=self._cancel_event,
-            on_output=self._emit_process_output,
-        )
-
-    def _ensure_tools(self, required: list[str]) -> bool:
-        """Verify required tools exist, prompting the user to browse or scan if any are missing."""
-        missing = self.tools.missing_tools(required)
-        while missing:
-            msg = QMessageBox(self)
-            msg.setIcon(QMessageBox.Icon.Warning)
-            msg.setWindowTitle("Missing External Tool(s)")
-            msg.setText(
-                "The following required external tool(s) could not be found:\n\n"
-                + "\n".join(f"• {name}" for name in missing)
-                + "\n\nWould you like to locate the file or scan a folder for tools?"
-            )
-            browse_btn = msg.addButton(f"Browse for {missing[0]}...", QMessageBox.ButtonRole.AcceptRole)
-            scan_btn = msg.addButton("Scan Folder...", QMessageBox.ButtonRole.ActionRole)
-            cancel_btn = msg.addButton(QMessageBox.StandardButton.Cancel)
-            msg.exec()
-
-            clicked = msg.clickedButton()
-            if clicked is cancel_btn or clicked is None:
-                return False
-
-            if clicked is browse_btn:
-                target_tool = missing[0]
-                file_filter = "AD4Zn parameter file (AD4Zn.dat);;All Files (*)" if target_tool == "AD4Zn.dat" else "All Files (*)"
-                chosen, _ = QFileDialog.getOpenFileName(
-                    self,
-                    f"Locate {target_tool}",
-                    str(Path.home()),
-                    file_filter,
-                )
-                if chosen:
-                    path = Path(chosen)
-                    self.tools.overrides[target_tool] = path
-                    self.config.tool_paths[target_tool] = str(path)
-                    self.config.save()
-                    self.env_tab.refresh()
-            elif clicked is scan_btn:
-                folder = QFileDialog.getExistingDirectory(
-                    self,
-                    "Select Folder Containing Docking / Chemistry Binaries",
-                    str(Path.home()),
-                )
-                if folder:
-                    found = self.tools.scan_directory(folder)
-                    for k, v in found.items():
-                        self.config.tool_paths[k] = str(v)
-                    if found:
-                        self.config.save()
-                        self.env_tab.refresh()
-
-            missing = self.tools.missing_tools(required)
-        return True
+        self.step5_prep.status_lbl.setText(summary)
+        self.activity_log.append_log("success", summary)
 
     def _required_tools_for_program(self, program: DockingProgram) -> list[str]:
         if program == DockingProgram.VINA:
@@ -958,20 +1017,107 @@ class MainWindow(QMainWindow):
             return ["autodock4", "autogrid4", "AD4Zn.dat"]
         return ["autodock4", "autogrid4"]
 
-    def _run_docking(self, rerun_failed_only: bool, *, source_tab: SminaGninaTab | None = None) -> None:
-        if source_tab is not None and source_tab.input_panel.project is not None:
-            self.project = source_tab.input_panel.project
+    def _ensure_tools(self, required: list[str]) -> bool:
+        dedup = list(dict.fromkeys(required))
+        missing = self.tools.missing_tools(dedup)
+        while missing:
+            msg = QMessageBox(self)
+            msg.setIcon(QMessageBox.Icon.Warning)
+            msg.setWindowTitle("Missing External Tool(s)")
+            msg.setText(
+                "The following required tool(s) could not be found:\n\n"
+                + "\n".join(f"• {name}" for name in missing)
+            )
+            browse_btn = msg.addButton(f"Browse for {missing[0]}...", QMessageBox.ButtonRole.AcceptRole)
+            scan_btn = msg.addButton("Scan Folder...", QMessageBox.ButtonRole.ActionRole)
+            cancel_btn = msg.addButton(QMessageBox.StandardButton.Cancel)
+            msg.exec()
+            clicked = msg.clickedButton()
+            if clicked is cancel_btn or clicked is None:
+                return False
+            if clicked is browse_btn:
+                target_tool = missing[0]
+                file_filter = "AD4Zn parameter file (AD4Zn.dat);;All Files (*)" if target_tool == "AD4Zn.dat" else "All Files (*)"
+                chosen, _ = QFileDialog.getOpenFileName(self, f"Locate {target_tool}", str(Path.home()), file_filter)
+                if chosen:
+                    path = Path(chosen)
+                    self.tools.overrides[target_tool] = path
+                    self.config.tool_paths[target_tool] = str(path)
+                    self.config.save()
+                    self.step2_engines.refresh_availability(self.tools)
+            elif clicked is scan_btn:
+                folder = QFileDialog.getExistingDirectory(self, "Select Folder Containing Binaries", str(Path.home()))
+                if folder:
+                    found = self.tools.scan_directory(folder)
+                    for k, v in found.items():
+                        self.config.tool_paths[k] = str(v)
+                    if found:
+                        self.config.save()
+                        self.step2_engines.refresh_availability(self.tools)
+            missing = self.tools.missing_tools(dedup)
+        return True
+
+    def _build_engine_for(self, program: DockingProgram, proj: Project):
+        if program == DockingProgram.VINA:
+            return VinaEngine(
+                config=self.step2_engines.build_vina_config(),
+                tools=self.tools,
+                cancel_event=self._cancel_event,
+                on_output=self._emit_process_output,
+            )
+        if program == DockingProgram.SMINA:
+            sc = self.step2_engines.build_smina_config()
+            vcfg = VinaConfig(cpu=sc.cpu, exhaustiveness=sc.exhaustiveness, num_poses=sc.num_poses, scoring=sc.scoring, seed=sc.seed)
+            return SminaEngine(
+                use_gnina=False,
+                config=vcfg,
+                tools=self.tools,
+                cancel_event=self._cancel_event,
+                on_output=self._emit_process_output,
+            )
+        if program == DockingProgram.GNINA:
+            gc = self.step2_engines.build_gnina_config()
+            vcfg = VinaConfig(cpu=gc.cpu, exhaustiveness=gc.exhaustiveness, num_poses=gc.num_poses, scoring=gc.scoring, seed=gc.seed)
+            return SminaEngine(
+                use_gnina=True,
+                cnn_scoring=gc.cnn_scoring,
+                config=vcfg,
+                tools=self.tools,
+                cancel_event=self._cancel_event,
+                on_output=self._emit_process_output,
+                cnn_model=gc.cnn_model,
+                no_gpu=gc.no_gpu,
+            )
+        return AD4Engine(
+            is_zn=(program == DockingProgram.AD4ZN),
+            config=self.step2_engines.build_ad4_config(),
+            parameter_file=proj.para_file,
+            tools=self.tools,
+            cancel_event=self._cancel_event,
+            on_output=self._emit_process_output,
+        )
+
+    def _run_docking(self, rerun_failed_only: bool) -> None:
         proj = self.project
         if proj is None or proj.target is None:
             QMessageBox.warning(self, "Not Ready", "Prepare project, receptor, and ligands first.")
             return
+        engines = self.step2_engines.selected_engines()
+        if not engines:
+            QMessageBox.warning(self, "No Engine Selected", "Select at least one docking engine in Step 2.")
+            return
+        proj.selected_engines = list(engines)
+        proj.program = engines[0]
 
-        if not self._ensure_tools(self._required_tools_for_program(proj.program)):
+        required: list[str] = []
+        for eng in engines:
+            required.extend(self._required_tools_for_program(eng))
+        if not self._ensure_tools(required):
             return
 
         score_only = proj.mode == DockingMode.SCORING
         if not score_only and not self._target_boxes:
-            QMessageBox.warning(self, "Search Space Missing", "Compute search space in Step 2 first.")
+            QMessageBox.warning(self, "Search Space Missing", "Compute search space in Step 6 first.")
             return
 
         candidates = [
@@ -984,103 +1130,134 @@ class MainWindow(QMainWindow):
             return
 
         self._cancel_event.clear()
-        dk_panel = source_tab.docking_panel if source_tab is not None else self.docking_panel
-        dk_panel.set_running(True, f"Running {proj.program.value} on {len(candidates)} ligand(s)...")
-        self.log_dock.append_log("process", f"Starting {proj.program.value} batch ({len(candidates)} ligands)...")
+        is_consensus = len(engines) >= 2
+        eng_summary = ", ".join(e.value for e in engines)
+        self.step7_run.set_running(True, f"Running {eng_summary} on {len(candidates)} ligand(s)...")
+        self.stepper_rail.set_step_status(6, "running", "Docking...")
+        max_workers = self.step7_run.parallel_spin.value()
+        skip_failed = self.step7_run.skip_failed_cb.isChecked()
+        auto_plip = self.step7_run.auto_plip_cb.isChecked()
+        plip_top_n = self.step7_run.plip_top_n_spin.value()
 
         def _dock_task() -> tuple[Project, list[PLIPReport]]:
             assert proj.target is not None
-            engine = self._build_engine(proj, source_tab=source_tab)
-            jobs: list[DockingJob] = []
-            for lig in candidates:
-                lig.status = LigandStatus.DOCKING
-                lig.error = None
-                box = self._target_boxes.get(lig.id, proj.target_box)
-                jobs.append(
-                    DockingJob(
-                        ligand=lig,
-                        receptor=proj.target,
-                        box=box,
-                        output_dir=proj.ligand_results_dir(lig.id) / "target",
-                        score_only=score_only,
-                    )
-                )
-                if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
-                    box_b = self._offtarget_boxes.get(lig.id, proj.offtarget_box)
+            total_ops = len(candidates) * len(engines) * (2 if (proj.mode == DockingMode.OFF_TARGET and proj.offtarget) else 1)
+            done_ops = 0
+            by_lig = {lig.id: lig for lig in candidates}
+            offtarget_name = proj.offtarget.name if proj.offtarget is not None else None
+
+            for eng in engines:
+                if self._cancel_event.is_set():
+                    break
+                eng_key = eng.value
+                eng_tag = _ENGINE_DIR_TAGS.get(eng, "dock")
+                engine_impl = self._build_engine_for(eng, proj)
+                proj.record_tool("autodock4" if eng in {DockingProgram.AD4, DockingProgram.AD4ZN} else eng_tag)
+                if eng == DockingProgram.AD4ZN:
+                    proj.record_tool("autodock4zn")
+
+                jobs: list[DockingJob] = []
+                for lig in candidates:
+                    lig.status = LigandStatus.DOCKING
+                    lig.engine_statuses[eng_key] = "running"
+                    box = self._target_boxes.get(lig.id, proj.target_box)
+                    base_out = proj.ligand_results_dir(lig.id) / eng_tag if is_consensus else proj.ligand_results_dir(lig.id)
                     jobs.append(
                         DockingJob(
                             ligand=lig,
-                            receptor=proj.offtarget,
-                            box=box_b,
-                            output_dir=proj.ligand_results_dir(lig.id) / "offtarget",
-                            is_offtarget=True,
-                            score_only=False,
+                            receptor=proj.target,
+                            box=box,
+                            output_dir=base_out / "target",
+                            score_only=score_only,
                         )
                     )
+                    if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
+                        box_b = self._offtarget_boxes.get(lig.id, proj.offtarget_box)
+                        jobs.append(
+                            DockingJob(
+                                ligand=lig,
+                                receptor=proj.offtarget,
+                                box=box_b,
+                                output_dir=base_out / "offtarget",
+                                is_offtarget=True,
+                                score_only=False,
+                            )
+                        )
 
-            def _on_prog(done: int, total: int, out: DockingOutcome) -> None:
-                status_txt = "OK" if out.ok else f"FAILED: {out.error or 'error'}"
-                level = "success" if out.ok else "warning"
-                self._live_log.emit(level, f"Docking [{done}/{total}] {out.ligand_id} ({out.receptor_name}): {status_txt}")
-                self._batch_progress.emit(done, total, f"{out.ligand_id} ({out.receptor_name}) — {status_txt}")
+                def _on_prog(_d: int, _t: int, out: DockingOutcome, ek: str = eng_key) -> None:
+                    nonlocal done_ops
+                    done_ops += 1
+                    st_txt = "OK" if out.ok else f"FAILED: {out.error or 'error'}"
+                    self._live_log.emit("success" if out.ok else "warning", f"[{ek}] {out.ligand_id}: {st_txt}")
+                    self._batch_progress.emit(done_ops, total_ops, f"[{ek}] {out.ligand_id} — {st_txt}")
 
-            outcomes = engine.dock_batch(
-                jobs,
-                max_workers=self.config.batch.max_parallel_ligands,
-                skip_failed=self.config.batch.skip_failed,
-                on_progress=_on_prog,
-            )
+                outcomes = engine_impl.dock_batch(
+                    jobs,
+                    max_workers=max_workers,
+                    skip_failed=skip_failed,
+                    on_progress=_on_prog,
+                )
 
-            by_lig = {lig.id: lig for lig in candidates}
-            offtarget_name = proj.offtarget.name if proj.offtarget is not None else None
-            for out in outcomes:
-                lig = by_lig.get(out.ligand_id)
-                if lig is None:
-                    continue
-                is_off = offtarget_name is not None and out.receptor_name == offtarget_name
-                if out.ok:
-                    if is_off:
-                        lig.offtarget_poses = out.poses
+                for out in outcomes:
+                    lig = by_lig.get(out.ligand_id)
+                    if lig is None:
+                        continue
+                    is_off = offtarget_name is not None and out.receptor_name == offtarget_name
+                    if out.ok:
+                        for pose in out.poses:
+                            pose.engine = eng_key
+                        if is_off:
+                            lig.offtarget_engine_poses[eng_key] = out.poses
+                            if not lig.offtarget_poses or eng == engines[0]:
+                                lig.offtarget_poses = out.poses
+                        else:
+                            lig.engine_poses[eng_key] = out.poses
+                            lig.engine_statuses[eng_key] = "completed"
+                            if not lig.target_poses or eng == engines[0]:
+                                lig.target_poses = out.poses
                     else:
-                        lig.target_poses = out.poses
-                        lig.status = LigandStatus.COMPLETED
+                        if not is_off:
+                            lig.engine_statuses[eng_key] = "failed"
+                            lig.engine_errors[eng_key] = out.error or "error"
+
+            for lig in candidates:
+                if any(lig.engine_poses.get(e.value) for e in engines):
+                    lig.status = LigandStatus.COMPLETED
                 else:
                     lig.status = LigandStatus.FAILED
-                    lig.error = out.error
+                    lig.error = "; ".join(f"{k}: {v}" for k, v in lig.engine_errors.items()) or "All engines failed"
 
             if proj.reference_ligand is not None and Path(proj.reference_ligand).is_file():
                 ref_path = Path(proj.reference_ligand)
                 for lig in candidates:
                     if lig.target_poses:
                         annotate_poses_with_ref_rmsd(lig.target_poses, ref_path)
-                        best = lig.best_target_pose
-                        if best is not None and best.ref_rmsd is not None:
-                            self._live_log.emit(
-                                "info",
-                                f"Redocking RMSD ({lig.id} {lig.name} top pose #{best.pose_id}): {best.ref_rmsd:.3f} A",
-                            )
+                    for e_poses in lig.engine_poses.values():
+                        annotate_poses_with_ref_rmsd(e_poses, ref_path)
+
+            if is_consensus:
+                compute_consensus_ranking(
+                    proj.ligands,
+                    [e.value for e in engines],
+                    method=proj.consensus_method,
+                    ecr_sigma=self.step2_engines.ecr_sigma(),
+                    pose_rmsd_cutoff=self.step2_engines.pose_rmsd_cutoff(),
+                    compute_pose_rmsd=True,
+                )
 
             plip_reports: list[PLIPReport] = []
-            if self.config.plip.enabled and not score_only and not self._cancel_event.is_set():
+            if auto_plip and not score_only and not self._cancel_event.is_set():
                 svc = PLIPService(config=self.config.plip, tools=self.tools, cancel_event=self._cancel_event)
                 self._live_log.emit("process", "Running post-docking PLIP interaction profiling...")
-
-                def _on_plip_post(done: int, total: int, res) -> None:
-                    lvl = "process" if res.ok else "warning"
-                    detail = "done" if res.ok else (res.error or "failed")
-                    self._live_log.emit(lvl, f"PLIP [{done}/{total}] {res.name}: {detail}")
-                    self._busy_progress.emit(done, total, f"PLIP [{done}/{total}]: {res.name}")
-
                 try:
                     plip_reports = svc.analyze_batch(
                         proj,
-                        top_k_poses=self.config.plip.top_n_poses,
-                        max_workers=self.config.batch.max_parallel_ligands,
+                        top_k_poses=plip_top_n,
+                        max_workers=max_workers,
                         skip_failed=True,
-                        on_progress=_on_plip_post,
                     )
                 except Exception as exc:  # noqa: BLE001
-                    worker.signals.log.emit("warning", f"Post-docking PLIP skipped: {exc}")
+                    self._live_log.emit("warning", f"Post-docking PLIP skipped: {exc}")
 
             save_project(proj)
             return proj, plip_reports
@@ -1088,36 +1265,37 @@ class MainWindow(QMainWindow):
         worker = FunctionWorker("dock_batch", _dock_task)
         self._submit_worker(
             worker,
-            busy_message=f"Docking {len(candidates)} ligand(s) with {proj.program.value}...",
+            busy_message=f"Docking {len(candidates)} ligand(s) with {eng_summary}...",
             on_finished=self._on_docking_finished,
         )
 
     def _on_docking_finished(self, payload: tuple[Project, list[PLIPReport]]) -> None:
         proj, reports = payload
-        for dp in (self.docking_panel, self.smina_tab.docking_panel, self.gnina_tab.docking_panel):
-            dp.set_running(False, "Docking finished.")
-            dp.refresh_from_project(proj)
+        self.step7_run.set_running(False, "Docking finished.")
+        self.step7_run.refresh_from_project(proj)
         self.results_tab.set_project(proj)
         for rep in reports:
             self.results_tab.register_plip_report(rep)
+        self._update_step_statuses()
         done_cnt = sum(1 for l in proj.ligands if l.status == LigandStatus.COMPLETED)
         summary = f"Docking finished: {done_cnt}/{len(proj.ligands)} completed, {len(reports)} PLIP report(s)."
-        self.log_dock.append_log("success", summary)
-        self.status_bar.showMessage(summary)
-        self.tabs.setCurrentWidget(self.results_tab)
+        self.activity_log.append_log("success", summary)
+        self.go_to_step(7)
 
     def _run_plip_single(self, ligand: LigandItem, pose_id: int) -> None:
         proj = self.project
         if proj is None or proj.target is None:
             return
-        pose = next((p for p in ligand.target_poses if p.pose_id == pose_id), None)
+        pool = list(ligand.target_poses)
+        for e_poses in ligand.engine_poses.values():
+            pool.extend(e_poses)
+        pose = next((p for p in pool if p.pose_id == pose_id), None)
         if pose is None or pose.pdb_path is None:
             QMessageBox.warning(self, "Pose Missing", "Selected pose has no PDB file for PLIP analysis.")
             return
         rec_pdb = proj.target.prepared_pdb or proj.target.source_path
         out_dir = proj.ligand_results_dir(ligand.id) / "plip" / f"pose_{pose.pose_id:02d}"
         self.results_tab.set_plip_running(True, f"Running PLIP for {ligand.id} ({ligand.name}) pose {pose.pose_id}...")
-        self.log_dock.append_log("process", f"Running PLIP for {ligand.id} ({ligand.name}) pose {pose.pose_id}...")
 
         def _task() -> PLIPReport:
             svc = PLIPService(config=self.config.plip, tools=self.tools, cancel_event=self._cancel_event)
@@ -1133,47 +1311,29 @@ class MainWindow(QMainWindow):
             )
             pose.plip_report_path = rep.xml_path
             ligand.plip_summary = rep.total_counts()
-            proj.record_tool("plip")
-            proj.record_tool("lxml")
             save_project(proj)
             return rep
 
         def _done(rep: PLIPReport) -> None:
             self.results_tab.set_plip_running(False)
             self.results_tab.register_plip_report(rep)
-            self.log_dock.append_log("success", f"PLIP complete for {ligand.id} ({ligand.name}) pose {pose_id}.")
-            self.status_bar.showMessage(f"PLIP complete: {ligand.id} ({ligand.name})")
+            self.activity_log.append_log("success", f"PLIP complete for {ligand.id} pose {pose_id}.")
 
-        worker = FunctionWorker(f"plip:{ligand.id}:{pose_id}", _task)
-        self._submit_worker(
-            worker,
-            busy_message=f"Running PLIP for {ligand.name} pose {pose_id}...",
-            on_finished=_done,
-        )
+        self._submit_worker(FunctionWorker(f"plip:{ligand.id}:{pose_id}", _task), on_finished=_done)
 
     def _run_plip_batch(self, top_k_poses: int) -> None:
         proj = self.project
         if proj is None or proj.target is None:
             return
-        msg = f"Running batch PLIP for all ligands (top {top_k_poses} pose(s) each)..."
-        self.results_tab.set_plip_running(True, msg)
-        self.log_dock.append_log("process", msg)
+        self.results_tab.set_plip_running(True, f"Running batch PLIP (top {top_k_poses} pose(s) each)...")
 
         def _task() -> list[PLIPReport]:
             svc = PLIPService(config=self.config.plip, tools=self.tools, cancel_event=self._cancel_event)
-
-            def _on_plip_prog(done: int, total: int, res) -> None:
-                lvl = "process" if res.ok else "warning"
-                detail = "done" if res.ok else (res.error or "failed")
-                self._live_log.emit(lvl, f"Batch PLIP [{done}/{total}] {res.name}: {detail}")
-                self._busy_progress.emit(done, total, f"Batch PLIP [{done}/{total}]: {res.name}")
-
             reps = svc.analyze_batch(
                 proj,
                 top_n_ligands=None,
                 top_k_poses=top_k_poses,
                 max_workers=self.config.batch.max_parallel_ligands,
-                on_progress=_on_plip_prog,
             )
             save_project(proj)
             return reps
@@ -1182,16 +1342,23 @@ class MainWindow(QMainWindow):
             self.results_tab.set_plip_running(False)
             for rep in reps:
                 self.results_tab.register_plip_report(rep)
-            summary = f"Batch PLIP finished: {len(reps)} report(s)."
-            self.log_dock.append_log("success", summary)
-            self.status_bar.showMessage(summary)
+            self.activity_log.append_log("success", f"Batch PLIP finished: {len(reps)} report(s).")
 
-        worker = FunctionWorker("plip_batch", _task)
-        self._submit_worker(
-            worker,
-            busy_message=f"Running batch PLIP (all ligands, top {top_k_poses} pose(s) each)...",
-            on_finished=_done,
-        )
+        self._submit_worker(FunctionWorker("plip_batch", _task), on_finished=_done)
+
+    def _preview_box_in_pymol(self, center: tuple[float, float, float], size: tuple[float, float, float], residues: list[str]) -> None:
+        proj = self.project
+        if proj is None or proj.target is None:
+            QMessageBox.warning(self, "No Receptor", "Load a Target receptor first.")
+            return
+        if not self._ensure_tools(["pymol"]):
+            return
+        rec_pdb = proj.target.prepared_pdb or proj.target.source_path
+        pml_path = proj.work_dir / "box_preview.pml"
+        generate_box_preview_pml(rec_pdb, center, size, pml_path, pocket_residues=residues or None)
+        proj.record_tool("pymol")
+        save_project(proj)
+        self._submit_worker(FunctionWorker("pymol_box", launch_pymol, pml_path, self.tools))
 
     def _open_pymol(self, ligand: LigandItem, poses: list[PoseResult]) -> None:
         proj = self.project
@@ -1208,106 +1375,151 @@ class MainWindow(QMainWindow):
         generate_results_pml(rec_pdb, pose_paths, pml_path)
         proj.record_tool("pymol")
         save_project(proj)
+        self._submit_worker(FunctionWorker("pymol", launch_pymol, pml_path, self.tools))
 
-        worker = FunctionWorker("pymol", launch_pymol, pml_path, self.tools)
-        self._submit_worker(worker)
+    def _open_pymol_consensus(self, ligand: LigandItem) -> None:
+        proj = self.project
+        if proj is None or proj.target is None:
+            return
+        if not self._ensure_tools(["pymol"]):
+            return
+        engine_pose_paths: dict[str, Path] = {}
+        for eng_name in ligand.engine_poses:
+            best = ligand.best_pose_for_engine(eng_name)
+            if best is not None and best.pdb_path and Path(best.pdb_path).is_file():
+                engine_pose_paths[eng_name] = Path(best.pdb_path)
+        if not engine_pose_paths:
+            QMessageBox.warning(self, "No Poses", "No multi-engine pose files found to overlay.")
+            return
+        rec_pdb = proj.target.prepared_pdb or proj.target.source_path
+        pml_path = proj.ligand_results_dir(ligand.id) / f"{ligand.name}_consensus_overlay.pml"
+        generate_consensus_pymol_script(
+            rec_pdb,
+            engine_pose_paths,
+            pml_path,
+            reference_ligand_pdb=proj.reference_ligand if (proj.reference_ligand and Path(proj.reference_ligand).is_file()) else None,
+        )
+        proj.record_tool("pymol")
+        save_project(proj)
+        self._submit_worker(FunctionWorker("pymol_consensus", launch_pymol, pml_path, self.tools))
 
     def _resolve_or_pick_reference_ligand(self, proj: Project, *, force_prompt: bool = False) -> Path | None:
         if not force_prompt and proj.reference_ligand is not None and Path(proj.reference_ligand).is_file():
             return Path(proj.reference_ligand)
 
-        het_options: list[str] = []
+        het_ligs = []
         rec_info: StructureInfo | None = None
         if proj.target is not None and Path(proj.target.source_path).is_file():
             rec_info = StructureInfo(proj.target.source_path)
-            het_options = [f"{ch}:{res[:3].strip()}:{res[3:].strip()}" for ch, res in rec_info.het_residues]
+            chain_filter = proj.target.selected_chains or None
+            het_ligs = rec_info.classify_hetatms(chain_filter)["ligands"]
+            if not het_ligs and chain_filter:
+                het_ligs = rec_info.classify_hetatms()["ligands"]
 
-        if het_options:
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Reference Co-Crystallized Ligand")
-            msg.setText(
-                "Choose a reference ligand for heavy-atom RMSD and PyMOL alignment:\n"
-                "extract from the Target PDB or browse for an external ligand file."
+        labels: list[str] = []
+        actions: list[tuple[str, str]] = []
+        auto_names = (
+            {f"{proj.target.name}_cocrystal_{h.selection.replace(':', '_')}.pdb" for h in het_ligs}
+            if proj.target is not None
+            else set()
+        )
+        if proj.reference_ligand is not None and Path(proj.reference_ligand).is_file():
+            ref_name = Path(proj.reference_ligand).name
+            if ref_name not in auto_names:
+                labels.append(f"Current file: {ref_name}")
+                actions.append(("current", str(proj.reference_ligand)))
+
+        for h in het_ligs:
+            labels.append(f"{h.selection}  ({h.atom_count} heavy atoms)")
+            actions.append(("het", h.selection))
+
+        if labels:
+            labels.append("Browse external ligand file...")
+            actions.append(("browse", ""))
+
+            default_idx = 0
+            preferred_sels: list[str] = []
+            if proj.reference_ligand_selection:
+                preferred_sels.append(proj.reference_ligand_selection)
+            if proj.target_box.mode == BoxMode.HETERO and proj.target_box.selection:
+                preferred_sels.append(proj.target_box.selection)
+            if proj.target and proj.target.water_reference_selection:
+                preferred_sels.append(proj.target.water_reference_selection)
+            matched = False
+            for cand in preferred_sels:
+                for idx, (kind, val) in enumerate(actions):
+                    if kind == "het" and val == cand:
+                        default_idx = idx
+                        matched = True
+                        break
+                if matched:
+                    break
+
+            chosen_lbl, ok = QInputDialog.getItem(
+                self,
+                "Select Co-Crystal Reference Ligand",
+                "Choose reference ligand for RMSD calculation:",
+                labels,
+                default_idx,
+                False,
             )
-            extract_btn = msg.addButton("Extract Co-Crystal from Target...", QMessageBox.ButtonRole.AcceptRole)
-            browse_btn = msg.addButton("Browse Ligand File...", QMessageBox.ButtonRole.ActionRole)
-            cancel_btn = msg.addButton(QMessageBox.StandardButton.Cancel)
-            msg.exec()
-            clicked = msg.clickedButton()
-            if clicked is cancel_btn or clicked is None:
+            if not ok or not chosen_lbl:
                 return None
-            if clicked is extract_btn and rec_info is not None and proj.target is not None:
-                if len(het_options) == 1:
-                    chosen_het = het_options[0]
-                else:
-                    chosen_het, ok = QInputDialog.getItem(
-                        self,
-                        "Select Co-Crystallized Ligand",
-                        "Co-crystallized ligand residue:",
-                        het_options,
-                        0,
-                        False,
-                    )
-                    if not ok or not chosen_het:
-                        return None
-                out_pdb = proj.receptors_dir / f"{proj.target.name}_cocrystal_{chosen_het.replace(':', '_')}.pdb"
-                rec_info.extract_het_ligand(chosen_het, out_pdb)
+            action_kind, action_val = actions[labels.index(chosen_lbl)]
+            if action_kind == "current":
+                return Path(action_val)
+            if action_kind == "het" and rec_info is not None and proj.target is not None:
+                out_pdb = proj.receptors_dir / f"{proj.target.name}_cocrystal_{action_val.replace(':', '_')}.pdb"
+                rec_info.extract_het_ligand(action_val, out_pdb)
                 proj.reference_ligand = out_pdb
+                proj.reference_ligand_selection = action_val
+                proj.target.water_reference_selection = action_val
+                if proj.ligands:
+                    annotate_tanimoto_vs_reference(proj.ligands, out_pdb)
+                self.step3_receptor.refresh_reference_buttons()
+                self.step4_ligands.refresh_ligand_table()
                 return out_pdb
+            # action_kind == "browse" falls through to file dialog
 
         chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select Reference / Co-Crystallized Ligand",
-            str(proj.receptors_dir),
-            "Ligand Structures (*.pdb *.sdf *.mol2 *.mol);;All Files (*)",
+            self, "Select Reference Ligand", str(proj.receptors_dir), "Ligand Structures (*.pdb *.sdf *.mol2 *.mol);;All Files (*)"
         )
         if not chosen:
             return None
-        ref_path = Path(chosen)
-        proj.reference_ligand = ref_path
-        return ref_path
+        proj.reference_ligand = Path(chosen)
+        proj.reference_ligand_selection = ""
+        self.step3_receptor.refresh_reference_buttons()
+        return Path(chosen)
 
     def _compute_redock_rmsd(self) -> None:
         proj = self.project
         if proj is None or proj.target is None:
             QMessageBox.warning(self, "No Project", "Load or run a docking project first.")
             return
-        ref_path = self._resolve_or_pick_reference_ligand(
-            proj,
-            force_prompt=(proj.reference_ligand is not None and Path(proj.reference_ligand).is_file()),
-        )
+        ref_path = self._resolve_or_pick_reference_ligand(proj, force_prompt=True)
         if ref_path is None:
             return
-
-        annotated_ligs = 0
         best_rmsds: list[tuple[str, float]] = []
         for lig in proj.ligands:
-            if not lig.target_poses:
-                continue
-            annotate_poses_with_ref_rmsd(lig.target_poses, ref_path)
-            matched = [p.ref_rmsd for p in lig.target_poses if p.ref_rmsd is not None]
+            if lig.target_poses:
+                annotate_poses_with_ref_rmsd(lig.target_poses, ref_path)
+            for e_poses in lig.engine_poses.values():
+                annotate_poses_with_ref_rmsd(e_poses, ref_path)
+            all_poses = (*lig.target_poses, *(p for ep in lig.engine_poses.values() for p in ep))
+            matched = [p.ref_rmsd for p in all_poses if p.ref_rmsd is not None]
             if matched:
-                annotated_ligs += 1
                 best_rmsds.append((f"{lig.id} ({lig.name})", min(matched)))
-
         save_project(proj)
         self.results_tab.refresh_ranking(
-            select_ligand_id=self.results_tab._current_ligand.id if self.results_tab._current_ligand else None
+            select_ligand_id=self.results_tab._current_ligand.id if self.results_tab._current_ligand else None,
+            recompute_rmsd=False,
         )
+        ref_label = proj.reference_ligand_selection or ref_path.name
         if best_rmsds:
-            summary_lines = "\n".join(f"• {label}: best RMSD = {val:.3f} A" for label, val in best_rmsds[:10])
-            self.log_dock.append_log("success", f"Redocking RMSD vs {ref_path.name} computed for {annotated_ligs} ligand(s).")
-            QMessageBox.information(
-                self,
-                "Redocking RMSD Computed",
-                f"Reference: {ref_path.name}\n\n{summary_lines}",
-            )
+            lines = "\n".join(f"• {lbl}: best RMSD = {val:.3f} A" for lbl, val in best_rmsds[:10])
+            QMessageBox.information(self, "Redocking RMSD Computed", f"Reference: {ref_label}\n\n{lines}")
         else:
-            QMessageBox.warning(
-                self,
-                "No Matching Poses",
-                f"No docked poses matched the heavy-atom count of {ref_path.name}.",
-            )
+            QMessageBox.warning(self, "No Matching Poses", f"No poses matched heavy-atom count of {ref_label}.")
 
     def _open_pymol_redock(self, ligand: LigandItem, poses: list[PoseResult]) -> None:
         proj = self.project
@@ -1322,7 +1534,6 @@ class MainWindow(QMainWindow):
         if not pose_objs:
             QMessageBox.warning(self, "No Poses", "No pose PDB files found to align in PyMOL.")
             return
-
         annotate_poses_with_ref_rmsd(pose_objs, ref_path)
         rec_pdb = proj.target.prepared_pdb or proj.target.source_path
         pml_path = proj.ligand_results_dir(ligand.id) / f"{proj.target.name}_{ligand.name}_redock_align.pml"
@@ -1335,48 +1546,34 @@ class MainWindow(QMainWindow):
         )
         proj.record_tool("pymol")
         save_project(proj)
-        self.results_tab.refresh_ranking(select_ligand_id=ligand.id)
-
-        rmsd_note = f" (best RMSD = {pose_objs[0].ref_rmsd:.3f} A)" if pose_objs[0].ref_rmsd is not None else ""
-        self.log_dock.append_log("process", f"Launching PyMOL co-crystal alignment for {ligand.name}{rmsd_note}...")
-        worker = FunctionWorker("pymol_redock", launch_pymol, pml_path, self.tools)
-        self._submit_worker(worker)
+        self._submit_worker(FunctionWorker("pymol_redock", launch_pymol, pml_path, self.tools))
 
     def _reset_for_new_docking(self) -> None:
         if self._active_workers > 0:
             reply = QMessageBox.question(
                 self,
                 "Tasks Running",
-                "Background tasks are still running. Cancel them and reset the workspace for a new docking?",
+                "Background tasks are still running. Cancel them and reset?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
             self._cancel_event.set()
-        elif self.project is not None:
-            reply = QMessageBox.question(
-                self,
-                "New Docking / Reset",
-                "Reinitialize the workspace to dock another target/ligand?\n"
-                "(Saved files on disk will not be deleted.)",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if reply != QMessageBox.StandardButton.Yes:
-                return
-
         self.project = None
         self._target_boxes.clear()
         self._offtarget_boxes.clear()
-        self.input_panel.reset()
-        self.grid_panel.reset()
-        self.docking_panel.reset()
-        self.smina_tab.reset()
-        self.gnina_tab.reset()
+        self.step1_project.reset()
+        self.step2_engines.reset()
+        self.step3_receptor.reset()
+        self.step4_ligands.reset()
+        self.step5_prep.reset()
+        self.step6_pocket.reset()
+        self.step7_run.reset()
         self.results_tab.set_project(None)
-        self.workflow_tabs.setCurrentIndex(0)
-        self.tabs.setCurrentWidget(self.lobby_tab)
-        self.status_bar.showMessage("Workspace reset — ready for a new docking project.")
-        self.log_dock.append_log("info", "Workspace reinitialized for a new docking run.")
+        self.stepper_rail.reset_statuses()
+        self.go_to_step(0)
+        self._update_header_badges()
+        self.activity_log.append_log("info", "Workspace reset — ready for a new project.")
 
     def closeEvent(self, event) -> None:
         if self._active_workers > 0:

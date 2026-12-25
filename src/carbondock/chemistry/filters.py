@@ -24,7 +24,130 @@ class FilterCriteria:
     max_rot_bonds: int | None = 10
     max_lipinski_violations: int | None = 1
     max_heavy_atoms: int | None = 100
+    min_qed: float | None = None
+    min_fsp3: float | None = None
     exclude_pains: bool = False
+    exclude_brenk: bool = False
+
+
+_PAINS_CATALOG = None
+_BRENK_CATALOG = None
+
+
+def _get_pains_catalog():
+    global _PAINS_CATALOG
+    if _PAINS_CATALOG is None:
+        from rdkit.Chem import FilterCatalog
+
+        params = FilterCatalog.FilterCatalogParams()
+        params.AddCatalog(FilterCatalog.FilterCatalogParams.FilterCatalogs.PAINS)
+        _PAINS_CATALOG = FilterCatalog.FilterCatalog(params)
+    return _PAINS_CATALOG
+
+
+def _get_brenk_catalog():
+    global _BRENK_CATALOG
+    if _BRENK_CATALOG is None:
+        from rdkit.Chem import FilterCatalog
+
+        params = FilterCatalog.FilterCatalogParams()
+        params.AddCatalog(FilterCatalog.FilterCatalogParams.FilterCatalogs.BRENK)
+        _BRENK_CATALOG = FilterCatalog.FilterCatalog(params)
+    return _BRENK_CATALOG
+
+
+def _catalog_matches(mol, catalog) -> list[str]:
+    try:
+        matches = catalog.GetMatches(mol)
+        seen: list[str] = []
+        for entry in matches:
+            desc = str(entry.GetDescription() or "alert").strip()
+            if desc and desc not in seen:
+                seen.append(desc)
+        return seen
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _morgan_fp(mol):
+    try:
+        from rdkit.Chem import rdFingerprintGenerator
+
+        gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+        return gen.GetFingerprint(mol)
+    except Exception:  # noqa: BLE001
+        from rdkit.Chem import AllChem
+
+        return AllChem.GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)
+
+
+def compute_tanimoto_similarity(
+    mol_or_smiles_a,
+    mol_or_smiles_b,
+) -> float | None:
+    """Compute Morgan (radius=2, 2048-bit) Tanimoto similarity between two molecules or SMILES."""
+    try:
+        from rdkit import Chem, DataStructs
+    except ImportError:
+        return None
+
+    def _to_mol(obj):
+        if obj is None:
+            return None
+        if isinstance(obj, str):
+            return Chem.MolFromSmiles(obj.strip())
+        if isinstance(obj, Path):
+            return _load_rdkit_mol(obj, None)
+        return obj
+
+    try:
+        mol_a = _to_mol(mol_or_smiles_a)
+        mol_b = _to_mol(mol_or_smiles_b)
+        if mol_a is None or mol_b is None:
+            return None
+        fp_a = _morgan_fp(_neutralize_mol(Chem.RemoveHs(mol_a)))
+        fp_b = _morgan_fp(_neutralize_mol(Chem.RemoveHs(mol_b)))
+        return round(float(DataStructs.TanimotoSimilarity(fp_a, fp_b)), 3)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def annotate_tanimoto_vs_reference(
+    ligands,
+    reference_path: Path | str | None = None,
+    reference_smiles: str | None = None,
+) -> None:
+    """Populate ligand.descriptors.tanimoto_ref against a reference ligand file or SMILES."""
+    try:
+        from rdkit import Chem, DataStructs
+    except ImportError:
+        return
+    ref_mol = _load_rdkit_mol(Path(reference_path) if reference_path else None, reference_smiles)
+    if ref_mol is None:
+        return
+    try:
+        ref_fp = _morgan_fp(_neutralize_mol(Chem.RemoveHs(ref_mol)))
+    except Exception:  # noqa: BLE001
+        return
+
+    for lig in ligands:
+        mol = None
+        if lig.smiles:
+            mol = _load_rdkit_mol(None, lig.smiles)
+        if mol is None:
+            for cand in (lig.prepared_pdb, lig.source_path):
+                if cand is not None and Path(cand).is_file():
+                    mol = _load_rdkit_mol(Path(cand), None)
+                    if mol is not None:
+                        break
+        if mol is None:
+            lig.descriptors.tanimoto_ref = None
+            continue
+        try:
+            fp = _morgan_fp(_neutralize_mol(Chem.RemoveHs(mol)))
+            lig.descriptors.tanimoto_ref = round(float(DataStructs.TanimotoSimilarity(ref_fp, fp)), 3)
+        except Exception:  # noqa: BLE001
+            lig.descriptors.tanimoto_ref = None
 
 
 _MOL2_TWO_LETTER_ELEMENTS: dict[str, str] = {
@@ -273,6 +396,9 @@ def compute_descriptors(
     smiles: str | None = None,
     structure_path: Path | str | None = None,
     obabel_bin: Path | str | None = None,
+    *,
+    reference_path: Path | str | None = None,
+    reference_smiles: str | None = None,
 ) -> LigandDescriptors:
     """Compute molecular descriptors using RDKit (on neutral perceived topology) + 3D StructureInfo."""
     desc = LigandDescriptors()
@@ -285,7 +411,8 @@ def compute_descriptors(
         mol = _load_rdkit_mol(spath, None, obabel_bin=obabel_path)
     if mol is not None:
         try:
-            from rdkit.Chem import Descriptors, Lipinski, rdMolDescriptors
+            from rdkit import Chem
+            from rdkit.Chem import Descriptors, Lipinski, QED, rdMolDescriptors
 
             no_h = Chem_remove_hs(mol)
             neutral = _neutralize_mol(no_h)
@@ -316,6 +443,37 @@ def compute_descriptors(
             desc.heavy_atoms = heavy_atoms
             desc.lipinski_violations = violations
 
+            try:
+                desc.qed = round(float(QED.qed(neutral)), 3)
+            except Exception:  # noqa: BLE001
+                desc.qed = None
+            try:
+                desc.fsp3 = round(float(rdMolDescriptors.CalcFractionCSP3(neutral)), 3)
+            except Exception:  # noqa: BLE001
+                desc.fsp3 = None
+            try:
+                desc.pains_alerts = _catalog_matches(neutral, _get_pains_catalog())
+            except Exception:  # noqa: BLE001
+                desc.pains_alerts = []
+            try:
+                desc.brenk_alerts = _catalog_matches(neutral, _get_brenk_catalog())
+            except Exception:  # noqa: BLE001
+                desc.brenk_alerts = []
+            try:
+                centers = Chem.FindMolChiralCenters(neutral, includeUnassigned=True)
+                desc.unspecified_chiral_centers = sum(1 for _idx, label in centers if label == "?")
+            except Exception:  # noqa: BLE001
+                desc.unspecified_chiral_centers = 0
+
+            if reference_path is not None or reference_smiles is not None:
+                ref_mol = _load_rdkit_mol(
+                    Path(reference_path) if reference_path is not None else None,
+                    reference_smiles,
+                    obabel_bin=obabel_path,
+                )
+                if ref_mol is not None:
+                    desc.tanimoto_ref = compute_tanimoto_similarity(neutral, ref_mol)
+
             if _is_3d_conformer(no_h):
                 desc.radius_of_gyration = float(rdMolDescriptors.CalcRadiusOfGyration(no_h))
         except Exception:  # noqa: BLE001
@@ -345,7 +503,7 @@ def Chem_remove_hs(mol):
 def has_pains_alert(ligand_path: Path | str | None = None, smiles: str | None = None) -> bool:
     """Check whether a molecule triggers an RDKit PAINS filter (False if RDKit unavailable)."""
     try:
-        from rdkit.Chem import FilterCatalog
+        from rdkit.Chem import FilterCatalog  # noqa: F401
     except ImportError:
         return False
 
@@ -354,16 +512,29 @@ def has_pains_alert(ligand_path: Path | str | None = None, smiles: str | None = 
     if mol is None:
         return False
 
-    params = FilterCatalog.FilterCatalogParams()
-    params.AddCatalog(FilterCatalog.FilterCatalogParams.FilterCatalogs.PAINS)
-    catalog = FilterCatalog.FilterCatalog(params)
-    return bool(catalog.HasMatch(mol))
+    return bool(_get_pains_catalog().HasMatch(mol))
+
+
+def has_brenk_alert(ligand_path: Path | str | None = None, smiles: str | None = None) -> bool:
+    """Check whether a molecule triggers an RDKit Brenk structural alert (False if RDKit unavailable)."""
+    try:
+        from rdkit.Chem import FilterCatalog  # noqa: F401
+    except ImportError:
+        return False
+
+    lpath = Path(ligand_path) if ligand_path is not None else None
+    mol = _load_rdkit_mol(lpath, smiles)
+    if mol is None:
+        return False
+
+    return bool(_get_brenk_catalog().HasMatch(mol))
 
 
 def evaluate_filter(
     descriptors: LigandDescriptors,
     criteria: FilterCriteria,
     pains_match: bool = False,
+    brenk_match: bool = False,
 ) -> tuple[bool, list[str]]:
     """Evaluate LigandDescriptors against FilterCriteria, returning (passed, reasons)."""
     reasons: list[str] = []
@@ -394,7 +565,13 @@ def evaluate_filter(
         reasons.append(
             f"lipinski_violations={descriptors.lipinski_violations} > {criteria.max_lipinski_violations}"
         )
-    if criteria.exclude_pains and pains_match:
+    if criteria.min_qed is not None and descriptors.qed is not None and descriptors.qed < criteria.min_qed:
+        reasons.append(f"qed={descriptors.qed:.3f} < {criteria.min_qed:.2f}")
+    if criteria.min_fsp3 is not None and descriptors.fsp3 is not None and descriptors.fsp3 < criteria.min_fsp3:
+        reasons.append(f"fsp3={descriptors.fsp3:.3f} < {criteria.min_fsp3:.2f}")
+    if criteria.exclude_pains and (pains_match or bool(descriptors.pains_alerts)):
         reasons.append("PAINS alert")
+    if criteria.exclude_brenk and (brenk_match or bool(descriptors.brenk_alerts)):
+        reasons.append("Brenk alert")
 
     return (len(reasons) == 0), reasons

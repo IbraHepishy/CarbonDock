@@ -13,8 +13,8 @@ GUI_DIR = REPO_ROOT / "src" / "carbondock" / "gui"
 
 class TestGui(unittest.TestCase):
     def test_all_gui_modules_compile_without_legacy_qt_or_chdir(self) -> None:
-        gui_files = sorted(GUI_DIR.glob("*.py"))
-        self.assertGreaterEqual(len(gui_files), 9)
+        gui_files = sorted(GUI_DIR.rglob("*.py"))
+        self.assertGreaterEqual(len(gui_files), 15)
         for py_file in gui_files:
             source = py_file.read_text(encoding="utf-8")
             ast.parse(source, filename=str(py_file))
@@ -63,17 +63,126 @@ class TestGui(unittest.TestCase):
 
         win = MainWindow()
         try:
-            self.assertEqual(win.tabs.count(), 7)
-            self.assertEqual(win.workflow_tabs.count(), 3)
-            self.assertIsNotNone(win.log_dock)
+            self.assertEqual(win.step_stack.count(), 8)
+            self.assertEqual(win.stepper_rail.step_count(), 8)
+            self.assertIsNotNone(win.activity_log)
+            self.assertEqual(win.activity_log.bar.height(), 32)
+            self.assertFalse(win.activity_log.is_expanded)
             self.assertIn("CarbonDock", win.windowTitle())
             self.assertFalse(win.windowIcon().isNull())
 
+            # Activity log bar counts warnings/errors and expands/collapses drawer
+            win.activity_log.append_log("warning", "Test warning")
+            win.activity_log.append_log("error", "Test error")
+            self.assertEqual(win.activity_log.warn_count, 1)
+            self.assertEqual(win.activity_log.err_count, 1)
+            win.activity_log.set_expanded(True)
+            self.assertTrue(win.activity_log.is_expanded)
+            win.activity_log.set_expanded(False)
+            self.assertFalse(win.activity_log.is_expanded)
+
+            # Collapsible stepper rail
+            win.stepper_rail.set_collapsed(True)
+            self.assertTrue(win.stepper_rail.is_collapsed)
+            win.stepper_rail.set_collapsed(False)
+            self.assertFalse(win.stepper_rail.is_collapsed)
+
+            # Navigate through all 8 steps & toggle per-step settings
+            for idx in range(8):
+                win.go_to_step(idx)
+                self.assertEqual(win.step_stack.currentIndex(), idx)
+            win.step1_project.settings_panel.set_expanded(True)
+            self.assertTrue(win.step1_project.settings_panel.is_expanded)
+            win.step1_project.settings_panel.set_expanded(False)
+
+            # Embedded Paste SMILES drawer live validation on Step 4
+            win.go_to_step(3)
+            win.step4_ligands.set_smiles_drawer_open(True)
+            win.step4_ligands.smiles_text.setPlainText("CCO ethanol\nBAD_SMI oops\n")
+            app.processEvents()
+            self.assertIn("1 valid", win.step4_ligands.smiles_status_lbl.text())
+            self.assertIn("1 invalid", win.step4_ligands.smiles_status_lbl.text())
+
             # Toggle theme live without persisting to user config
             win._apply_ui_theme("dark")
-            self.assertEqual(win.theme_btn.text(), "Light")
+            self.assertEqual(win.top_header.theme_btn.text(), "Light")
             win._apply_ui_theme("light")
-            self.assertEqual(win.theme_btn.text(), "Dark")
+            self.assertEqual(win.top_header.theme_btn.text(), "Dark")
+
+            # Live consensus re-ranking on Step 8 ("Results Analysis") + ALL GNINA columns + SAR charts
+            from carbondock.core.models import DockingProgram, LigandDescriptors, LigandItem, LigandStatus, PoseResult, Project, Receptor
+            self.assertEqual(win.stepper_rail.rows[7].title, "Results Analysis")
+
+            # Regression: Step 5 refresh_from_project with prepared receptor (Path import fix)
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                tp = Path(tmp)
+                rec_qt = tp / "rec_h.pdbqt"
+                rec_qt.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00     0.000 C\n", encoding="utf-8")
+                proj = Project(
+                    name="GuiConsensus",
+                    location=tp,
+                    selected_engines=[DockingProgram.VINA, DockingProgram.GNINA],
+                    target=Receptor(name="4uwh", source_path=tp / "4uwh.pdb", prepared_pdbqt=rec_qt, needs_preparation=False),
+                )
+                # Ensure Step 2 engines_changed emits DockingProgram enums without str AttributeError
+                emitted_payloads = []
+                win.step2_engines.engines_changed.connect(emitted_payloads.append)
+                win.step2_engines._on_selection_changed()
+                self.assertTrue(emitted_payloads)
+                self.assertTrue(all(isinstance(e, DockingProgram) for e in emitted_payloads[-1]))
+
+                proj.add_ligand(
+                    LigandItem(
+                        id="lig_0001", name="Hit1", source_path=tp / "a.smi", format="smi", smiles="CCO",
+                        status=LigandStatus.COMPLETED, descriptors=LigandDescriptors(heavy_atoms=20, mw=300.0, logp=2.0, qed=0.72),
+                        prepared_pdbqt=rec_qt,
+                        target_poses=[PoseResult(pose_id=1, affinity_kcal=-9.0, engine="AutoDock Vina")],
+                        engine_poses={
+                            "AutoDock Vina": [PoseResult(pose_id=1, affinity_kcal=-9.0, engine="AutoDock Vina")],
+                            "GNINA": [PoseResult(pose_id=1, affinity_kcal=-8.7, cnn_score=0.88, cnn_affinity=7.4, cnn_vs=6.512, intramol_kcal=-0.4, engine="GNINA")],
+                        },
+                    )
+                )
+                win.step5_prep.refresh_from_project(proj)
+                self.assertEqual(win.step5_prep.kpi_rec.text(), "Ready")
+                self.assertEqual(win.step5_prep.qc_table.item(0, 8).text(), "rec_h.pdbqt")
+
+                win.results_tab.set_project(proj)
+                headers = [
+                    win.results_tab.ranking_table.horizontalHeaderItem(c).text()
+                    for c in range(win.results_tab.ranking_table.columnCount())
+                ]
+                for req_col in ("GNINA Affinity", "CNN Score", "CNN Affinity", "CNN_VS", "GNINA Intramol"):
+                    self.assertIn(req_col, headers, f"Missing GNINA column {req_col} in {headers}")
+
+                win.results_tab.set_consensus_method("mean_rank")
+                self.assertEqual(proj.consensus_method, "mean_rank")
+                win.results_tab.set_consensus_method("zscore")
+                self.assertEqual(proj.consensus_method, "zscore")
+
+                # Phase 4 SAR Charts panel renders non-null HiDPI pixmaps in Light & Dark
+                win.results_tab.inner_tabs.setCurrentWidget(win.results_tab.sar_panel)
+                win._apply_ui_theme("dark")
+                app.processEvents()
+                self.assertTrue(win.results_tab.sar_panel.eff_card.has_pixmap())
+                self.assertTrue(win.results_tab.sar_panel.corr_card.has_pixmap())
+                self.assertTrue(win.results_tab.sar_panel.dist_card.has_pixmap())
+                self.assertTrue(win.results_tab.sar_panel.hotspot_card.has_pixmap())
+
+                # Regression: Step 3 co-crystal redock extraction auto-adds ligand to Step 4 without duplicating
+                cocryst = tp / "4uwh_cocrystal_A_JXM_1876.pdb"
+                cocryst.write_text(
+                    "HETATM    1  C1  JXM A1876       0.000   0.000   0.000  1.00  0.00           C\n"
+                    "HETATM    2  O1  JXM A1876       1.400   0.000   0.000  1.00  0.00           O\nEND\n",
+                    encoding="utf-8",
+                )
+                win.project = proj
+                win.step4_ligands.set_project(proj)
+                win._on_reference_ligand_set(cocryst)
+                win._on_reference_ligand_set(cocryst)  # idempotent
+                self.assertEqual(len(proj.ligands), 2)
+                self.assertTrue(any(l.name == cocryst.stem for l in proj.ligands))
 
             about = _AboutDialog(win)
             self.assertIn("CarbonDock", about.windowTitle())
@@ -251,6 +360,174 @@ class TestGui(unittest.TestCase):
         self.assertEqual(sorted_mixed[1], (0, 10.0, ""))
         self.assertEqual(sorted_mixed[2], (1, 0.0, "alpha"))
         self.assertEqual(sorted_mixed[3], (2, 0.0, ""))
+
+    @unittest.skipUnless(importlib.util.find_spec("PySide6") is not None, "PySide6 not installed")
+    def test_step6_cocrystal_selection_and_redock_rmsd(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from carbondock.chemistry.structure import StructureInfo
+        from carbondock.core.models import (
+            BoxMode,
+            DockingProgram,
+            LigandItem,
+            LigandStatus,
+            PoseResult,
+            Project,
+        )
+        from carbondock.core.project_io import create_project_dirs, load_project, save_project
+        from carbondock.gui.main_window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+
+        # Build a multi-chain PDB with:
+        # - A:NA:100 (small ion)
+        # - A:LIG:201 (12 heavy atoms around (10, 10, 10))
+        # - A:DRG:202 (8 heavy atoms around (30, 30, 30))
+        # - B:OTH:301 (20 heavy atoms around (50, 50, 50))
+        lines: list[str] = []
+        serial = 1
+        for ch, res_seq, base in (("A", 1, 0.0), ("B", 1, 40.0)):
+            for i in range(3):
+                rnum = res_seq + i
+                lines.append(
+                    f"ATOM  {serial:5d}  N   ALA {ch}{rnum:4d}    {base + i * 3.8:8.3f}{base:8.3f}{base:8.3f}  1.00 20.00           N  "
+                )
+                serial += 1
+                lines.append(
+                    f"ATOM  {serial:5d}  CA  ALA {ch}{rnum:4d}    {base + i * 3.8 + 1.0:8.3f}{base:8.3f}{base:8.3f}  1.00 20.00           C  "
+                )
+                serial += 1
+                lines.append(
+                    f"ATOM  {serial:5d}  C   ALA {ch}{rnum:4d}    {base + i * 3.8 + 2.0:8.3f}{base:8.3f}{base:8.3f}  1.00 20.00           C  "
+                )
+                serial += 1
+        lines.append(
+            f"HETATM{serial:5d} NA    NA A 100    {2.000:8.3f}{2.000:8.3f}{2.000:8.3f}  1.00 20.00          NA  "
+        )
+        serial += 1
+        for i in range(12):
+            lines.append(
+                f"HETATM{serial:5d}  C{i + 1:<2d} LIG A 201    {10.0 + i * 0.1:8.3f}{10.000:8.3f}{10.000:8.3f}  1.00 20.00           C  "
+            )
+            serial += 1
+        for i in range(8):
+            lines.append(
+                f"HETATM{serial:5d}  C{i + 1:<2d} DRG A 202    {30.0 + i * 0.1:8.3f}{30.000:8.3f}{30.000:8.3f}  1.00 20.00           C  "
+            )
+            serial += 1
+        for i in range(20):
+            lines.append(
+                f"HETATM{serial:5d}  C{i + 1:<2d} OTH B 301    {50.0 + i * 0.1:8.3f}{50.000:8.3f}{50.000:8.3f}  1.00 20.00           C  "
+            )
+            serial += 1
+        lines.append("END")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            pdb_path = tdir / "multi_het.pdb"
+            pdb_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            win = MainWindow()
+            proj = Project(
+                name="CoCrystalTest",
+                location=tdir / "runs",
+                program=DockingProgram.VINA,
+                selected_engines=[DockingProgram.VINA, DockingProgram.SMINA],
+            )
+            create_project_dirs(proj, rename_existing=False)
+            win.project = proj
+            win._sync_all_steps_from_project()
+
+            # Load target and restrict to Chain A
+            win.step3_receptor.load_receptor_path(pdb_path, is_offtarget=False)
+            win.step3_receptor._select_chain_a_only()
+            self.assertEqual(proj.target.selected_chains, ["A"])
+
+            # Verify Step 6 hetero combo excludes Chain B ligand and uses proper CHAIN:RESNAME:RESSEQ keys
+            win.go_to_step(5)
+            het_keys = [
+                win.step6_pocket.hetero_combo.itemData(i)
+                for i in range(win.step6_pocket.hetero_combo.count())
+            ]
+            self.assertIn("A:LIG:201", het_keys)
+            self.assertIn("A:DRG:202", het_keys)
+            self.assertNotIn("B:OTH:301", het_keys)
+
+            # Choose A:DRG:202 in Step 3 via its Redock Co-Crystal button
+            drg_item = next(h for h in win.step3_receptor._ligand_items if h.selection == "A:DRG:202")
+            win.step3_receptor._extract_as_reference(drg_item)
+            self.assertEqual(proj.reference_ligand_selection, "A:DRG:202")
+            self.assertEqual(win.step6_pocket.selected_hetero_selection(), "A:DRG:202")
+            self.assertEqual(win.step6_pocket._current_mode(), BoxMode.HETERO)
+            self.assertAlmostEqual(win.step6_pocket.cx.value(), 30.35, delta=0.5)
+            self.assertAlmostEqual(win.step6_pocket.cy.value(), 30.0, delta=0.5)
+            self.assertAlmostEqual(win.step6_pocket.cz.value(), 30.0, delta=0.5)
+
+            # Navigating away and back to Step 6 must preserve A:DRG:202 (never reset to index 0)
+            win.go_to_step(3)
+            win.go_to_step(5)
+            self.assertEqual(win.step6_pocket.selected_hetero_selection(), "A:DRG:202")
+
+            # Compute boxes must use A:DRG:202 center around (30, 30, 30)
+            win.step6_pocket.compute_boxes()
+            self.assertEqual(proj.target_box.mode, BoxMode.HETERO)
+            self.assertEqual(proj.target_box.selection, "A:DRG:202")
+            self.assertAlmostEqual(proj.target_box.center[0], 30.35, delta=0.5)
+
+            # Save/load round-trip preserves reference_ligand_selection
+            save_project(proj)
+            reloaded = load_project(proj.manifest_path)
+            self.assertEqual(reloaded.reference_ligand_selection, "A:DRG:202")
+
+            # Extract A:LIG:201 and set as WRONG initial reference; add a pose matching A:DRG:202 (8 atoms)
+            # and a pose matching A:LIG:201 (12 atoms) with stale ref_rmsd
+            lig_info = StructureInfo(pdb_path)
+            wrong_ref = proj.receptors_dir / "wrong_lig.pdb"
+            drg_pose_pdb = proj.results_dir / "drg_pose.pdb"
+            lig_info.extract_het_ligand("A:LIG:201", wrong_ref)
+            lig_info.extract_het_ligand("A:DRG:202", drg_pose_pdb)
+            proj.reference_ligand = wrong_ref
+            proj.reference_ligand_selection = "A:LIG:201"
+
+            p_main = PoseResult(pose_id=1, affinity_kcal=-8.0, pdb_path=drg_pose_pdb, ref_rmsd=9.99, engine="AutoDock Vina")
+            p_smina = PoseResult(pose_id=1, affinity_kcal=-7.8, pdb_path=drg_pose_pdb, ref_rmsd=8.88, engine="Smina")
+            p_mismatch = PoseResult(pose_id=2, affinity_kcal=-7.0, pdb_path=wrong_ref, ref_rmsd=7.77, engine="AutoDock Vina")
+            proj.ligands = [
+                LigandItem(
+                    id="lig_0001",
+                    name="drg_test",
+                    source_path=drg_pose_pdb,
+                    format="pdb",
+                    status=LigandStatus.COMPLETED,
+                    target_poses=[p_main, p_mismatch],
+                    engine_poses={"AutoDock Vina": [p_main, p_mismatch], "Smina": [p_smina]},
+                )
+            ]
+
+            def _fake_get_item(_parent, _title, _label, items, current, _editable):
+                # Must prompt and include A:DRG:202; user selects A:DRG:202
+                chosen = next(it for it in items if "A:DRG:202" in it)
+                return chosen, True
+
+            with patch("carbondock.gui.main_window.QInputDialog.getItem", side_effect=_fake_get_item) as mock_item, \
+                 patch("carbondock.gui.main_window.QMessageBox.information") as mock_info:
+                win._compute_redock_rmsd()
+                self.assertTrue(mock_item.called)
+                self.assertTrue(mock_info.called)
+                info_msg = mock_info.call_args[0][2]
+                self.assertIn("A:DRG:202", info_msg)
+
+            self.assertEqual(proj.reference_ligand_selection, "A:DRG:202")
+            self.assertAlmostEqual(p_main.ref_rmsd or 0.0, 0.0, places=3)
+            self.assertAlmostEqual(p_smina.ref_rmsd or 0.0, 0.0, places=3)
+            # Non-matching pose must have stale RMSD cleared to None
+            self.assertIsNone(p_mismatch.ref_rmsd)
+
+            win.close()
+            app.processEvents()
 
 
 if __name__ == "__main__":

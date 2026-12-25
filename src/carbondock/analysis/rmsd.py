@@ -175,6 +175,7 @@ def annotate_poses_with_ref_rmsd(
     """Populate PoseResult.ref_rmsd for every pose with an existing pdb_path."""
     ref_p = Path(reference_path)
     for pose in poses:
+        pose.ref_rmsd = None
         if pose.pdb_path is not None and Path(pose.pdb_path).is_file():
             try:
                 pose.ref_rmsd = round(compute_heavy_atom_rmsd(ref_p, pose.pdb_path), 4)

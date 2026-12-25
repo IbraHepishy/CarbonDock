@@ -1,15 +1,74 @@
-*.pyc
-.idea
+# Python & packaging builds
 __pycache__/
-.venv/
-env/
+*.py[cod]
+*$py.class
+*.so
 build/
 dist/
 *.egg-info/
+*.egg
 *.whl
+.eggs/
+
+# Virtual environments & test/lint caches
+.venv/
+venv/
+env/
+ENV/
 .pytest_cache/
 .ruff_cache/
-*.log
-runs/
-packaging/constructor/staged/
+.mypy_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# OS & IDE files
+.idea/
 .vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Packaging staging & built native installers
+packaging/constructor/staged/
+dist/installers/
+CarbonDock-*.sh
+CarbonDock-*.exe
+CarbonDock-*.pkg
+
+# CarbonDock local runs, databases, caches & bundles
+runs/
+*.log
+*.cdock
+*.cdock-shm
+*.cdock-wal
+*.carbondock.zip
+project.carbondock.json
+docking_cache.sqlite*
+.carbondock_cache/
+
+# Local AI / Antigravity / Graphify / MemPalace artifacts
+graphify-out/
+.mempalace/
+*.mempalace.lock
+..mempalace.mempalace.lock
+mempalace.yaml
+entities.json
+hallways.sqlite3
+hallways.sqlite3-shm
+hallways.sqlite3-wal
+.claude/
+ui-verify-shots/
+*.ui-verify.png
+
+# Local secrets & env overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.key

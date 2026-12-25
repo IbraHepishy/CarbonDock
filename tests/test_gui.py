@@ -211,7 +211,7 @@ class TestGui(unittest.TestCase):
         restored = CarbonDockConfig.from_dict(default_cfg.to_dict())
         self.assertEqual(restored.ui.theme, "dark")
         self.assertEqual(len(restored.ui.recent_projects), 2)
-        self.assertTrue(restored.ui.recent_projects[0].endswith("proj_a/project.carbondock.json"))
+        self.assertTrue(Path(restored.ui.recent_projects[0]).as_posix().endswith("proj_a/project.carbondock.json"))
 
     def test_pyinstaller_includes_platform_icons(self) -> None:
         import importlib.util as ilu

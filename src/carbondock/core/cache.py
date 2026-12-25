@@ -6,11 +6,10 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 from typing import Any
 
 from carbondock.core.models import DockingBox, PoseResult
-from carbondock.core.project_db import init_project_db
+from carbondock.core.project_db import _connect, init_project_db
 
 
 def sha256_file(path: Path | str) -> str:
@@ -69,7 +68,7 @@ class DockingCache:
         """Return cached poses if present AND all referenced pose files still exist on disk."""
         from carbondock.core.project_io import _deserialize_pose
 
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with _connect(self.db_path) as conn:
             row = conn.execute(
                 "SELECT payload_json FROM cache_entries WHERE cache_key = ?",
                 (cache_key,),
@@ -107,7 +106,7 @@ class DockingCache:
             "meta": dict(meta or {}),
         }
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with _connect(self.db_path) as conn:
             conn.execute(
                 """
                 INSERT INTO cache_entries (cache_key, stage, created_at, payload_json)
@@ -119,11 +118,9 @@ class DockingCache:
                 """,
                 (cache_key, stage, now, json.dumps(payload)),
             )
-            conn.commit()
 
     def clear(self) -> int:
         """Delete all cached entries and return the number of rows removed."""
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with _connect(self.db_path) as conn:
             cur = conn.execute("DELETE FROM cache_entries")
-            conn.commit()
             return int(cur.rowcount or 0)

@@ -23,6 +23,20 @@ class TestPaths(unittest.TestCase):
         for key in ["PySide6", "Bio", "rdkit", "meeko", "openbabel", "plip", "vina"]:
             self.assertIn(key, deps)
 
+    def test_windows_search_dirs_prefer_library_bin_over_scripts(self) -> None:
+        import sys
+        from unittest.mock import patch
+
+        reg = ToolRegistry()
+        py_dir = Path(sys.executable).resolve().parent
+        with patch.object(sys, "platform", "win32"):
+            dirs = reg._search_dirs()
+        lib_bin = py_dir / "Library" / "bin"
+        scripts = py_dir / "Scripts"
+        self.assertIn(lib_bin, dirs)
+        self.assertIn(scripts, dirs)
+        self.assertLess(dirs.index(lib_bin), dirs.index(scripts))
+
 
 if __name__ == "__main__":
     unittest.main()

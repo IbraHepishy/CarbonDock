@@ -695,10 +695,16 @@ def enumerate_stereoisomers_smiles(smiles: str, max_isomers: int = 4) -> list[st
     """Enumerate up to max_isomers unique stereoisomers for a SMILES with undefined chiral centers."""
     try:
         from rdkit import Chem
-        from rdkit.Chem.EnumerateStereoisomers import (
-            EnumerateStereoisomers,
-            StereoEnumerationOptions,
-        )
+        try:
+            from rdkit.Chem.rdEnumerateStereoisomers import (
+                EnumerateStereoisomers,
+                StereoEnumerationOptions,
+            )
+        except ImportError:
+            from rdkit.Chem.EnumerateStereoisomers import (
+                EnumerateStereoisomers,
+                StereoEnumerationOptions,
+            )
     except ImportError:
         return [smiles]
 

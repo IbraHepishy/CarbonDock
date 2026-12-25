@@ -10,6 +10,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -49,4 +50,5 @@ jobs:
           KMP_DUPLICATE_LIB_OK: "TRUE"
           OMP_NUM_THREADS: "1"
         run: |
+          python -c "from carbondock.core.paths import ToolRegistry; r = ToolRegistry(); print('obabel:', r.find_executable('obabel')); print('pdb2pqr:', r.find_executable('pdb2pqr'))"
           pytest -v

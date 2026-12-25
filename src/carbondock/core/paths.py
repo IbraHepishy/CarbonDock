@@ -76,11 +76,12 @@ class ToolRegistry:
                 root / "bin" / plat_tag,
                 root / "bin",
                 py_dir,
-                py_dir / "Scripts",
             ]
         )
         if sys.platform == "win32":
+            # Prefer Conda native binaries (Library\bin\obabel.exe) over Python Scripts shims.
             dirs.append(py_dir / "Library" / "bin")
+        dirs.append(py_dir / "Scripts")
         try:
             from carbondock.core.config import get_default_config_path
 

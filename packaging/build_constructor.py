@@ -18,6 +18,7 @@ VINA_WIN_URL = "https://github.com/forlilab/AutoDock-Vina/releases/download/v1.2
 
 PIP_DEPS: tuple[str, ...] = (
     "meeko>=0.5",
+    "dimorphite-dl>=1.3",
     "pdb2pqr>=3.6",
     "pyKVFinder>=0.6",
     "plip>=2.3.0",
@@ -120,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--offline-wheels",
         action="store_true",
-        help="Download pip-only dependencies (meeko, pdb2pqr, pyKVFinder, plip) into the installer for offline install",
+        help="Download pip-only dependencies (meeko, dimorphite-dl, pdb2pqr, pyKVFinder, plip) into the installer for offline install",
     )
     parser.add_argument(
         "--skip-wheel",

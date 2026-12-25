@@ -9,6 +9,7 @@ PIP="${PREFIX}/bin/pip"
 
 PIP_DEPS=(
   "meeko>=0.5"
+  "dimorphite-dl>=1.3"
   "pdb2pqr>=3.6"
   "pyKVFinder>=0.6"
   "plip>=2.3.0"

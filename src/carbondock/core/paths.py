@@ -21,6 +21,7 @@ KNOWN_TOOLS: tuple[str, ...] = (
     "autodock4",
     "autogrid4",
     "fpocket",
+    "p2rank",
     "obabel",
     "pdb2pqr",
     "pymol",
@@ -80,6 +81,17 @@ class ToolRegistry:
         )
         if sys.platform == "win32":
             dirs.append(py_dir / "Library" / "bin")
+        try:
+            from carbondock.core.config import get_default_config_path
+
+            managed_tools = get_default_config_path().parent / "tools"
+            if managed_tools.is_dir():
+                dirs.append(managed_tools)
+                for sub in sorted(managed_tools.iterdir()):
+                    if sub.is_dir():
+                        dirs.append(sub)
+        except Exception:  # noqa: BLE001
+            pass
         dirs.extend(self.extra_search_dirs)
         return dirs
 
@@ -148,6 +160,8 @@ class ToolRegistry:
                 candidate_map[name] = ["AD4Zn.dat"]
             elif name == "pdb2pqr":
                 candidate_map[name] = _exe_candidates("pdb2pqr") + _exe_candidates("pdb2pqr30")
+            elif name == "p2rank":
+                candidate_map[name] = _exe_candidates("prank") + _exe_candidates("p2rank")
             else:
                 candidate_map[name] = _exe_candidates(name)
 
@@ -173,12 +187,78 @@ class ToolRegistry:
                 break
         return found
 
+    def _find_p2rank(self) -> Path | None:
+        """Locate P2Rank launcher (prank/prank.bat/prank.sh/p2rank) from overrides, bin dirs, or nested folders."""
+        exe_names = (
+            ("prank.bat", "prank.cmd", "prank", "p2rank.bat", "p2rank")
+            if sys.platform == "win32"
+            else ("prank", "prank.sh", "p2rank")
+        )
+
+        def _scan_p2rank_dir(base: Path, max_depth: int = 3) -> Path | None:
+            base_parts = len(base.resolve().parts)
+            for root_str, dirnames, filenames in os.walk(base):
+                cur = Path(root_str)
+                depth = len(cur.resolve().parts) - base_parts
+                if depth >= max_depth:
+                    dirnames[:] = []
+                file_set = set(filenames)
+                for cand in exe_names:
+                    if cand in file_set:
+                        matched = cur / cand
+                        if matched.is_file():
+                            return matched
+            return None
+
+        for key in ("p2rank", "prank"):
+            if key in self.overrides:
+                ov = Path(self.overrides[key])
+                if ov.is_file():
+                    return ov
+                if ov.is_dir():
+                    nested = _scan_p2rank_dir(ov, max_depth=3)
+                    if nested is not None:
+                        return nested
+
+        for cand in ("prank", "prank.sh", "p2rank") if sys.platform != "win32" else ("prank", "p2rank"):
+            hit = self.find_executable(cand)
+            if hit is not None and hit.is_file():
+                return hit
+
+        py_dir = Path(sys.executable).resolve().parent
+        nested_roots: list[Path] = list(self._search_dirs())
+        for extra in (py_dir.parent / "share", py_dir.parent / "opt"):
+            if extra.is_dir():
+                nested_roots.append(extra)
+        for p_entry in os.environ.get("PATH", "").split(os.pathsep):
+            if p_entry:
+                nested_roots.append(Path(p_entry))
+
+        seen_roots: set[Path] = set()
+        for root_dir in nested_roots:
+            try:
+                norm = root_dir.resolve()
+            except OSError:
+                continue
+            if norm in seen_roots or not norm.is_dir():
+                continue
+            seen_roots.add(norm)
+            for pattern in ("p2rank*", "p2rank/p2rank*"):
+                for sub in sorted(norm.glob(pattern)):
+                    if sub.is_dir():
+                        hit = _scan_p2rank_dir(sub, max_depth=2)
+                        if hit is not None:
+                            return hit
+        return None
+
     def resolve_tool(self, name: str) -> Path | None:
         """Resolve a single tool name (executable or AD4Zn.dat) via overrides or discovery."""
         if name == "AD4Zn.dat":
             return self.find_ad4zn_dat()
         if name == "pdb2pqr":
             return self.find_executable("pdb2pqr") or self.find_executable("pdb2pqr30")
+        if name == "p2rank":
+            return self._find_p2rank()
         return self.find_executable(name)
 
     def missing_tools(self, required: list[str]) -> list[str]:
@@ -201,6 +281,7 @@ class ToolRegistry:
             "autodock4": self.find_executable("autodock4"),
             "autogrid4": self.find_executable("autogrid4"),
             "fpocket": self.find_executable("fpocket"),
+            "p2rank": self.resolve_tool("p2rank"),
             "obabel": self.find_executable("obabel"),
             "pdb2pqr": self.find_executable("pdb2pqr") or self.find_executable("pdb2pqr30"),
             "pymol": self.find_executable("pymol"),
@@ -213,6 +294,7 @@ _PYTHON_DEPS: dict[str, tuple[str, str]] = {
     "PySide6": ("PySide6.QtWidgets", "PySide6"),
     "Bio": ("Bio.PDB", "biopython"),
     "rdkit": ("rdkit.Chem", "rdkit"),
+    "gemmi": ("gemmi", "gemmi"),
     "meeko": ("meeko", "meeko"),
     "openbabel": ("openbabel.pybel", "openbabel-wheel"),
     "pdb2pqr": ("pdb2pqr", "pdb2pqr"),
@@ -223,6 +305,7 @@ _PYTHON_DEPS: dict[str, tuple[str, str]] = {
     "pandas": ("pandas", "pandas"),
     "xlsxwriter": ("xlsxwriter", "XlsxWriter"),
     "numpy": ("numpy", "numpy"),
+    "scipy": ("scipy", "scipy"),
 }
 
 

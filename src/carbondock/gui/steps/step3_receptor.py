@@ -26,7 +26,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from carbondock.chemistry.pdb_fetch import fetch_pdb_from_rcsb, normalize_pdb_code
+from carbondock.chemistry.pdb_fetch import (
+    fetch_alphafold_from_ebi,
+    fetch_pdb_from_rcsb,
+    is_uniprot_id,
+    normalize_pdb_code,
+    normalize_uniprot_id,
+)
 from carbondock.chemistry.structure import HetResidueInfo, StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingBox, DockingMode, Project, Receptor
@@ -90,9 +96,9 @@ class ReceptorStepWidget(QWidget):
         self.target_edit.setPlaceholderText("Browse a .pdb/.ent/.pdbqt file or enter a 4-char RCSB PDB ID")
         self.target_browse_btn = QPushButton("Browse...", load_box)
         self.target_pdb_edit = QLineEdit(load_box)
-        self.target_pdb_edit.setPlaceholderText("PDB ID (e.g. 4ASD)")
+        self.target_pdb_edit.setPlaceholderText("PDB / UniProt")
         self.target_pdb_edit.setFixedWidth(130)
-        self.target_fetch_btn = QPushButton("Fetch PDB", load_box)
+        self.target_fetch_btn = QPushButton("Fetch PDB / AF", load_box)
         t_row.addWidget(self.target_edit, 1)
         t_row.addWidget(self.target_browse_btn)
         t_row.addWidget(self.target_pdb_edit)
@@ -110,9 +116,9 @@ class ReceptorStepWidget(QWidget):
         self.offtarget_edit.setPlaceholderText("Browse an off-target .pdb/.pdbqt or fetch PDB ID")
         self.offtarget_browse_btn = QPushButton("Browse...", self.offtarget_row_w)
         self.offtarget_pdb_edit = QLineEdit(self.offtarget_row_w)
-        self.offtarget_pdb_edit.setPlaceholderText("PDB ID (e.g. 3APF)")
+        self.offtarget_pdb_edit.setPlaceholderText("PDB / UniProt")
         self.offtarget_pdb_edit.setFixedWidth(130)
-        self.offtarget_fetch_btn = QPushButton("Fetch PDB", self.offtarget_row_w)
+        self.offtarget_fetch_btn = QPushButton("Fetch PDB / AF", self.offtarget_row_w)
         o_row.addWidget(self.offtarget_edit, 1)
         o_row.addWidget(self.offtarget_browse_btn)
         o_row.addWidget(self.offtarget_pdb_edit)
@@ -300,7 +306,7 @@ class ReceptorStepWidget(QWidget):
             self,
             "Select Off-Target Receptor" if is_offtarget else "Select Target Receptor",
             "",
-            "Protein Structures (*.pdb *.ent *.pdbqt)",
+            "Protein Structures (*.pdb *.ent *.cif *.mmcif *.pdbqt)",
         )
         if chosen:
             self.load_receptor_path(Path(chosen), is_offtarget=is_offtarget)
@@ -311,33 +317,44 @@ class ReceptorStepWidget(QWidget):
             return
         code_edit = self.offtarget_pdb_edit if is_offtarget else self.target_pdb_edit
         btn = self.offtarget_fetch_btn if is_offtarget else self.target_fetch_btn
+        raw_id = code_edit.text().strip()
+        is_af = raw_id.lower().startswith(("af:", "alphafold:", "uniprot:")) or (
+            len(raw_id) >= 6 and is_uniprot_id(raw_id)
+        )
         try:
-            code = normalize_pdb_code(code_edit.text().strip())
+            if is_af:
+                code = normalize_uniprot_id(raw_id)
+                fetch_fn = fetch_alphafold_from_ebi
+                src_label = f"AlphaFold DB '{code}'"
+            else:
+                code = normalize_pdb_code(raw_id)
+                fetch_fn = fetch_pdb_from_rcsb
+                src_label = f"RCSB PDB '{code}'"
         except ValueError as exc:
-            QMessageBox.warning(self, "Invalid PDB ID", str(exc))
+            QMessageBox.warning(self, "Invalid PDB / UniProt ID", str(exc))
             return
         code_edit.setText(code)
         btn.setEnabled(False)
         btn.setText("Fetching...")
-        self.log_message.emit("info", f"Downloading {'Off-Target' if is_offtarget else 'Target'} PDB '{code}' from RCSB...")
-        worker = FunctionWorker(f"fetch_pdb:{code}", fetch_pdb_from_rcsb, code, self._project.receptors_dir)
+        self.log_message.emit("info", f"Downloading {'Off-Target' if is_offtarget else 'Target'} {src_label}...")
+        worker = FunctionWorker(f"fetch:{code}", fetch_fn, code, self._project.receptors_dir)
         self._active_workers.append(worker)
 
         def _done(path: Path) -> None:
             btn.setEnabled(True)
-            btn.setText("Fetch PDB")
+            btn.setText("Fetch PDB / AF")
             if worker in self._active_workers:
                 self._active_workers.remove(worker)
             self.load_receptor_path(Path(path), is_offtarget=is_offtarget)
 
         def _err(msg: str) -> None:
             btn.setEnabled(True)
-            btn.setText("Fetch PDB")
+            btn.setText("Fetch PDB / AF")
             if worker in self._active_workers:
                 self._active_workers.remove(worker)
             first = msg.strip().splitlines()[0] if msg.strip() else "Download failed"
-            self.log_message.emit("error", f"PDB fetch failed for '{code}': {first}")
-            QMessageBox.warning(self, "PDB Fetch Failed", f"Could not fetch '{code}':\n{first}")
+            self.log_message.emit("error", f"Fetch failed for '{code}': {first}")
+            QMessageBox.warning(self, "Fetch Failed", f"Could not fetch '{code}':\n{first}")
 
         worker.signals.finished.connect(_done)
         worker.signals.error.connect(_err)

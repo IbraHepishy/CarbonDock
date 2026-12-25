@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 from carbondock.core.paths import ToolRegistry
 from carbondock.core.runner import TaskResult, TaskRunner, TaskSpec
@@ -301,12 +304,22 @@ def generate_box_preview_pml(
                 [
                     f"cmd.select('Pocket_Res', 'Target and ({sel_expr})')\n",
                     "cmd.show('sticks', 'Pocket_Res')\n",
-                    "cmd.color('amber', 'Pocket_Res and elem C')\n",
+                    "cmd.color('tv_orange', 'Pocket_Res and elem C')\n",
                 ]
             )
     lines.append("cmd.zoom('Docking_Box', 6)\n")
     pml.write_text("".join(lines), encoding="utf-8")
     return pml
+
+
+def _clean_pymol_env(headless: bool = False) -> dict[str, str]:
+    """Return a subprocess env without PySide6/Qt variables that can break PyMOL's PyQt5 UI."""
+    env = dict(os.environ)
+    for key in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_API", "PYSIDE6_OPTION_PYTHON_ENUM"):
+        env.pop(key, None)
+    if not headless:
+        env.pop("QT_QPA_PLATFORM", None)
+    return env
 
 
 def launch_pymol(
@@ -317,7 +330,6 @@ def launch_pymol(
 ) -> TaskResult:
     """Launch unified Python 3 PyMOL on a script without os.chdir()."""
     tools = tools or ToolRegistry()
-    runner = runner or TaskRunner()
     pymol_bin = tools.find_executable("pymol")
     if pymol_bin is None:
         return TaskResult(
@@ -330,4 +342,70 @@ def launch_pymol(
     if headless:
         cmd.append("-qc")
     cmd.extend(["-r", str(s_path)])
-    return runner.run(TaskSpec(name=f"pymol:{s_path.name}", command=cmd, cwd=s_path.parent))
+    env = _clean_pymol_env(headless=headless)
+
+    if headless or runner is not None:
+        return (runner or TaskRunner()).run(
+            TaskSpec(name=f"pymol:{s_path.name}", command=cmd, cwd=s_path.parent, env=env)
+        )
+
+    log_path = s_path.with_suffix(".pymol.log")
+    popen_kwargs: dict[str, object] = {
+        "cwd": str(s_path.parent),
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.STDOUT,
+    }
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    try:
+        log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
+    except OSError:
+        log_fh = None
+
+    try:
+        if log_fh is not None:
+            popen_kwargs["stdout"] = log_fh
+            popen_kwargs["stderr"] = subprocess.STDOUT
+        proc = subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
+    except OSError as exc:
+        if log_fh is not None:
+            log_fh.close()
+        return TaskResult(
+            name=f"pymol:{s_path.name}",
+            returncode=-1,
+            error=f"Failed to start PyMOL ({pymol_bin}): {exc}",
+        )
+
+    if log_fh is not None:
+        log_fh.close()
+
+    try:
+        rc = proc.wait(timeout=0.8)
+    except subprocess.TimeoutExpired:
+        return TaskResult(
+            name=f"pymol:{s_path.name}",
+            returncode=0,
+            stdout=f"PyMOL launched ({pymol_bin})",
+        )
+
+    log_text = ""
+    if log_path.is_file():
+        try:
+            log_text = log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+    if rc != 0:
+        lines = [ln.strip() for ln in log_text.splitlines() if ln.strip()]
+        tail = lines[-1] if lines else "no output"
+        return TaskResult(
+            name=f"pymol:{s_path.name}",
+            returncode=rc,
+            stderr=log_text,
+            error=f"PyMOL exited with code {rc}: {tail}",
+        )
+    return TaskResult(name=f"pymol:{s_path.name}", returncode=0, stdout=log_text or f"PyMOL finished ({pymol_bin})")

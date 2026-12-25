@@ -32,6 +32,7 @@ from carbondock.chemistry.receptor_prep import prepare_receptor
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.citations import export_citations_txt
 from carbondock.core.config import CarbonDockConfig
+from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan, install_component
 from carbondock.core.models import LigandItem, LigandStatus, PoseResult, Project, Receptor
 from carbondock.core.paths import KNOWN_TOOLS, ToolRegistry, check_python_dependencies, has_python_vina
 from carbondock.core.project_io import load_project
@@ -404,14 +405,40 @@ def _cmd_detect_pockets(receptor_pdb: Path, ligand: Path | None, backend: str, t
         )
         box = p.recommended_box_size or p.dimensions
         res_str = ", ".join(p.residues[:6]) + (" ..." if len(p.residues) > 6 else "")
+        agree_str = f"  agree={p.agreement_count}/{p.agreement_total}" if p.agreement_total >= 2 else ""
         print(
-            f"  #{p.rank:<2d} {p.pocket_id:<8s} [{p.backend}] "
+            f"  #{p.rank:<2d} {p.pocket_id:<14s} [{p.backend}]{agree_str} "
             f"vol={p.volume:7.1f} A^3  center=({p.center[0]:.2f}, {p.center[1]:.2f}, {p.center[2]:.2f})  "
             f"box=({box[0]:.1f}, {box[1]:.1f}, {box[2]:.1f}){fit}"
         )
         if res_str:
             print(f"      residues: {res_str}")
     return 0
+
+
+def _cmd_install_tool(name: str, *, dry_run: bool = False) -> int:
+    plan = build_install_plan(name)
+    print(f"Component  : {plan.display_name}")
+    print(f"Method     : {plan.method}")
+    print(f"Supported  : {plan.supported}")
+    if plan.download_url:
+        print(f"Source URL : {plan.download_url}")
+    if plan.command:
+        print(f"Command    : {' '.join(plan.command)}")
+    if plan.target_path:
+        print(f"Target     : {plan.target_path}")
+    if plan.notes:
+        print(f"Notes      : {plan.notes}")
+    if dry_run:
+        return 0 if plan.supported else 1
+    cfg = CarbonDockConfig.load()
+    reg = ToolRegistry.from_config(cfg)
+    res = install_component(name, config=cfg, tools=reg, on_output=print)
+    if res.ok:
+        print(f"[OK] {res.message}")
+        return 0
+    print(f"[FAIL] {res.error}", file=sys.stderr)
+    return 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -439,9 +466,9 @@ def build_parser() -> argparse.ArgumentParser:
     dpock.add_argument("--ligand", type=Path, default=None, help="Optional ligand file to score pocket fit")
     dpock.add_argument(
         "--backend",
-        choices=["auto", "pykvfinder", "fpocket", "builtin"],
+        choices=["auto", "consensus", "pykvfinder", "fpocket", "p2rank", "builtin"],
         default="auto",
-        help="Pocket detection backend (default: auto)",
+        help="Pocket detection backend (default: auto; consensus uses pyKVFinder + fpocket only)",
     )
     dpock.add_argument("--top", type=int, default=5, help="Maximum number of ranked pockets to show (default: 5)")
 
@@ -489,6 +516,10 @@ def build_parser() -> argparse.ArgumentParser:
     run_p = sub.add_parser("run", help="Run a headless JSON batch docking + PLIP workflow")
     run_p.add_argument("workflow_json", type=Path, help="Path to workflow JSON spec")
     run_p.add_argument("--prep-only", action="store_true", help="Only prepare inputs and boxes")
+
+    inst_p = sub.add_parser("install-tool", help="Install an optional engine, Python package, or plugin")
+    inst_p.add_argument("name", help=f"Component name ({', '.join(INSTALLABLE_KEYS)})")
+    inst_p.add_argument("--dry-run", action="store_true", help="Show install plan without downloading or installing")
 
     return parser
 
@@ -539,6 +570,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_report(args.project_json, out_html=args.out)
     if args.command == "run":
         return _cmd_run(args.workflow_json, prep_only=args.prep_only)
+    if args.command == "install-tool":
+        return _cmd_install_tool(args.name, dry_run=args.dry_run)
     parser.print_help()
     return 0
 

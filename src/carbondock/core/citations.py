@@ -147,6 +147,83 @@ CITATIONS: dict[str, CitationEntry] = {
         ),
         url="https://doi.org/10.1186/1471-2105-10-168",
     ),
+    "p2rank": CitationEntry(
+        key="p2rank",
+        name="P2Rank",
+        short_ref="Krivak & Hoksza (2018)",
+        citation=(
+            "Krivak R, Hoksza D. "
+            "P2Rank: machine learning based tool for rapid and accurate prediction of ligand binding sites from protein structure. "
+            "J Cheminform 10, 39 (2018)."
+        ),
+        url="https://doi.org/10.1186/s13321-018-0285-8",
+    ),
+    "gemmi": CitationEntry(
+        key="gemmi",
+        name="Gemmi",
+        short_ref="Wojdyr (2022)",
+        citation=(
+            "Wojdyr M. "
+            "GEMMI: A library for structural biology. "
+            "J Open Source Softw 7(73), 4200 (2022)."
+        ),
+        url="https://doi.org/10.21105/joss.04200",
+    ),
+    "alphafold": CitationEntry(
+        key="alphafold",
+        name="AlphaFold Protein Structure Database",
+        short_ref="Varadi et al. (2024)",
+        citation=(
+            "Varadi M, Bertoni D, Magana P, Paramval U, Pidruchna I, Radhakrishnan M, et al. "
+            "AlphaFold Protein Structure Database in 2024: providing structure coverage for over 214 million protein sequences. "
+            "Nucleic Acids Res 52(D1), D368-D375 (2024)."
+        ),
+        url="https://doi.org/10.1093/nar/gkad1011",
+    ),
+    "posebusters": CitationEntry(
+        key="posebusters",
+        name="PoseBusters",
+        short_ref="Buttenschoen et al. (2024)",
+        citation=(
+            "Buttenschoen M, Morris GM, Deane CM. "
+            "PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences. "
+            "Chem Sci 15, 3130-3139 (2024)."
+        ),
+        url="https://doi.org/10.1039/D3SC04185A",
+    ),
+    "spyrmsd": CitationEntry(
+        key="spyrmsd",
+        name="spyrmsd",
+        short_ref="Meli & Biggin (2020)",
+        citation=(
+            "Meli R, Biggin PC. "
+            "spyrmsd: symmetry-corrected RMSD calculations in Python. "
+            "J Cheminform 12, 49 (2020)."
+        ),
+        url="https://doi.org/10.1186/s13321-020-00455-2",
+    ),
+    "dimorphite_dl": CitationEntry(
+        key="dimorphite_dl",
+        name="Dimorphite-DL",
+        short_ref="Ropp et al. (2019)",
+        citation=(
+            "Ropp PJ, Kaminsky JC, Yablonski S, Durrant JD. "
+            "Dimorphite-DL: an open-source program for enumerating the ionization states of drug-like small molecules. "
+            "J Cheminform 11, 14 (2019)."
+        ),
+        url="https://doi.org/10.1186/s13321-019-0336-9",
+    ),
+    "admet_ai": CitationEntry(
+        key="admet_ai",
+        name="ADMET-AI",
+        short_ref="Swanson et al. (2024)",
+        citation=(
+            "Swanson K, Walther P, Leitz J, Mukherjee S, Wu JC, Shivnaraine RV, Zou J. "
+            "ADMET-AI: a machine learning ADMET platform for evaluation of large-scale chemical libraries. "
+            "Bioinformatics 40(7), btae416 (2024)."
+        ),
+        url="https://doi.org/10.1093/bioinformatics/btae416",
+    ),
     "rdkit": CitationEntry(
         key="rdkit",
         name="RDKit",
@@ -201,6 +278,17 @@ CITATIONS: dict[str, CitationEntry] = {
         ),
         url="https://doi.org/10.1038/s41586-020-2649-2",
     ),
+    "scipy": CitationEntry(
+        key="scipy",
+        name="SciPy",
+        short_ref="Virtanen et al. (2020)",
+        citation=(
+            "Virtanen P, Gommers R, Oliphant TE, Haberland M, Reddy T, Cournapeau D, et al. "
+            "SciPy 1.0: fundamental algorithms for scientific computing in Python. "
+            "Nature Methods 17, 261-272 (2020)."
+        ),
+        url="https://doi.org/10.1038/s41592-019-0686-2",
+    ),
     "pandas": CitationEntry(
         key="pandas",
         name="pandas",
@@ -240,6 +328,9 @@ _ALIASES: dict[str, str] = {
     "biopython": "biopython",
     "pyside6": "pyside6",
     "pdb2pqr30": "pdb2pqr",
+    "prank": "p2rank",
+    "dimorphite-dl": "dimorphite_dl",
+    "admet-ai": "admet_ai",
 }
 
 _PROGRAM_TO_KEYS: dict[DockingProgram, tuple[str, ...]] = {
@@ -263,10 +354,18 @@ _DISPLAY_ORDER: tuple[str, ...] = (
     "obabel",
     "pykvfinder",
     "fpocket",
+    "p2rank",
+    "posebusters",
+    "spyrmsd",
+    "dimorphite_dl",
+    "admet_ai",
+    "gemmi",
+    "alphafold",
     "plip",
     "pymol",
     "biopython",
     "numpy",
+    "scipy",
     "pandas",
     "lxml",
     "xlsxwriter",

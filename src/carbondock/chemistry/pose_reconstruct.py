@@ -257,18 +257,22 @@ def reconstruct_pose_with_bond_orders(
     (handling arbitrary atom reordering across Vina, Smina, GNINA, AD4, and Open Babel).
     """
     try:
-        from rdkit import Chem
+        from rdkit import Chem, RDLogger
     except ImportError:
         return None, False
 
-    mol = _try_meeko_reconstruct(raw_pdbqt_block)
+    RDLogger.DisableLog("rdApp.warning")
+    try:
+        mol = _try_meeko_reconstruct(raw_pdbqt_block)
 
-    if mol is None and template_sdf is not None:
-        t_path = Path(template_sdf)
-        if t_path.is_file():
-            tmpl = Chem.MolFromMolFile(str(t_path), removeHs=False)
-            if tmpl is not None:
-                mol = _map_pose_onto_template_mol(pose_atoms, tmpl)
+        if mol is None and template_sdf is not None:
+            t_path = Path(template_sdf)
+            if t_path.is_file():
+                tmpl = Chem.MolFromMolFile(str(t_path), removeHs=False)
+                if tmpl is not None:
+                    mol = _map_pose_onto_template_mol(pose_atoms, tmpl)
+    finally:
+        RDLogger.EnableLog("rdApp.warning")
 
     if mol is None:
         return None, False

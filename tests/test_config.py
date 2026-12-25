@@ -36,11 +36,11 @@ class TestConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             loaded = CarbonDockConfig.load(Path(tmp) / "nonexistent.json")
             self.assertEqual(loaded.pdb2pqr.forcefield, "AMBER")
-            self.assertEqual(loaded.vina.exhaustiveness, 32)
+            self.assertEqual(loaded.vina.exhaustiveness, 8)
             self.assertEqual(loaded.vina.seed, 42)
             self.assertEqual(loaded.ad4.ga_run, 10)
             self.assertTrue(loaded.protonation.enabled)
-            self.assertEqual(loaded.protonation.program, "obabel")
+            self.assertEqual(loaded.protonation.program, "auto")
 
     def test_default_config_path_is_path(self) -> None:
         path = get_default_config_path()

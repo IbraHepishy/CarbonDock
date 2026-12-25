@@ -133,13 +133,18 @@ def compute_heavy_atom_rmsd(reference_path: Path | str, pose_path: Path | str) -
     pose_mol = _load_rdkit_heavy(pose_p)
     if ref_mol is not None and pose_mol is not None:
         try:
+            from rdkit import RDLogger
             from rdkit.Chem import AllChem, rdMolAlign
 
+            RDLogger.DisableLog("rdApp.warning")
             try:
-                return float(rdMolAlign.CalcRMS(ref_mol, pose_mol))
-            except Exception:  # noqa: BLE001
-                assigned = AllChem.AssignBondOrdersFromTemplate(ref_mol, pose_mol)
-                return float(rdMolAlign.CalcRMS(ref_mol, assigned))
+                try:
+                    return float(rdMolAlign.CalcRMS(ref_mol, pose_mol))
+                except Exception:  # noqa: BLE001
+                    assigned = AllChem.AssignBondOrdersFromTemplate(ref_mol, pose_mol)
+                    return float(rdMolAlign.CalcRMS(ref_mol, assigned))
+            finally:
+                RDLogger.EnableLog("rdApp.warning")
         except Exception:  # noqa: BLE001
             pass
 

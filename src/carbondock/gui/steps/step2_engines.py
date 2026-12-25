@@ -337,35 +337,45 @@ class EnginesStepWidget(QWidget):
 
     def refresh_availability(self, tools: ToolRegistry) -> None:
         self._tools = tools
-        avail_map: dict[DockingProgram, tuple[bool, str]] = {
+        vina_exe = tools.find_executable("vina")
+        vina_api = has_python_vina()
+        smina_exe = tools.find_executable("smina")
+        gnina_exe = tools.find_executable("gnina")
+        ad4_exe = tools.find_executable("autodock4")
+        autogrid_exe = tools.find_executable("autogrid4")
+        ad4zn_dat = tools.resolve_tool("AD4Zn.dat")
+
+        def _status(checks: list[tuple[str, object]], fallback_label: str = "Ready") -> tuple[bool, str, str]:
+            found = [name for name, val in checks if val]
+            missing = [name for name, val in checks if not val]
+            if not missing:
+                return True, fallback_label, f"Found: {', '.join(found)}"
+            if found and len(missing) == 1:
+                label = f"Missing {missing[0]}"
+            else:
+                label = "Configure"
+            tip = f"Found: {', '.join(found) or 'none'} | Missing: {', '.join(missing)} — click to open Environment tab"
+            return False, label, tip
+
+        avail_map: dict[DockingProgram, tuple[bool, str, str]] = {
             DockingProgram.VINA: (
-                tools.find_executable("vina") is not None or has_python_vina(),
-                "Ready" if tools.find_executable("vina") is not None else ("Python API" if has_python_vina() else "Configure"),
+                (True, "Ready", f"Found: {vina_exe}")
+                if vina_exe is not None
+                else (
+                    (True, "Python API", "Using in-process vina Python package")
+                    if vina_api
+                    else (False, "Configure", "Missing: vina executable and Python API — click to open Environment tab")
+                )
             ),
-            DockingProgram.SMINA: (
-                tools.find_executable("smina") is not None,
-                "Ready" if tools.find_executable("smina") is not None else "Configure",
-            ),
-            DockingProgram.GNINA: (
-                tools.find_executable("gnina") is not None,
-                "Ready" if tools.find_executable("gnina") is not None else "Configure",
-            ),
-            DockingProgram.AD4: (
-                tools.find_executable("autodock4") is not None and tools.find_executable("autogrid4") is not None,
-                "Ready" if (tools.find_executable("autodock4") and tools.find_executable("autogrid4")) else "Configure",
-            ),
-            DockingProgram.AD4ZN: (
-                tools.find_executable("autodock4") is not None
-                and tools.find_executable("autogrid4") is not None
-                and tools.find_executable("AD4Zn.dat") is not None,
-                "Ready"
-                if (tools.find_executable("autodock4") and tools.find_executable("autogrid4") and tools.find_executable("AD4Zn.dat"))
-                else "Configure",
-            ),
+            DockingProgram.SMINA: _status([("smina", smina_exe)]),
+            DockingProgram.GNINA: _status([("gnina", gnina_exe)]),
+            DockingProgram.AD4: _status([("autodock4", ad4_exe), ("autogrid4", autogrid_exe)]),
+            DockingProgram.AD4ZN: _status([("autodock4", ad4_exe), ("autogrid4", autogrid_exe), ("AD4Zn.dat", ad4zn_dat)]),
         }
-        for prog, (ok, text) in avail_map.items():
+        for prog, (ok, text, tooltip) in avail_map.items():
             pill = self._pills[prog]
             pill.setText(text)
+            pill.setToolTip(tooltip)
             pill.setProperty("pill", "ready" if ok else "missing")
             repolish(pill)
 

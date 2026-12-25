@@ -163,11 +163,20 @@ class ProjectStepWidget(QWidget):
         self.settings_panel.save_as_default_requested.connect(self._save_as_default)
         self.settings_panel.reset_to_default_requested.connect(self._reset_to_default)
 
-        self.set_recent_projects(self._config.ui.recent_projects)
+        self.apply_config(self._config)
         self.apply_theme("light")
 
     def apply_config(self, cfg: CarbonDockConfig) -> None:
         self._config = cfg
+        self.default_ph_spin.setValue(cfg.project.default_ph)
+        self.rename_collision_cb.setChecked(cfg.project.rename_on_collision)
+        if self._project is None:
+            self.ph_spin.setValue(cfg.project.default_ph)
+            idx_m = self.mode_combo.findData(DockingMode(cfg.project.default_mode)) if cfg.project.default_mode in {m.value for m in DockingMode} else -1
+            if idx_m >= 0:
+                self.mode_combo.setCurrentIndex(idx_m)
+            if cfg.project.default_directory:
+                self.location_edit.setText(cfg.project.default_directory)
         self.set_recent_projects(cfg.ui.recent_projects)
 
     def apply_theme(self, theme_name: str) -> None:
@@ -272,6 +281,10 @@ class ProjectStepWidget(QWidget):
         self.project_created.emit(proj)
 
     def _save_as_default(self) -> None:
+        self._config.project.default_ph = self.default_ph_spin.value()
+        self._config.project.default_mode = self.current_mode().value
+        self._config.project.rename_on_collision = self.rename_collision_cb.isChecked()
+        self._config.project.default_directory = self.location_edit.text().strip()
         if self._project is not None:
             self._project.step_settings["step1"] = {
                 "default_ph": self.default_ph_spin.value(),
@@ -279,12 +292,12 @@ class ProjectStepWidget(QWidget):
             }
         self._config.save()
         self.config_default_saved.emit(self._config)
-        self.log_message.emit("info", "Saved Step 1 defaults.")
+        self.log_message.emit("info", "Saved Step 1 defaults to config.json.")
 
     def _reset_to_default(self) -> None:
-        self.default_ph_spin.setValue(7.4)
-        self.ph_spin.setValue(7.4)
-        self.rename_collision_cb.setChecked(True)
+        self.default_ph_spin.setValue(self._config.project.default_ph)
+        self.ph_spin.setValue(self._config.project.default_ph)
+        self.rename_collision_cb.setChecked(self._config.project.rename_on_collision)
 
     def reset(self) -> None:
         self._project = None

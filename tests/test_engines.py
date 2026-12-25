@@ -142,7 +142,7 @@ class TestEngines(unittest.TestCase):
             cmd_dock = eng.build_command(DockingJob(lig, rec, box, tdir), vina_exec="vina")
             self.assertIn("--center_x", cmd_dock)
             self.assertIn("--exhaustiveness", cmd_dock)
-            self.assertIn("32", cmd_dock)
+            self.assertIn("8", cmd_dock)
             self.assertIn("--seed", cmd_dock)
             self.assertIn("42", cmd_dock)
             self.assertNotIn("--log", cmd_dock)

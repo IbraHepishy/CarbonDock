@@ -26,13 +26,13 @@ if exist "%WHEEL_DIR%\.offline" (
     if defined CARBONDOCK_WHL (
         %PIP_CMD% install --no-index --find-links "%WHEEL_DIR%" --no-warn-script-location "%CARBONDOCK_WHL%"
     )
-    %PIP_CMD% install --no-index --find-links "%WHEEL_DIR%" --no-warn-script-location "meeko>=0.5" "pdb2pqr>=3.6" "pyKVFinder>=0.6" "plip>=2.3.0"
+    %PIP_CMD% install --no-index --find-links "%WHEEL_DIR%" --no-warn-script-location "meeko>=0.5" "dimorphite-dl>=1.3" "pdb2pqr>=3.6" "pyKVFinder>=0.6" "plip>=2.3.0"
 ) else (
     echo Installing CarbonDock wheel and pip dependencies...
     if defined CARBONDOCK_WHL (
         %PIP_CMD% install --no-deps --no-warn-script-location "%CARBONDOCK_WHL%"
     )
-    %PIP_CMD% install --no-warn-script-location "meeko>=0.5" "pdb2pqr>=3.6" "pyKVFinder>=0.6" "plip>=2.3.0"
+    %PIP_CMD% install --no-warn-script-location "meeko>=0.5" "dimorphite-dl>=1.3" "pdb2pqr>=3.6" "pyKVFinder>=0.6" "plip>=2.3.0"
 )
 
 if exist "%WHEEL_ZIP%" del /Q "%WHEEL_ZIP%"

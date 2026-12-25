@@ -298,11 +298,13 @@ def _parse_pqr_line(line: str) -> AtomRecord | None:
 
 
 class StructureInfo:
-    """Parse and inspect PDB / PDBQT files without MolKit."""
+    """Parse and inspect PDB, PDBQT, and mmCIF (.cif/.mmcif via Gemmi) files without MolKit."""
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
-        self.is_pdbqt = self.path.suffix.lower() == ".pdbqt"
+        suffix = self.path.suffix.lower()
+        self.is_pdbqt = suffix == ".pdbqt"
+        self.is_mmcif = suffix in {".cif", ".mmcif"}
         self.atoms: list[AtomRecord] = []
         self.chains: list[str] = []
         self.protein_residues: list[tuple[str, str, str]] = []
@@ -313,6 +315,170 @@ class StructureInfo:
         self._residue_atoms: dict[tuple[str, str, str], list[AtomRecord]] = {}
         self._load()
 
+    def _register_atom(
+        self,
+        atom: AtomRecord,
+        seen_chains: set[str],
+        seen_prot: set[tuple[str, str, str]],
+        seen_het: set[tuple[str, str, str]],
+        seen_zn: set[tuple[str, str, str]],
+        seen_metals: set[tuple[str, str, str]],
+        seen_waters: set[tuple[str, str, str]],
+    ) -> None:
+        self.atoms.append(atom)
+        key = atom.residue_key
+        self._residue_atoms.setdefault(key, []).append(atom)
+
+        if atom.chain not in seen_chains:
+            seen_chains.add(atom.chain)
+            self.chains.append(atom.chain)
+
+        res_upper = atom.res_name.upper()
+        if res_upper in WATER_RESIDUES:
+            if key not in seen_waters:
+                seen_waters.add(key)
+                self.water_residues.append(key)
+            return
+
+        if res_upper == "ZN":
+            if key not in seen_zn:
+                seen_zn.add(key)
+                chg = atom.charge if atom.charge is not None else 0.0
+                self.zn_atoms.append((atom.chain, f"{atom.res_name}{atom.res_seq}", chg))
+        elif res_upper in DETECTABLE_METALS:
+            if key not in seen_metals:
+                seen_metals.add(key)
+                chg = atom.charge if atom.charge is not None else 0.0
+                self.metals.append((atom.chain, f"{atom.res_name}{atom.res_seq}", chg))
+        elif atom.record == "HETATM":
+            if key not in seen_het:
+                seen_het.add(key)
+                self.het_residues.append((atom.chain, f"{atom.res_name}{atom.res_seq}"))
+        elif res_upper in STANDARD_AA:
+            if key not in seen_prot:
+                seen_prot.add(key)
+                self.protein_residues.append(key)
+
+    def _iter_mmcif_atoms(self) -> list[AtomRecord]:
+        # 1. Preferred: Gemmi (fast, full biological/mmCIF fidelity)
+        try:
+            import gemmi  # type: ignore[import-not-found]
+
+            st = gemmi.read_structure(str(self.path))
+            atoms: list[AtomRecord] = []
+            serial = 0
+            if len(st) > 0:
+                model = st[0]
+                for chain in model:
+                    ch_name = str(chain.name or "").strip()[:1]
+                    for res in chain:
+                        rname = str(res.name or "").strip()[:3]
+                        rseq = str(res.seqid.num)
+                        icode = str(res.seqid.icode or "").strip()[:1]
+                        is_het = (rname.upper() not in STANDARD_AA)
+                        rec_type = "HETATM" if is_het else "ATOM"
+                        for atom in res:
+                            serial += 1
+                            elem = str(atom.element.name or "").strip()
+                            alt = "" if atom.altloc in ("\x00", " ", "") else str(atom.altloc)
+                            atoms.append(
+                                AtomRecord(
+                                    record=rec_type,
+                                    serial=serial,
+                                    name=str(atom.name),
+                                    alt_loc=alt,
+                                    res_name=rname,
+                                    chain=ch_name,
+                                    res_seq=rseq,
+                                    icode=icode,
+                                    x=float(atom.pos.x),
+                                    y=float(atom.pos.y),
+                                    z=float(atom.pos.z),
+                                    occupancy=float(atom.occ),
+                                    b_factor=float(atom.b_iso),
+                                    element=elem or _infer_element("", str(atom.name), False, rname),
+                                )
+                            )
+            if atoms:
+                return atoms
+        except Exception:  # noqa: BLE001
+            pass
+
+        # 2. Fallback: minimal pure-Python _atom_site mmCIF loop parser
+        atoms = []
+        cols: list[str] = []
+        in_atom_site = False
+        serial = 0
+        text = self.path.read_text(encoding="utf-8", errors="replace")
+        for raw in text.splitlines():
+            s = raw.strip()
+            if not s or s.startswith("#"):
+                if in_atom_site and cols and not s:
+                    in_atom_site = False
+                continue
+            if s.startswith("loop_"):
+                cols = []
+                in_atom_site = False
+                continue
+            if s.startswith("_atom_site."):
+                cols.append(s.split(".", 1)[1].split()[0])
+                in_atom_site = True
+                continue
+            if in_atom_site and s.startswith("_"):
+                in_atom_site = False
+                continue
+            if in_atom_site and cols:
+                parts = s.split()
+                if len(parts) < len(cols):
+                    continue
+                row = dict(zip(cols, parts))
+                rec_type = row.get("group_PDB", "ATOM").upper()
+                if rec_type not in {"ATOM", "HETATM"}:
+                    continue
+                try:
+                    x = float(row["Cartn_x"])
+                    y = float(row["Cartn_y"])
+                    z = float(row["Cartn_z"])
+                except (KeyError, ValueError):
+                    continue
+                serial += 1
+                aname = row.get("auth_atom_id") or row.get("label_atom_id") or "C"
+                rname = (row.get("auth_comp_id") or row.get("label_comp_id") or "UNK")[:3]
+                ch = (row.get("auth_asym_id") or row.get("label_asym_id") or "A")[:1]
+                rseq = row.get("auth_seq_id") or row.get("label_seq_id") or "1"
+                alt_raw = row.get("label_alt_id", ".")
+                alt = "" if alt_raw in {".", "?", ""} else alt_raw[:1]
+                elem_raw = row.get("type_symbol", "")
+                occ_raw = row.get("occupancy", "1.0")
+                bfac_raw = row.get("B_iso_or_equiv", "0.0")
+                try:
+                    occ = float(occ_raw) if occ_raw not in {".", "?"} else 1.0
+                except ValueError:
+                    occ = 1.0
+                try:
+                    bfac = float(bfac_raw) if bfac_raw not in {".", "?"} else 0.0
+                except ValueError:
+                    bfac = 0.0
+                atoms.append(
+                    AtomRecord(
+                        record=rec_type,
+                        serial=serial,
+                        name=aname,
+                        alt_loc=alt,
+                        res_name=rname,
+                        chain=ch,
+                        res_seq=rseq,
+                        icode="",
+                        x=x,
+                        y=y,
+                        z=z,
+                        occupancy=occ,
+                        b_factor=bfac,
+                        element=_infer_element(elem_raw, aname, False, rname),
+                    )
+                )
+        return atoms
+
     def _load(self) -> None:
         seen_chains: set[str] = set()
         seen_prot: set[tuple[str, str, str]] = set()
@@ -321,44 +487,17 @@ class StructureInfo:
         seen_metals: set[tuple[str, str, str]] = set()
         seen_waters: set[tuple[str, str, str]] = set()
 
+        if self.is_mmcif:
+            for atom in self._iter_mmcif_atoms():
+                self._register_atom(atom, seen_chains, seen_prot, seen_het, seen_zn, seen_metals, seen_waters)
+            return
+
         text = self.path.read_text(encoding="utf-8", errors="replace")
         for raw_line in text.splitlines():
             atom = _parse_pdb_line(raw_line, is_pdbqt=self.is_pdbqt)
             if atom is None:
                 continue
-            self.atoms.append(atom)
-            key = atom.residue_key
-            self._residue_atoms.setdefault(key, []).append(atom)
-
-            if atom.chain not in seen_chains:
-                seen_chains.add(atom.chain)
-                self.chains.append(atom.chain)
-
-            res_upper = atom.res_name.upper()
-            if res_upper in WATER_RESIDUES:
-                if key not in seen_waters:
-                    seen_waters.add(key)
-                    self.water_residues.append(key)
-                continue
-
-            if res_upper == "ZN":
-                if key not in seen_zn:
-                    seen_zn.add(key)
-                    chg = atom.charge if atom.charge is not None else 0.0
-                    self.zn_atoms.append((atom.chain, f"{atom.res_name}{atom.res_seq}", chg))
-            elif res_upper in DETECTABLE_METALS:
-                if key not in seen_metals:
-                    seen_metals.add(key)
-                    chg = atom.charge if atom.charge is not None else 0.0
-                    self.metals.append((atom.chain, f"{atom.res_name}{atom.res_seq}", chg))
-            elif atom.record == "HETATM":
-                if key not in seen_het:
-                    seen_het.add(key)
-                    self.het_residues.append((atom.chain, f"{atom.res_name}{atom.res_seq}"))
-            elif res_upper in STANDARD_AA:
-                if key not in seen_prot:
-                    seen_prot.add(key)
-                    self.protein_residues.append(key)
+            self._register_atom(atom, seen_chains, seen_prot, seen_het, seen_zn, seen_metals, seen_waters)
 
     def heavy_atom_count(self) -> int:
         return sum(1 for atom in self.atoms if not atom.is_hydrogen)
@@ -598,6 +737,36 @@ class StructureInfo:
             "ligands": ligands,
         }
 
+    def is_alphafold_model(self) -> bool:
+        """Heuristically identify AlphaFold DB predicted models."""
+        if self.path.name.upper().startswith("AF-"):
+            return True
+        try:
+            head = self.path.read_text(encoding="utf-8", errors="replace")[:4000].upper()
+        except Exception:  # noqa: BLE001
+            return False
+        return "ALPHAFOLD" in head
+
+    def mean_plddt(
+        self,
+        selected_chains: list[str] | None = None,
+        residue_keys: set[tuple[str, str, str]] | None = None,
+    ) -> float | None:
+        """Return mean CA B-factor (pLDDT on AlphaFold models) across selected chains or residues."""
+        chain_filter = set(selected_chains) if selected_chains else None
+        vals: list[float] = []
+        for key in self.protein_residues:
+            if chain_filter is not None and key[0] not in chain_filter:
+                continue
+            if residue_keys is not None and key not in residue_keys:
+                continue
+            ca = next((a for a in self._residue_atoms.get(key, []) if a.name.strip().upper() == "CA"), None)
+            if ca is not None:
+                vals.append(float(ca.b_factor))
+        if not vals:
+            return None
+        return round(sum(vals) / len(vals), 2)
+
     def inspect_health(self, selected_chains: list[str] | None = None) -> ReceptorHealthReport:
         """Detect altlocs, missing backbone atoms, and chain breaks prior to preparation."""
         chain_filter = set(selected_chains) if selected_chains else None
@@ -656,6 +825,23 @@ class StructureInfo:
             preview = ", ".join(missing_backbone[:5])
             suffix = f" (+{len(missing_backbone) - 5} more)" if len(missing_backbone) > 5 else ""
             warnings.append(f"{len(missing_backbone)} residue(s) missing backbone atoms: {preview}{suffix}")
+
+        if self.is_alphafold_model():
+            avg_plddt = self.mean_plddt(selected_chains)
+            ca_vals: list[float] = []
+            for key in self.protein_residues:
+                if chain_filter is not None and key[0] not in chain_filter:
+                    continue
+                ca = next((a for a in self._residue_atoms.get(key, []) if a.name.strip().upper() == "CA"), None)
+                if ca is not None:
+                    ca_vals.append(float(ca.b_factor))
+            low_70 = sum(1 for v in ca_vals if v < 70.0)
+            low_50 = sum(1 for v in ca_vals if v < 50.0)
+            if avg_plddt is not None and (avg_plddt < 70.0 or (ca_vals and low_50 / len(ca_vals) > 0.10)):
+                warnings.append(
+                    f"AlphaFold model low confidence: mean pLDDT={avg_plddt:.1f} "
+                    f"({low_70} res < 70, {low_50} res < 50) — inspect binding-site reliability."
+                )
 
         return ReceptorHealthReport(
             altloc_residues=altloc_residues,

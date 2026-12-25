@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import deque
+import csv
 from dataclasses import dataclass, field
 import importlib.util
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -42,6 +44,9 @@ class PocketInfo:
     ligand_fit_score: float | None = None
     ligand_fit_status: str = ""
     recommended_box_size: tuple[float, float, float] | None = None
+    agreement_count: int = 1
+    agreement_total: int = 1
+    source_backends: list[str] = field(default_factory=list)
 
 
 def has_pykvfinder() -> bool:
@@ -111,8 +116,13 @@ def _coords_stats(coords: list[tuple[float, float, float]], pad: float = 1.0) ->
 
 
 _PYKVFINDER_SUBPROCESS_SCRIPT = r"""
-import json, math, sys
+import json, logging, math, sys
 import pyKVFinder
+
+class _KVFDictFilter(logging.Filter):
+    def filter(self, record):
+        msg = record.getMessage()
+        return ("not found in dictionary" not in msg) and ("Using generic atom" not in msg)
 
 pdb_path = sys.argv[1]
 step = float(sys.argv[2])
@@ -121,16 +131,22 @@ probe_out = float(sys.argv[4])
 volume_cutoff = float(sys.argv[5])
 max_pockets = int(sys.argv[6])
 
-results = pyKVFinder.run_workflow(
-    pdb_path,
-    step=step,
-    probe_in=probe_in,
-    probe_out=probe_out,
-    volume_cutoff=volume_cutoff,
-    include_depth=True,
-    include_hydropathy=True,
-    nthreads=1,
-)
+_flt = _KVFDictFilter()
+_root_log = logging.getLogger()
+_root_log.addFilter(_flt)
+try:
+    results = pyKVFinder.run_workflow(
+        pdb_path,
+        step=step,
+        probe_in=probe_in,
+        probe_out=probe_out,
+        volume_cutoff=volume_cutoff,
+        include_depth=True,
+        include_hydropathy=True,
+        nthreads=1,
+    )
+finally:
+    _root_log.removeFilter(_flt)
 volumes = dict(getattr(results, "volume", {}) or {}) if results is not None else {}
 if not volumes:
     print("[]")
@@ -226,6 +242,31 @@ print(json.dumps(out[:max_pockets]))
 """
 
 
+class _PyKVFinderDictNoiseFilter(logging.Filter):
+    """Suppress noisy pyKVFinder root WARNING spam for hydrogens/OXT missing in its vdW table."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        return ("not found in dictionary" not in msg) and ("Using generic atom" not in msg)
+
+
+def _write_heavy_atom_pdb_for_pykvfinder(src: Path, out_pdb: Path) -> Path:
+    """Write a heavy-atom-only PDB (no H or OXT) for pyKVFinder's united-atom vdW dictionary."""
+    info = StructureInfo(src)
+    lines: list[str] = []
+    for atom in info.atoms:
+        if atom.is_hydrogen:
+            continue
+        if atom.name.strip().upper() == "OXT":
+            continue
+        lines.append(atom.format_pdb_line())
+    if not lines:
+        return src
+    lines.append("END\n")
+    out_pdb.write_text("".join(lines), encoding="utf-8")
+    return out_pdb
+
+
 def _is_mocked_pykvfinder() -> bool:
     mod = sys.modules.get("pyKVFinder")
     if mod is None:
@@ -305,14 +346,13 @@ def detect_pockets_pykvfinder(
 ) -> list[PocketInfo]:
     """Detect and characterize cavities using ``pyKVFinder.run_workflow``."""
     src = Path(pdb_path)
-    if sys.platform == "darwin" and not _is_mocked_pykvfinder():
-        if src.suffix.lower() == ".pdbqt":
-            info = StructureInfo(src)
+    is_mock = _is_mocked_pykvfinder()
+    if sys.platform == "darwin" and not is_mock:
+        if src.is_file():
             with tempfile.TemporaryDirectory(prefix="carbondock_kvf_") as tmp:
-                tmp_pdb = Path(tmp) / f"{src.stem}.pdb"
-                tmp_pdb.write_text("".join(a.format_pdb_line() for a in info.atoms) + "END\n", encoding="utf-8")
+                clean_pdb = _write_heavy_atom_pdb_for_pykvfinder(src, Path(tmp) / f"{src.stem}_heavy.pdb")
                 return _run_pykvfinder_in_subprocess(
-                    tmp_pdb,
+                    clean_pdb,
                     step=step,
                     probe_in=probe_in,
                     probe_out=probe_out,
@@ -331,14 +371,40 @@ def detect_pockets_pykvfinder(
     import pyKVFinder  # type: ignore[import-not-found]
 
     src = Path(pdb_path)
-    if src.suffix.lower() == ".pdbqt":
-        info = StructureInfo(src)
-        with tempfile.TemporaryDirectory(prefix="carbondock_kvf_") as tmp:
-            tmp_pdb = Path(tmp) / f"{src.stem}.pdb"
-            pdb_lines = [a.format_pdb_line() for a in info.atoms] + ["END\n"]
-            tmp_pdb.write_text("".join(pdb_lines), encoding="utf-8")
+    noise_filter = _PyKVFinderDictNoiseFilter()
+    root_logger = logging.getLogger()
+    root_logger.addFilter(noise_filter)
+    try:
+        if not is_mock and src.is_file():
+            with tempfile.TemporaryDirectory(prefix="carbondock_kvf_") as tmp:
+                clean_pdb = _write_heavy_atom_pdb_for_pykvfinder(src, Path(tmp) / f"{src.stem}_heavy.pdb")
+                results = pyKVFinder.run_workflow(
+                    str(clean_pdb),
+                    step=step,
+                    probe_in=probe_in,
+                    probe_out=probe_out,
+                    volume_cutoff=volume_cutoff,
+                    include_depth=True,
+                    include_hydropathy=True,
+                )
+        elif src.suffix.lower() == ".pdbqt" and src.is_file():
+            info = StructureInfo(src)
+            with tempfile.TemporaryDirectory(prefix="carbondock_kvf_") as tmp:
+                tmp_pdb = Path(tmp) / f"{src.stem}.pdb"
+                pdb_lines = [a.format_pdb_line() for a in info.atoms] + ["END\n"]
+                tmp_pdb.write_text("".join(pdb_lines), encoding="utf-8")
+                results = pyKVFinder.run_workflow(
+                    str(tmp_pdb),
+                    step=step,
+                    probe_in=probe_in,
+                    probe_out=probe_out,
+                    volume_cutoff=volume_cutoff,
+                    include_depth=True,
+                    include_hydropathy=True,
+                )
+        else:
             results = pyKVFinder.run_workflow(
-                str(tmp_pdb),
+                str(src),
                 step=step,
                 probe_in=probe_in,
                 probe_out=probe_out,
@@ -346,16 +412,8 @@ def detect_pockets_pykvfinder(
                 include_depth=True,
                 include_hydropathy=True,
             )
-    else:
-        results = pyKVFinder.run_workflow(
-            str(src),
-            step=step,
-            probe_in=probe_in,
-            probe_out=probe_out,
-            volume_cutoff=volume_cutoff,
-            include_depth=True,
-            include_hydropathy=True,
-        )
+    finally:
+        root_logger.removeFilter(noise_filter)
     if results is None:
         return []
 
@@ -829,6 +887,7 @@ def rank_pockets_for_ligands(
             score_pocket_for_ligand(pocket, heavy_atoms=max_ha, radius_of_gyration=max_rg, aspect_ratio=aspect_ratio)
         pockets.sort(
             key=lambda p: (
+                p.agreement_count,
                 p.ligand_fit_score if p.ligand_fit_score is not None else 0.0,
                 p.druggability_score if p.druggability_score is not None else 0.0,
                 p.volume,
@@ -845,6 +904,7 @@ def rank_pockets_for_ligands(
             )
         pockets.sort(
             key=lambda p: (
+                p.agreement_count,
                 p.druggability_score if p.druggability_score is not None else 0.0,
                 p.volume,
             ),
@@ -856,6 +916,291 @@ def rank_pockets_for_ligands(
     return pockets
 
 
+def _residue_jaccard(res_a: Iterable[str], res_b: Iterable[str]) -> float:
+    sa = set(res_a)
+    sb = set(res_b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / float(len(sa | sb))
+
+
+def _centroid_dist(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+
+
+def merge_consensus_pockets(
+    kv_pockets: list[PocketInfo],
+    fp_pockets: list[PocketInfo],
+    *,
+    distance_cutoff: float = 6.0,
+    jaccard_cutoff: float = 0.25,
+    max_pockets: int = 10,
+) -> list[PocketInfo]:
+    """Merge pyKVFinder and fpocket cavities (ONLY these two detectors) taking the best of both.
+
+    Matched 2/2 pockets retain pyKVFinder geometry (volume, area, depth, hydropathy,
+    center/dimensions) plus fpocket's druggability_score and the union of lining residues.
+    """
+    candidates: list[tuple[float, float, int, int]] = []
+    for i, kv in enumerate(kv_pockets):
+        for j, fp in enumerate(fp_pockets):
+            dist = _centroid_dist(kv.center, fp.center)
+            jac = _residue_jaccard(kv.residues, fp.residues)
+            if dist <= distance_cutoff or jac >= jaccard_cutoff:
+                candidates.append((jac, -dist, i, j))
+    candidates.sort(reverse=True)
+
+    used_kv: set[int] = set()
+    used_fp: set[int] = set()
+    merged: list[PocketInfo] = []
+
+    for _jac, _neg_d, i, j in candidates:
+        if i in used_kv or j in used_fp:
+            continue
+        used_kv.add(i)
+        used_fp.add(j)
+        kv = kv_pockets[i]
+        fp = fp_pockets[j]
+        union_res: list[str] = []
+        seen: set[str] = set()
+        for r in (*kv.residues, *fp.residues):
+            if r not in seen:
+                seen.add(r)
+                union_res.append(r)
+        merged.append(
+            PocketInfo(
+                pocket_id=f"{kv.pocket_id}+{fp.pocket_id}",
+                rank=0,
+                backend="consensus (pyKVFinder+fpocket)",
+                center=kv.center,
+                dimensions=kv.dimensions,
+                volume=kv.volume,
+                area=kv.area,
+                avg_depth=kv.avg_depth,
+                max_depth=kv.max_depth,
+                hydropathy=kv.hydropathy,
+                druggability_score=fp.druggability_score,
+                residues=union_res,
+                agreement_count=2,
+                agreement_total=2,
+                source_backends=["pyKVFinder", "fpocket"],
+            )
+        )
+
+    for i, kv in enumerate(kv_pockets):
+        if i in used_kv:
+            continue
+        merged.append(
+            PocketInfo(
+                pocket_id=kv.pocket_id,
+                rank=0,
+                backend="pyKVFinder",
+                center=kv.center,
+                dimensions=kv.dimensions,
+                volume=kv.volume,
+                area=kv.area,
+                avg_depth=kv.avg_depth,
+                max_depth=kv.max_depth,
+                hydropathy=kv.hydropathy,
+                druggability_score=kv.druggability_score,
+                residues=list(kv.residues),
+                agreement_count=1,
+                agreement_total=2,
+                source_backends=["pyKVFinder"],
+            )
+        )
+
+    for j, fp in enumerate(fp_pockets):
+        if j in used_fp:
+            continue
+        merged.append(
+            PocketInfo(
+                pocket_id=fp.pocket_id,
+                rank=0,
+                backend="fpocket",
+                center=fp.center,
+                dimensions=fp.dimensions,
+                volume=fp.volume,
+                area=fp.area,
+                avg_depth=fp.avg_depth,
+                max_depth=fp.max_depth,
+                hydropathy=fp.hydropathy,
+                druggability_score=fp.druggability_score,
+                residues=list(fp.residues),
+                agreement_count=1,
+                agreement_total=2,
+                source_backends=["fpocket"],
+            )
+        )
+
+    merged.sort(
+        key=lambda p: (
+            p.agreement_count,
+            p.druggability_score if p.druggability_score is not None else 0.0,
+            p.volume,
+        ),
+        reverse=True,
+    )
+    for r, pk in enumerate(merged, start=1):
+        pk.rank = r
+    return merged[:max_pockets]
+
+
+def detect_pockets_consensus(
+    pdb_path: Path | str,
+    *,
+    tools: ToolRegistry | None = None,
+    cancel_event: threading.Event | None = None,
+    max_pockets: int = 10,
+) -> list[PocketInfo]:
+    """Run consensus pocket detection using ONLY pyKVFinder and fpocket (never P2Rank)."""
+    reg = tools or ToolRegistry()
+    kv_pockets: list[PocketInfo] | None = None
+    fp_pockets: list[PocketInfo] | None = None
+
+    if has_pykvfinder():
+        try:
+            kv_pockets = detect_pockets_pykvfinder(pdb_path, max_pockets=max_pockets)
+        except Exception:  # noqa: BLE001
+            kv_pockets = None
+
+    if reg.find_executable("fpocket") is not None:
+        try:
+            fp_pockets = detect_pockets_fpocket(pdb_path, tools=reg, cancel_event=cancel_event, max_pockets=max_pockets)
+        except Exception:  # noqa: BLE001
+            fp_pockets = None
+
+    if kv_pockets and fp_pockets:
+        return merge_consensus_pockets(kv_pockets, fp_pockets, max_pockets=max_pockets)
+    if kv_pockets:
+        for pk in kv_pockets:
+            pk.agreement_count = 1
+            pk.agreement_total = 1
+            pk.source_backends = ["pyKVFinder"]
+        return kv_pockets
+    if fp_pockets:
+        for pk in fp_pockets:
+            pk.agreement_count = 1
+            pk.agreement_total = 1
+            pk.source_backends = ["fpocket"]
+        return fp_pockets
+    return detect_pockets_builtin(pdb_path, max_pockets=max_pockets)
+
+
+def parse_p2rank_output(
+    predictions_csv: Path | str,
+    pdb_path: Path | str | None = None,
+    max_pockets: int = 10,
+) -> list[PocketInfo]:
+    """Parse standalone P2Rank ``*_predictions.csv`` output into ranked PocketInfo objects."""
+    csv_file = Path(predictions_csv)
+    if not csv_file.is_file():
+        return []
+
+    res_lookup: dict[tuple[str, str], str] = {}
+    info: StructureInfo | None = None
+    if pdb_path is not None and Path(pdb_path).is_file():
+        info = StructureInfo(pdb_path)
+        for ch, rn, rs in info.protein_residues:
+            res_lookup[(ch, rs)] = _format_residue_label(ch, rn, rs)
+
+    pockets: list[PocketInfo] = []
+    with open(csv_file, "r", encoding="utf-8", errors="replace", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            clean = {k.strip().lower(): (v.strip() if v is not None else "") for k, v in row.items() if k}
+            try:
+                cx = float(clean.get("center_x", "0"))
+                cy = float(clean.get("center_y", "0"))
+                cz = float(clean.get("center_z", "0"))
+            except ValueError:
+                continue
+            prob_raw = clean.get("probability") or clean.get("score") or ""
+            try:
+                drugg = float(prob_raw) if prob_raw else None
+            except ValueError:
+                drugg = None
+            try:
+                rank_val = int(clean.get("rank", len(pockets) + 1))
+            except ValueError:
+                rank_val = len(pockets) + 1
+            pid = clean.get("name") or f"pocket{rank_val}"
+
+            res_tokens = [t.strip() for t in clean.get("residue_ids", "").split() if t.strip()]
+            residues: list[str] = []
+            coords: list[tuple[float, float, float]] = []
+            for tok in res_tokens:
+                if "_" in tok:
+                    ch_part, seq_part = tok.split("_", 1)
+                    lbl = res_lookup.get((ch_part, seq_part), _format_residue_label(ch_part, "RES", seq_part))
+                    residues.append(lbl)
+                    if info is not None:
+                        parts = lbl.split(":")
+                        if len(parts) == 3:
+                            cq = "" if parts[0] == "_" else parts[0]
+                            coords.extend((a.x, a.y, a.z) for a in info._residue_atoms.get((cq, parts[1], parts[2]), []))
+                else:
+                    residues.append(tok)
+
+            if coords:
+                _c, dims = _coords_stats(coords, pad=2.0)
+            else:
+                dims = (20.0, 20.0, 20.0)
+            est_vol = round(max(120.0, dims[0] * dims[1] * dims[2] * 0.25), 1)
+            pockets.append(
+                PocketInfo(
+                    pocket_id=pid,
+                    rank=rank_val,
+                    backend="p2rank",
+                    center=(round(cx, 3), round(cy, 3), round(cz, 3)),
+                    dimensions=dims,
+                    volume=est_vol,
+                    druggability_score=drugg,
+                    residues=residues,
+                    agreement_count=1,
+                    agreement_total=1,
+                    source_backends=["p2rank"],
+                )
+            )
+    pockets.sort(key=lambda p: (p.rank, -(p.druggability_score or 0.0)))
+    return pockets[:max_pockets]
+
+
+def detect_pockets_p2rank(
+    pdb_path: Path | str,
+    tools: ToolRegistry | None = None,
+    cancel_event: threading.Event | None = None,
+    max_pockets: int = 10,
+) -> list[PocketInfo]:
+    """Run standalone P2Rank plugin (NOT used in consensus pocket detection)."""
+    reg = tools or ToolRegistry()
+    prank_bin = reg.resolve_tool("p2rank")
+    if prank_bin is None:
+        raise RuntimeError(
+            "P2Rank ('prank') plugin was not found. Browse to it or click Install... in the Environment tab."
+        )
+    if shutil.which("java") is None:
+        raise RuntimeError("P2Rank requires Java (JRE 11+) on PATH, which was not found.")
+
+    src = Path(pdb_path)
+    with tempfile.TemporaryDirectory(prefix="carbondock_p2rank_") as tmp:
+        tmp_dir = Path(tmp)
+        work_pdb = src
+        if src.suffix.lower() == ".pdbqt":
+            work_pdb = tmp_dir / f"{src.stem}.pdb"
+            StructureInfo(src).save_as_pdb(work_pdb)
+        out_dir = tmp_dir / "out"
+        cmd = [str(prank_bin), "predict", "-f", str(work_pdb), "-o", str(out_dir)]
+        runner = TaskRunner(cancel_event=cancel_event)
+        res = runner.run(TaskSpec(name=f"p2rank:{src.stem}", command=cmd, cwd=tmp_dir))
+        if not res.ok:
+            raise RuntimeError(res.stderr or res.error or "P2Rank execution failed")
+        csv_matches = sorted(out_dir.glob("*_predictions.csv"))
+        if not csv_matches:
+            return []
+        return parse_p2rank_output(csv_matches[0], pdb_path=work_pdb, max_pockets=max_pockets)
+
+
 def detect_and_rank_pockets(
     pdb_path: Path | str,
     ligands: Iterable[LigandItem] | None = None,
@@ -864,26 +1209,38 @@ def detect_and_rank_pockets(
     cancel_event: threading.Event | None = None,
     max_pockets: int = 10,
 ) -> list[PocketInfo]:
-    """Detect binding pockets using the best available backend and rank them for the ligand(s)."""
+    """Detect binding pockets using the requested backend and rank them for the ligand(s)."""
     chosen = backend.strip().lower()
     if chosen == "auto":
+        reg = tools or ToolRegistry()
+        kv_avail = has_pykvfinder()
+        fp_avail = reg.find_executable("fpocket") is not None
         pockets: list[PocketInfo] | None = None
-        if has_pykvfinder():
+        if kv_avail and fp_avail:
+            try:
+                pockets = detect_pockets_consensus(pdb_path, tools=reg, cancel_event=cancel_event, max_pockets=max_pockets)
+            except Exception:  # noqa: BLE001
+                pockets = None
+        if not pockets and kv_avail:
             try:
                 pockets = detect_pockets_pykvfinder(pdb_path, max_pockets=max_pockets)
             except Exception:  # noqa: BLE001
                 pockets = None
-        if pockets is None and (tools or ToolRegistry()).find_executable("fpocket") is not None:
+        if not pockets and fp_avail:
             try:
-                pockets = detect_pockets_fpocket(pdb_path, tools=tools, cancel_event=cancel_event, max_pockets=max_pockets)
+                pockets = detect_pockets_fpocket(pdb_path, tools=reg, cancel_event=cancel_event, max_pockets=max_pockets)
             except Exception:  # noqa: BLE001
                 pockets = None
-        if pockets is None:
+        if not pockets:
             pockets = detect_pockets_builtin(pdb_path, max_pockets=max_pockets)
+    elif chosen == "consensus":
+        pockets = detect_pockets_consensus(pdb_path, tools=tools, cancel_event=cancel_event, max_pockets=max_pockets)
     elif chosen == "pykvfinder":
         pockets = detect_pockets_pykvfinder(pdb_path, max_pockets=max_pockets)
     elif chosen == "fpocket":
         pockets = detect_pockets_fpocket(pdb_path, tools=tools, cancel_event=cancel_event, max_pockets=max_pockets)
+    elif chosen == "p2rank":
+        pockets = detect_pockets_p2rank(pdb_path, tools=tools, cancel_event=cancel_event, max_pockets=max_pockets)
     elif chosen == "builtin":
         pockets = detect_pockets_builtin(pdb_path, max_pockets=max_pockets)
     else:

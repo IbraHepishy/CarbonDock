@@ -236,6 +236,9 @@ class LigandItem:
     prepared_pdb: Path | None = None
     prepared_sdf: Path | None = None
     prepared_pdbqt: Path | None = None
+    protonation_backend: str = ""
+    prep_backend: str = ""
+    prep_note: str = ""
     parent_id: str = ""
     inchikey: str = ""
     original_smiles: str = ""

@@ -932,13 +932,13 @@ def _is_2d_mol_file(path: Path) -> bool:
     return bool(z_coords) and all(abs(z) < 1e-6 for z in z_coords)
 
 
-def _meeko_pdbqt(input_sdf_or_pdb: Path, out_pdbqt: Path) -> bool:
-    """Generate PDBQT with Meeko if RDKit + Meeko are installed."""
+def _meeko_pdbqt_with_reason(input_sdf_or_pdb: Path, out_pdbqt: Path) -> tuple[bool, str | None]:
+    """Generate PDBQT with Meeko if RDKit + Meeko are installed, returning (ok, reason)."""
     try:
         from meeko import MoleculePreparation, PDBQTWriterLegacy
         from rdkit import Chem
-    except ImportError:
-        return False
+    except ImportError as exc:
+        return False, f"missing dependency ({exc})"
 
     try:
         ext = input_sdf_or_pdb.suffix.lower()
@@ -948,19 +948,83 @@ def _meeko_pdbqt(input_sdf_or_pdb: Path, out_pdbqt: Path) -> bool:
         elif ext == ".pdb":
             mol = Chem.MolFromPDBFile(str(input_sdf_or_pdb), removeHs=False)
         if mol is None:
-            return False
+            return False, f"RDKit could not parse {input_sdf_or_pdb.name}"
 
         prep = MoleculePreparation()
         setups = prep.prepare(mol)
         if not setups:
-            return False
-        pdbqt_str, is_ok, _err = PDBQTWriterLegacy.write_string(setups[0])
+            return False, "Meeko returned no molecule setup"
+        pdbqt_str, is_ok, err = PDBQTWriterLegacy.write_string(setups[0])
         if not is_ok or not pdbqt_str.strip():
-            return False
+            return False, f"Meeko write failed ({err or 'empty output'})"
         out_pdbqt.write_text(pdbqt_str, encoding="utf-8")
-        return True
+        return True, None
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+
+
+def _meeko_pdbqt(input_sdf_or_pdb: Path, out_pdbqt: Path) -> bool:
+    """Generate PDBQT with Meeko if RDKit + Meeko are installed."""
+    ok, _reason = _meeko_pdbqt_with_reason(input_sdf_or_pdb, out_pdbqt)
+    return ok
+
+
+def _standardize_smiles_rdkit(
+    smiles: str,
+    *,
+    strip_salts: bool = True,
+    standardize_tautomers: bool = True,
+) -> str:
+    """Standardize a SMILES string (salt stripping + canonical tautomer) via RDKit if available."""
+    if not smiles or not smiles.strip():
+        return smiles
+    try:
+        from rdkit import Chem
+
+        mol = Chem.MolFromSmiles(smiles.strip())
+        if mol is None:
+            return smiles.strip()
+        mol = _standardize_rdkit_mol(
+            mol,
+            strip_salts=strip_salts,
+            standardize_tautomers=standardize_tautomers,
+        )
+        return Chem.MolToSmiles(mol, isomericSmiles=True)
     except Exception:  # noqa: BLE001
-        return False
+        return smiles.strip()
+
+
+def _protonate_smiles_dimorphite(smiles: str, ph: float) -> tuple[str | None, str | None]:
+    """Protonate SMILES at target pH using dimorphite_dl (v2 or v1), returning (smiles, error)."""
+    if not smiles or not smiles.strip():
+        return None, "no SMILES available"
+    try:
+        import dimorphite_dl  # type: ignore[import-not-found]
+    except ImportError as exc:
+        return None, f"dimorphite-dl not installed ({exc})"
+
+    ph_min = max(0.0, float(ph) - 0.5)
+    ph_max = min(14.0, float(ph) + 0.5)
+    try:
+        if hasattr(dimorphite_dl, "protonate_smiles"):
+            variants = dimorphite_dl.protonate_smiles(
+                smiles.strip(),
+                ph_min=ph_min,
+                ph_max=ph_max,
+                max_variants=1,
+            )
+            if variants and variants[0]:
+                return str(variants[0]).strip(), None
+            return None, "dimorphite-dl returned no protonation variants"
+        if hasattr(dimorphite_dl, "DimorphiteDL"):
+            dl = dimorphite_dl.DimorphiteDL(min_ph=ph_min, max_ph=ph_max, max_variants=1)
+            variants = dl.protonate(smiles.strip())
+            if variants and variants[0]:
+                return str(variants[0]).strip(), None
+            return None, "dimorphite-dl returned no protonation variants"
+        return None, "unsupported dimorphite-dl API"
+    except Exception as exc:  # noqa: BLE001
+        return None, f"dimorphite-dl failed ({exc})"
 
 
 def prepare_ligand(
@@ -970,6 +1034,7 @@ def prepare_ligand(
     protonate: bool = True,
     strip_salts: bool = True,
     standardize_tautomers: bool = True,
+    protonation_backend: str = "auto",
     tools: ToolRegistry | None = None,
     runner: TaskRunner | None = None,
     project: Project | None = None,
@@ -981,6 +1046,7 @@ def prepare_ligand(
     runner = runner or TaskRunner()
     item.status = LigandStatus.PREPARING
     item.error = None
+    item.prep_note = ""
 
     try:
         src = Path(item.source_path)
@@ -996,6 +1062,9 @@ def prepare_ligand(
             StructureInfo(prepared_pdbqt).save_as_pdb(prepared_pdb)
             item.prepared_pdbqt = prepared_pdbqt
             item.prepared_pdb = prepared_pdb
+            item.protonation_backend = "prebuilt"
+            item.prep_backend = "prebuilt"
+            item.prep_note = ""
             obabel_bin = tools.find_executable("obabel")
             if not item.smiles:
                 item.smiles = perceive_smiles(prepared_pdb, obabel_bin=obabel_bin) or perceive_smiles(
@@ -1015,67 +1084,118 @@ def prepare_ligand(
         if obabel is None:
             raise RuntimeError("Open Babel ('obabel') executable not found in PATH or bundled tools")
 
-        current_input = src
-        needs_3d = item.format in {"smi", "smiles", "csv", "tsv", "cml"}
-        is_mdl = item.format in {"sdf", "sd", "mol"}
-        is_2d_mdl = is_mdl and _is_2d_mol_file(src)
-        if needs_3d or is_2d_mdl:
-            rdkit_sdf = wdir / f"{item.name}_3d.sdf"
-            if _rdkit_embed_3d_sdf(
-                item.smiles,
-                src,
-                rdkit_sdf,
+        req_prot_backend = (protonation_backend or "auto").strip().lower()
+        notes: list[str] = []
+        used_dimorphite = False
+        dimorphite_sdf: Path | None = None
+
+        if not protonate:
+            item.protonation_backend = "disabled"
+        elif req_prot_backend in {"auto", "dimorphite_dl"}:
+            cand_smi = item.smiles or perceive_smiles(src, obabel_bin=obabel)
+            std_smi = _standardize_smiles_rdkit(
+                cand_smi or "",
                 strip_salts=strip_salts,
                 standardize_tautomers=standardize_tautomers,
-            ):
-                current_input = rdkit_sdf
-                needs_3d = False
-                if project is not None:
-                    project.record_tool("rdkit")
-            elif is_2d_mdl:
-                needs_3d = True
+            )
+            prot_smi, dl_err = _protonate_smiles_dimorphite(std_smi, ph)
+            if prot_smi:
+                dl_out = wdir / f"{item.name}_dimorphite_3d.sdf"
+                if _rdkit_embed_3d_sdf(
+                    prot_smi,
+                    src,
+                    dl_out,
+                    strip_salts=strip_salts,
+                    standardize_tautomers=False,
+                ):
+                    used_dimorphite = True
+                    dimorphite_sdf = dl_out
+                    item.protonation_backend = "dimorphite_dl"
+                    if not item.original_smiles and cand_smi:
+                        item.original_smiles = cand_smi
+                    item.smiles = _standardize_smiles_rdkit(
+                        prot_smi,
+                        strip_salts=strip_salts,
+                        standardize_tautomers=False,
+                    )
+                    if project is not None:
+                        project.record_tool("dimorphite-dl")
+                        project.record_tool("rdkit")
+                elif req_prot_backend == "dimorphite_dl":
+                    notes.append("Dimorphite-DL fallback: RDKit 3D embedding failed")
+            elif req_prot_backend == "dimorphite_dl" and dl_err:
+                notes.append(f"Dimorphite-DL fallback: {dl_err}")
 
         obabel_env = {**os.environ, "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "1")}
-
-        # Open Babel ignores -p deprotonation when --gen3d runs in the same command, so
-        # materialize 3D coordinates first when RDKit embedding did not run.
-        if needs_3d:
-            obabel_3d_sdf = wdir / f"{item.name}_3d.sdf"
-            cmd_3d = [str(obabel), str(current_input), "-O", str(obabel_3d_sdf), "--gen3d"]
-            if strip_salts:
-                cmd_3d.append("-r")
-            res_3d = runner.run(TaskSpec(name=f"obabel_3d:{item.id}", command=cmd_3d, cwd=wdir, env=obabel_env))
-            if (
-                res_3d.ok
-                and obabel_3d_sdf.is_file()
-                and obabel_3d_sdf.stat().st_size > 0
-                and "M  END" in obabel_3d_sdf.read_text(encoding="utf-8", errors="replace")
-            ):
-                current_input = obabel_3d_sdf
-                needs_3d = False
-                if project is not None:
-                    project.record_tool("obabel")
-
-        # Generate pH-protonated (and optionally desalted) 3D SDF first so Meeko receives
-        # the exact protonated 3D state with full bond orders; then derive PDB from it.
         prepared_sdf = wdir / f"{item.name}_h.sdf"
-        cmd_sdf = [str(obabel), str(current_input), "-O", str(prepared_sdf)]
-        if needs_3d:
-            cmd_sdf.append("--gen3d")
-        if strip_salts:
-            cmd_sdf.append("-r")
-        if protonate:
-            cmd_sdf.extend(["-p", f"{ph:.2f}"])
-        else:
-            cmd_sdf.append("-h")
+        has_prepared_sdf = False
+        current_input = src
+        needs_3d = item.format in {"smi", "smiles", "csv", "tsv", "cml"}
 
-        res_sdf = runner.run(TaskSpec(name=f"obabel_sdf:{item.id}", command=cmd_sdf, cwd=wdir, env=obabel_env))
-        has_prepared_sdf = (
-            res_sdf.ok
-            and prepared_sdf.is_file()
-            and prepared_sdf.stat().st_size > 0
-            and "M  END" in prepared_sdf.read_text(encoding="utf-8", errors="replace")
-        )
+        if used_dimorphite and dimorphite_sdf is not None:
+            shutil.copy2(dimorphite_sdf, prepared_sdf)
+            has_prepared_sdf = True
+            needs_3d = False
+            current_input = prepared_sdf
+        else:
+            if protonate:
+                item.protonation_backend = "obabel"
+            is_mdl = item.format in {"sdf", "sd", "mol"}
+            is_2d_mdl = is_mdl and _is_2d_mol_file(src)
+            if needs_3d or is_2d_mdl:
+                rdkit_sdf = wdir / f"{item.name}_3d.sdf"
+                if _rdkit_embed_3d_sdf(
+                    item.smiles,
+                    src,
+                    rdkit_sdf,
+                    strip_salts=strip_salts,
+                    standardize_tautomers=standardize_tautomers,
+                ):
+                    current_input = rdkit_sdf
+                    needs_3d = False
+                    if project is not None:
+                        project.record_tool("rdkit")
+                elif is_2d_mdl:
+                    needs_3d = True
+
+            # Open Babel ignores -p deprotonation when --gen3d runs in the same command, so
+            # materialize 3D coordinates first when RDKit embedding did not run.
+            if needs_3d:
+                obabel_3d_sdf = wdir / f"{item.name}_3d.sdf"
+                cmd_3d = [str(obabel), str(current_input), "-O", str(obabel_3d_sdf), "--gen3d"]
+                if strip_salts:
+                    cmd_3d.append("-r")
+                res_3d = runner.run(TaskSpec(name=f"obabel_3d:{item.id}", command=cmd_3d, cwd=wdir, env=obabel_env))
+                if (
+                    res_3d.ok
+                    and obabel_3d_sdf.is_file()
+                    and obabel_3d_sdf.stat().st_size > 0
+                    and "M  END" in obabel_3d_sdf.read_text(encoding="utf-8", errors="replace")
+                ):
+                    current_input = obabel_3d_sdf
+                    needs_3d = False
+                    if project is not None:
+                        project.record_tool("obabel")
+
+            # Generate pH-protonated (and optionally desalted) 3D SDF first so Meeko receives
+            # the exact protonated 3D state with full bond orders; then derive PDB from it.
+            cmd_sdf = [str(obabel), str(current_input), "-O", str(prepared_sdf)]
+            if needs_3d:
+                cmd_sdf.append("--gen3d")
+            if strip_salts:
+                cmd_sdf.append("-r")
+            if protonate:
+                cmd_sdf.extend(["-p", f"{ph:.2f}"])
+            else:
+                cmd_sdf.append("-h")
+
+            res_sdf = runner.run(TaskSpec(name=f"obabel_sdf:{item.id}", command=cmd_sdf, cwd=wdir, env=obabel_env))
+            has_prepared_sdf = (
+                res_sdf.ok
+                and prepared_sdf.is_file()
+                and prepared_sdf.stat().st_size > 0
+                and "M  END" in prepared_sdf.read_text(encoding="utf-8", errors="replace")
+            )
 
         prepared_pdb = wdir / f"{item.name}_h.pdb"
         if has_prepared_sdf:
@@ -1099,7 +1219,9 @@ def prepare_ligand(
 
         prepared_pdbqt = wdir / f"{item.name}_h.pdbqt"
         qt_source = prepared_sdf if has_prepared_sdf else prepared_pdb
-        if _meeko_pdbqt(qt_source, prepared_pdbqt):
+        meeko_ok, meeko_reason = _meeko_pdbqt_with_reason(qt_source, prepared_pdbqt)
+        if meeko_ok:
+            item.prep_backend = "meeko"
             if project is not None:
                 project.record_tool("meeko")
         else:
@@ -1107,8 +1229,11 @@ def prepare_ligand(
             res_qt = runner.run(TaskSpec(name=f"obabel_pdbqt:{item.id}", command=cmd_pdbqt, cwd=wdir, env=obabel_env))
             if not res_qt.ok or not prepared_pdbqt.is_file() or prepared_pdbqt.stat().st_size == 0:
                 raise RuntimeError(res_qt.stderr or res_qt.error or "Failed to generate PDBQT")
+            item.prep_backend = "obabel"
+            notes.append(f"Meeko fallback: {meeko_reason}" if meeko_reason else "Meeko fallback")
             if project is not None:
                 project.record_tool("obabel")
+        item.prep_note = "; ".join(notes)
 
         sanitize_ligand_pdbqt(prepared_pdbqt)
         item.prepared_pdb = prepared_pdb
@@ -1118,7 +1243,7 @@ def prepare_ligand(
         perceived = perceive_smiles(desc_src, obabel_bin=obabel) or perceive_smiles(prepared_pdb, obabel_bin=obabel)
         if not item.original_smiles and item.smiles:
             item.original_smiles = item.smiles
-        if perceived and (not item.smiles or strip_salts or standardize_tautomers):
+        if perceived and not used_dimorphite and (not item.smiles or strip_salts or standardize_tautomers):
             item.smiles = perceived
         if not item.parent_id:
             item.parent_id = item.id
@@ -1149,6 +1274,7 @@ def prepare_ligand_batch(
     protonate: bool = True,
     strip_salts: bool = True,
     standardize_tautomers: bool = True,
+    protonation_backend: str = "auto",
     max_workers: int = 1,
     skip_failed: bool = True,
     tools: ToolRegistry | None = None,
@@ -1172,6 +1298,7 @@ def prepare_ligand_batch(
                     "protonate": protonate,
                     "strip_salts": strip_salts,
                     "standardize_tautomers": standardize_tautomers,
+                    "protonation_backend": protonation_backend,
                     "tools": tools,
                     "project": project,
                 },

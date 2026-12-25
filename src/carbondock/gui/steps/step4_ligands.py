@@ -59,40 +59,43 @@ from carbondock.gui.theme import get_palette, normalize_theme, repolish
 class _MedChemFilterDialog(QDialog):
     """Enhanced Lipinski / Veber / QED / Fsp3 / PAINS / Brenk filter dialog."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, defaults: CarbonDockConfig | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("MedChem Library Filter")
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
+        flt = defaults.medchem_filter if defaults is not None else None
         self.max_mw = QDoubleSpinBox(self)
         self.max_mw.setRange(50.0, 5000.0)
-        self.max_mw.setValue(500.0)
+        self.max_mw.setValue(flt.max_mw if flt else 500.0)
         self.max_logp = QDoubleSpinBox(self)
         self.max_logp.setRange(-5.0, 20.0)
-        self.max_logp.setValue(5.0)
+        self.max_logp.setValue(flt.max_logp if flt else 5.0)
         self.max_hbd = QSpinBox(self)
         self.max_hbd.setRange(0, 50)
-        self.max_hbd.setValue(5)
+        self.max_hbd.setValue(flt.max_hbd if flt else 5)
         self.max_hba = QSpinBox(self)
         self.max_hba.setRange(0, 50)
-        self.max_hba.setValue(10)
+        self.max_hba.setValue(flt.max_hba if flt else 10)
         self.max_rot = QSpinBox(self)
         self.max_rot.setRange(0, 100)
-        self.max_rot.setValue(10)
+        self.max_rot.setValue(flt.max_rot_bonds if flt else 10)
         self.max_ha = QSpinBox(self)
         self.max_ha.setRange(1, 500)
-        self.max_ha.setValue(100)
+        self.max_ha.setValue(flt.max_heavy_atoms if flt else 100)
         self.min_qed = QDoubleSpinBox(self)
         self.min_qed.setRange(0.0, 1.0)
         self.min_qed.setSingleStep(0.05)
-        self.min_qed.setValue(0.0)
+        self.min_qed.setValue(flt.min_qed if flt else 0.0)
         self.min_fsp3 = QDoubleSpinBox(self)
         self.min_fsp3.setRange(0.0, 1.0)
         self.min_fsp3.setSingleStep(0.05)
-        self.min_fsp3.setValue(0.0)
+        self.min_fsp3.setValue(flt.min_fsp3 if flt else 0.0)
         self.exclude_pains = QCheckBox("Exclude PAINS structural alerts", self)
+        self.exclude_pains.setChecked(flt.exclude_pains if flt else False)
         self.exclude_brenk = QCheckBox("Exclude Brenk structural alerts", self)
+        self.exclude_brenk.setChecked(flt.exclude_brenk if flt else False)
 
         form.addRow("Max MW:", self.max_mw)
         form.addRow("Max LogP:", self.max_logp)
@@ -279,7 +282,7 @@ class LigandsStepWidget(QWidget):
         self.tautomers_cb = QCheckBox("Canonicalize tautomers (RDKit)", self.settings_panel.body_widget)
         self.protonate_cb = QCheckBox("Enable pH-based protonation", self.settings_panel.body_widget)
         self.prot_backend_combo = QComboBox(self.settings_panel.body_widget)
-        self.prot_backend_combo.addItems(["obabel", "meeko"])
+        self.prot_backend_combo.addItems(["auto", "dimorphite_dl", "obabel"])
         self.max_stereo_spin = QSpinBox(self.settings_panel.body_widget)
         self.max_stereo_spin.setRange(1, 16)
         sf.addRow(self.strip_salts_cb)
@@ -316,7 +319,10 @@ class LigandsStepWidget(QWidget):
         self.strip_salts_cb.setChecked(cfg.protonation.strip_salts)
         self.tautomers_cb.setChecked(cfg.protonation.standardize_tautomers)
         self.protonate_cb.setChecked(cfg.protonation.enabled)
-        self.prot_backend_combo.setCurrentText(cfg.protonation.program)
+        if self.prot_backend_combo.findText(cfg.protonation.program) >= 0:
+            self.prot_backend_combo.setCurrentText(cfg.protonation.program)
+        else:
+            self.prot_backend_combo.setCurrentText("auto")
         self.enum_stereo_cb.setChecked(cfg.protonation.enumerate_undefined_stereo)
         self.max_stereo_spin.setValue(cfg.protonation.max_stereoisomers)
 
@@ -685,7 +691,7 @@ class LigandsStepWidget(QWidget):
     def _apply_filter_dialog(self) -> None:
         if self._project is None or not self._project.ligands:
             return
-        dlg = _MedChemFilterDialog(self)
+        dlg = _MedChemFilterDialog(self, defaults=self._config)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         criteria = dlg.criteria()

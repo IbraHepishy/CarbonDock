@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -103,7 +104,15 @@ class PocketBoxStepWidget(QWidget):
         ps_lay.setContentsMargins(0, 4, 0, 0)
         p_bar = QHBoxLayout()
         self.backend_combo = QComboBox(self.pocket_section)
-        self.backend_combo.addItems(["auto", "pykvfinder", "fpocket", "builtin"])
+        for lbl, key in (
+            ("Auto (Consensus if both)", "auto"),
+            ("Consensus (pyKVFinder + fpocket)", "consensus"),
+            ("pyKVFinder", "pykvfinder"),
+            ("fpocket", "fpocket"),
+            ("P2Rank (Plugin)", "p2rank"),
+            ("Built-in", "builtin"),
+        ):
+            self.backend_combo.addItem(lbl, key)
         self.detect_btn = QPushButton("Detect Pockets", self.pocket_section)
         p_bar.addWidget(QLabel("Backend:", self.pocket_section))
         p_bar.addWidget(self.backend_combo)
@@ -111,14 +120,14 @@ class PocketBoxStepWidget(QWidget):
         p_bar.addStretch(1)
         ps_lay.addLayout(p_bar)
 
-        self.pocket_table = QTableWidget(0, 8, self.pocket_section)
+        self.pocket_table = QTableWidget(0, 9, self.pocket_section)
         self.pocket_table.setHorizontalHeaderLabels(
-            ["Rank", "ID", "Backend", "Volume (Å³)", "Center", "Recommended Box", "Ligand Fit", "Residues"]
+            ["Rank", "ID", "Backend", "Agreement", "Volume (Å³)", "Center", "Recommended Box", "Ligand Fit", "Residues"]
         )
         ph = self.pocket_table.horizontalHeader()
-        for col in range(7):
+        for col in range(8):
             ph.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        ph.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+        ph.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
         self.pocket_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.pocket_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.pocket_table.setAlternatingRowColors(True)
@@ -233,6 +242,13 @@ class PocketBoxStepWidget(QWidget):
         if idx >= 0:
             self.strategy_combo.setCurrentIndex(idx)
         self.default_strategy_combo.setCurrentText(cfg.batch.box_sizing)
+        self.spacing_spin.setValue(cfg.box.spacing_autodock)
+        idx_bk = self.backend_combo.findData(cfg.box.default_pocket_backend)
+        if idx_bk >= 0:
+            self.backend_combo.setCurrentIndex(idx_bk)
+        if self._project is None:
+            for sp in (self.sx, self.sy, self.sz):
+                sp.setValue(cfg.box.default_box_size)
 
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
@@ -407,7 +423,7 @@ class PocketBoxStepWidget(QWidget):
         if self._target_info is None or self._project is None:
             QMessageBox.warning(self, "Receptor Required", "Load a Target receptor in Step 3 first.")
             return []
-        backend = self.backend_combo.currentText()
+        backend = str(self.backend_combo.currentData() or self.backend_combo.currentText())
         detect_pdb = self._target_info.path
         if self._project.target and self._project.target.prepared_pdb:
             prep_p = Path(self._project.target.prepared_pdb)
@@ -427,15 +443,18 @@ class PocketBoxStepWidget(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
 
+        p = get_palette(self._theme)
         self.pocket_table.setRowCount(len(self._pockets))
         for r, pk in enumerate(self._pockets):
             box = pk.recommended_box_size or pk.dimensions
             fit_str = f"{pk.ligand_fit_status} ({pk.ligand_fit_score:.0f}%)" if pk.ligand_fit_score is not None else "-"
             res_preview = ", ".join(pk.residues[:6]) + (" ..." if len(pk.residues) > 6 else "")
+            agree_str = f"{pk.agreement_count}/{pk.agreement_total}" if pk.agreement_total >= 2 else "1/1"
             vals = [
                 (str(pk.rank), pk.rank),
                 (pk.pocket_id, pk.pocket_id),
                 (pk.backend, pk.backend),
+                (agree_str, pk.agreement_count),
                 (f"{pk.volume:.1f}", pk.volume),
                 (f"({pk.center[0]:.1f}, {pk.center[1]:.1f}, {pk.center[2]:.1f})", pk.rank),
                 (f"({box[0]:.1f}, {box[1]:.1f}, {box[2]:.1f})", box[0]),
@@ -446,8 +465,10 @@ class PocketBoxStepWidget(QWidget):
                 item = SortableTableWidgetItem(txt, sort_value=sval)
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 item.setData(Qt.ItemDataRole.UserRole, pk)
-                if c != 7:
+                if c != 8:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if c == 3 and pk.agreement_total >= 2 and pk.agreement_count >= 2:
+                    item.setForeground(QColor(p["success"]))
                 self.pocket_table.setItem(r, c, item)
         if self._pockets:
             self.pocket_table.selectRow(0)
@@ -560,6 +581,9 @@ class PocketBoxStepWidget(QWidget):
 
     def _save_as_default(self) -> None:
         self._config.batch.box_sizing = self.default_strategy_combo.currentText()
+        self._config.box.spacing_autodock = self.spacing_spin.value()
+        self._config.box.default_pocket_backend = str(self.backend_combo.currentData() or "auto")
+        self._config.box.default_box_size = self.sx.value()
         self._config.save()
         self.config_default_saved.emit(self._config)
         self.log_message.emit("info", "Saved Step 6 search space defaults to config.json.")

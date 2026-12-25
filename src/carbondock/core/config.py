@@ -38,6 +38,35 @@ def get_default_config_path() -> Path:
 
 
 @dataclass
+class ProjectDefaultsConfig:
+    default_ph: float = 7.4
+    default_mode: str = "batch"  # "batch" | "simple" | "offtarget" | "scoring"
+    rename_on_collision: bool = True
+    default_directory: str = ""
+
+
+@dataclass
+class BoxDefaultsConfig:
+    spacing_autodock: float = 0.375
+    default_pocket_backend: str = "auto"  # "auto" | "consensus" | "pykvfinder" | "fpocket" | "p2rank" | "builtin"
+    default_box_size: float = 22.0
+
+
+@dataclass
+class MedChemFilterConfig:
+    max_mw: float = 500.0
+    max_logp: float = 5.0
+    max_hbd: int = 5
+    max_hba: int = 10
+    max_rot_bonds: int = 10
+    max_heavy_atoms: int = 100
+    min_qed: float = 0.0
+    min_fsp3: float = 0.0
+    exclude_pains: bool = False
+    exclude_brenk: bool = False
+
+
+@dataclass
 class PDB2PQRConfig:
     forcefield: str = "AMBER"
 
@@ -45,8 +74,8 @@ class PDB2PQRConfig:
 @dataclass
 class VinaConfig:
     cpu: int = field(default_factory=_default_cpu_count)
-    exhaustiveness: int = 32
-    num_poses: int = 10
+    exhaustiveness: int = 8
+    num_poses: int = 9
     scoring: str = "vina"
     seed: int | None = 42
 
@@ -61,7 +90,7 @@ class AD4Config:
 @dataclass
 class ProtonationConfig:
     enabled: bool = True
-    program: str = "obabel"
+    program: str = "auto"  # "auto" | "dimorphite_dl" | "obabel"
     strip_salts: bool = True
     standardize_tautomers: bool = True
     enumerate_undefined_stereo: bool = False
@@ -79,8 +108,8 @@ class ReceptorPrepConfig:
 @dataclass
 class SminaConfig:
     cpu: int = field(default_factory=_default_cpu_count)
-    exhaustiveness: int = 32
-    num_poses: int = 10
+    exhaustiveness: int = 8
+    num_poses: int = 9
     scoring: str = "vinardo"
     seed: int | None = 42
 
@@ -88,8 +117,8 @@ class SminaConfig:
 @dataclass
 class GninaConfig:
     cpu: int = field(default_factory=_default_cpu_count)
-    exhaustiveness: int = 16
-    num_poses: int = 10
+    exhaustiveness: int = 8
+    num_poses: int = 9
     scoring: str = "default"
     cnn_scoring: str = "rescore"
     cnn_model: str = "default"
@@ -134,8 +163,11 @@ class UIConfig:
 
 @dataclass
 class CarbonDockConfig:
+    project: ProjectDefaultsConfig = field(default_factory=ProjectDefaultsConfig)
     pdb2pqr: PDB2PQRConfig = field(default_factory=PDB2PQRConfig)
     receptor_prep: ReceptorPrepConfig = field(default_factory=ReceptorPrepConfig)
+    medchem_filter: MedChemFilterConfig = field(default_factory=MedChemFilterConfig)
+    box: BoxDefaultsConfig = field(default_factory=BoxDefaultsConfig)
     vina: VinaConfig = field(default_factory=VinaConfig)
     smina: SminaConfig = field(default_factory=SminaConfig)
     gnina: GninaConfig = field(default_factory=GninaConfig)
@@ -169,8 +201,11 @@ class CarbonDockConfig:
         raw_recent = raw_ui.get("recent_projects") or []
         recent_projects = [str(p) for p in raw_recent if p] if isinstance(raw_recent, list) else []
         return cls(
+            project=ProjectDefaultsConfig(**_filter_dataclass_kwargs(ProjectDefaultsConfig, data.get("project"))),
             pdb2pqr=PDB2PQRConfig(**_filter_dataclass_kwargs(PDB2PQRConfig, data.get("pdb2pqr"))),
             receptor_prep=ReceptorPrepConfig(**_filter_dataclass_kwargs(ReceptorPrepConfig, data.get("receptor_prep"))),
+            medchem_filter=MedChemFilterConfig(**_filter_dataclass_kwargs(MedChemFilterConfig, data.get("medchem_filter"))),
+            box=BoxDefaultsConfig(**_filter_dataclass_kwargs(BoxDefaultsConfig, data.get("box"))),
             vina=VinaConfig(**_filter_dataclass_kwargs(VinaConfig, data.get("vina"))),
             smina=SminaConfig(**_filter_dataclass_kwargs(SminaConfig, data.get("smina"))),
             gnina=GninaConfig(**_filter_dataclass_kwargs(GninaConfig, data.get("gnina"))),

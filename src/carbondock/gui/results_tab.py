@@ -597,9 +597,34 @@ class ResultsTab(QWidget):
                             cells.append((f"{best.intramol_kcal:.2f}" if (best and best.intramol_kcal is not None) else "-", best.intramol_kcal if best else None, None))
 
                 ki_txt = f"{best.estimated_ki:.2f} {best.ki_unit}" if (best and best.estimated_ki is not None) else "-"
+                top_rmsd = best.ref_rmsd if best else None
+                all_lig_poses = (*lig.target_poses, *(pp for ep in lig.engine_poses.values() for pp in ep))
+                min_pose = min(
+                    (pp for pp in all_lig_poses if pp.ref_rmsd is not None),
+                    key=lambda pp: pp.ref_rmsd,  # type: ignore[arg-type, return-value]
+                    default=None,
+                )
+                rmsd_sort_val = top_rmsd if top_rmsd is not None else (min_pose.ref_rmsd if min_pose is not None else None)
+                rmsd_tooltip = "-"
+                if top_rmsd is not None and min_pose is not None and min_pose.ref_rmsd is not None and (top_rmsd - min_pose.ref_rmsd) > 0.05:
+                    rmsd_txt = f"{top_rmsd:.2f} (min {min_pose.ref_rmsd:.2f})"
+                    eng_tag = f" [{min_pose.engine}]" if min_pose.engine else ""
+                    rmsd_tooltip = (
+                        f"Top-ranked pose (#{best.pose_id}): {top_rmsd:.3f} Å | "
+                        f"Best pose (#{min_pose.pose_id}{eng_tag}): {min_pose.ref_rmsd:.3f} Å"
+                    )
+                elif top_rmsd is not None and best is not None:
+                    rmsd_txt = f"{top_rmsd:.3f}"
+                    rmsd_tooltip = f"Top-ranked pose (#{best.pose_id}): {top_rmsd:.3f} Å"
+                elif min_pose is not None and min_pose.ref_rmsd is not None:
+                    rmsd_txt = f"min {min_pose.ref_rmsd:.3f}"
+                    rmsd_tooltip = f"Best pose (#{min_pose.pose_id}): {min_pose.ref_rmsd:.3f} Å"
+                else:
+                    rmsd_txt = "-"
                 ref_col = None
-                if best and best.ref_rmsd is not None:
-                    ref_col = QColor(p["success"]) if best.ref_rmsd <= 2.0 else (QColor(p["warning"]) if best.ref_rmsd <= 3.0 else QColor(p["danger"]))
+                if rmsd_sort_val is not None:
+                    ref_col = QColor(p["success"]) if rmsd_sort_val <= 2.0 else (QColor(p["warning"]) if rmsd_sort_val <= 3.0 else QColor(p["danger"]))
+                ref_rmsd_col_idx = len(cells) + 6
                 cells.extend([
                     (ki_txt, ki_to_molar(best.estimated_ki, best.ki_unit) if best else None, None),
                     (f"{eff['le']:.3f}" if eff["le"] is not None else "-", eff["le"], None),
@@ -607,7 +632,7 @@ class ResultsTab(QWidget):
                     (f"{eff['bei']:.1f}" if eff["bei"] is not None else "-", eff["bei"], None),
                     (f"{eff['sei']:.1f}" if eff["sei"] is not None else "-", eff["sei"], None),
                     (f"{lig.descriptors.qed:.2f}" if lig.descriptors.qed is not None else "-", lig.descriptors.qed, None),
-                    (f"{best.ref_rmsd:.3f}" if (best and best.ref_rmsd is not None) else "-", best.ref_rmsd if best else None, ref_col),
+                    (rmsd_txt, rmsd_sort_val, ref_col),
                     (str(hb_val) if hb_val is not None else "-", hb_val, None),
                     (str(tot_val) if tot_val is not None else "-", tot_val, None),
                     (f"{sel_val:.1f}" if sel_val is not None else "-", sel_val, None),
@@ -617,7 +642,7 @@ class ResultsTab(QWidget):
                     item = SortableTableWidgetItem(text, sort_value=sort_val)
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    item.setToolTip(text)
+                    item.setToolTip(rmsd_tooltip if col == ref_rmsd_col_idx else text)
                     item.setData(Qt.ItemDataRole.UserRole, lig)
                     if fg is not None:
                         item.setForeground(fg)
@@ -698,10 +723,7 @@ class ResultsTab(QWidget):
     def _populate_poses(self, lig: LigandItem, select_pose_id: int | None = None) -> None:
         eng_note = f" [{self.pose_engine_combo.currentText()}]" if (lig.engine_poses and len(lig.engine_poses) >= 2) else ""
         self.poses_box.setTitle(f"Poses for {lig.id} — {lig.name}{eng_note}")
-        poses = self._active_poses_for_ligand(lig)
-        has_cnn = any(p.cnn_score is not None for p in poses)
-        default_sort_col = 2 if has_cnn else 1
-        default_sort_order = Qt.SortOrder.DescendingOrder if has_cnn else Qt.SortOrder.AscendingOrder
+        poses = sorted(self._active_poses_for_ligand(lig), key=lambda x: x.pose_id)
 
         was_sorting = self.poses_table.isSortingEnabled()
         self.poses_table.setSortingEnabled(False)
@@ -749,11 +771,12 @@ class ResultsTab(QWidget):
                         item.setForeground(QColor(p["primary"]))
                     self.poses_table.setItem(row, col, item)
         finally:
-            self.poses_table.setSortingEnabled(was_sorting)
             p_hdr = self.poses_table.horizontalHeader()
             p_hdr.blockSignals(True)
-            p_hdr.setSortIndicator(default_sort_col, default_sort_order)
+            p_hdr.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
             p_hdr.blockSignals(False)
+            self.poses_table.setSortingEnabled(was_sorting)
+            self.poses_table.sortItems(0, Qt.SortOrder.AscendingOrder)
 
         self._fit_columns(self.poses_table, padding=12)
         if poses:

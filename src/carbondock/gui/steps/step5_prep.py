@@ -179,6 +179,8 @@ class PrepQCStepWidget(QWidget):
     def apply_config(self, cfg: CarbonDockConfig) -> None:
         self._config = cfg
         self.ff_combo.setCurrentText(cfg.pdb2pqr.forcefield)
+        if self._project is None:
+            self.ph_spin.setValue(cfg.project.default_ph)
         self.protonate_cb.setChecked(cfg.protonation.enabled)
         self.strip_salts_cb.setChecked(cfg.protonation.strip_salts)
         self.tautomers_cb.setChecked(cfg.protonation.standardize_tautomers)

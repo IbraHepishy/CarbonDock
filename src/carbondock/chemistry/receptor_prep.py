@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from typing import Callable
 
 from carbondock.chemistry.structure import (
     METAL_PROPERTIES,
@@ -150,8 +151,13 @@ def prepare_receptor(
     tools: ToolRegistry | None = None,
     runner: TaskRunner | None = None,
     project: Project | None = None,
+    on_log: Callable[[str, str], None] | None = None,
 ) -> Receptor:
     """Prepare a receptor PDB/PDBQT for docking without calling os.chdir()."""
+    def _log(level: str, msg: str) -> None:
+        if on_log is not None:
+            on_log(level, msg)
+
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tools = tools or ToolRegistry()
@@ -176,12 +182,21 @@ def prepare_receptor(
         info.save_as_pdb(target_pdb)
         receptor.prepared_pdbqt = target_pdbqt
         receptor.prepared_pdb = target_pdb
+        _log("info", f"Receptor '{receptor.name}': using prebuilt PDBQT (skipped protonation).")
         return receptor
 
     selected_chains = receptor.selected_chains or None
     metals_to_keep = _resolve_metals_to_keep(receptor, info)
     kept_cofactors = list(receptor.kept_cofactors)
     kept_waters = _resolve_waters_to_keep(receptor, info, project=project)
+
+    chain_desc = ", ".join(selected_chains) if selected_chains else "all"
+    _log(
+        "process",
+        f"Receptor '{receptor.name}' curation: chains=[{chain_desc}], "
+        f"cofactors={len(kept_cofactors)}, metals={len(metals_to_keep)}, waters={len(kept_waters)}"
+        + (f", warnings={len(receptor.health_warnings)}" if receptor.health_warnings else ""),
+    )
 
     clean_src = out_dir / f"{receptor.name}_input.pdb"
     _write_clean_receptor_pdb(
@@ -202,6 +217,7 @@ def prepare_receptor(
     obabel_env = {**os.environ, "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "1")}
 
     used_pdb2pqr = False
+    pdb2pqr_err = ""
     if pdb2pqr is not None:
         cmd = [
             str(pdb2pqr),
@@ -226,8 +242,14 @@ def prepare_receptor(
             )
             receptor.pqr_path = pqr_path
             used_pdb2pqr = True
+            _log("process", f"Receptor '{receptor.name}' protonation: PDB2PQR + PROPKA ({forcefield}, pH {ph:.2f})")
             if project is not None:
                 project.record_tool("pdb2pqr")
+        else:
+            last_err = (res.stderr or res.error or "failed").strip().splitlines()
+            pdb2pqr_err = last_err[-1] if last_err else "failed"
+    else:
+        pdb2pqr_err = "pdb2pqr not found"
 
     if not used_pdb2pqr:
         if obabel is not None:
@@ -242,22 +264,34 @@ def prepare_receptor(
             res = runner.run(TaskSpec(name=f"obabel_rec_h:{receptor.name}", command=cmd, cwd=out_dir, env=obabel_env))
             if not res.ok or not prepared_pdb.is_file() or prepared_pdb.stat().st_size == 0:
                 raise RuntimeError(res.stderr or res.error or "Receptor protonation via obabel failed")
+            _log(
+                "warning",
+                f"Receptor '{receptor.name}' protonation: Open Babel fallback (pH {ph:.2f}; PDB2PQR: {pdb2pqr_err})",
+            )
             if project is not None:
                 project.record_tool("obabel")
         else:
             shutil.copy2(clean_src, prepared_pdb)
+            _log("warning", f"Receptor '{receptor.name}' protonation skipped (neither PDB2PQR nor Open Babel found).")
 
     prepared_pdbqt = out_dir / f"{receptor.name}_h.pdbqt"
     mk_rec = tools.find_executable("mk_prepare_receptor.py") or tools.find_executable("mk_prepare_receptor")
     converted = False
+    mk_reason = ""
     if mk_rec is not None:
         out_prefix = out_dir / f"{receptor.name}_h"
         cmd_mk = [str(mk_rec), "-i", str(prepared_pdb), "-o", str(out_prefix), "-p"]
         res_mk = runner.run(TaskSpec(name=f"meeko_rec:{receptor.name}", command=cmd_mk, cwd=out_dir))
         if res_mk.ok and prepared_pdbqt.is_file() and prepared_pdbqt.stat().st_size > 0:
             converted = True
+            _log("process", f"Receptor '{receptor.name}' PDBQT: Meeko (mk_prepare_receptor)")
             if project is not None:
                 project.record_tool("meeko")
+        else:
+            last_mk = (res_mk.stderr or res_mk.error or "failed").strip().splitlines()
+            mk_reason = last_mk[-1] if last_mk else "failed"
+    else:
+        mk_reason = "mk_prepare_receptor not installed"
 
     if not converted:
         if obabel is None:
@@ -266,6 +300,7 @@ def prepare_receptor(
         res_qt = runner.run(TaskSpec(name=f"obabel_rec_pdbqt:{receptor.name}", command=cmd_qt, cwd=out_dir, env=obabel_env))
         if not res_qt.ok or not prepared_pdbqt.is_file() or prepared_pdbqt.stat().st_size == 0:
             raise RuntimeError(res_qt.stderr or res_qt.error or "Failed to generate receptor PDBQT")
+        _log("process", f"Receptor '{receptor.name}' PDBQT: Open Babel (-xr; {mk_reason})")
         if project is not None:
             project.record_tool("obabel")
 

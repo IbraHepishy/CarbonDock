@@ -158,6 +158,7 @@ class LogConfig:
 @dataclass
 class UIConfig:
     theme: str = "light"  # "light" | "dark"
+    ui_mode: str = "basic"  # "basic" | "advanced"
     recent_projects: list[str] = field(default_factory=list)
 
 
@@ -198,6 +199,8 @@ class CarbonDockConfig:
         raw_ui = data.get("ui") or {}
         theme_val = str(raw_ui.get("theme", "light")).strip().lower()
         theme = "dark" if theme_val == "dark" else "light"
+        mode_val = str(raw_ui.get("ui_mode", "basic")).strip().lower()
+        ui_mode = "advanced" if mode_val == "advanced" else "basic"
         raw_recent = raw_ui.get("recent_projects") or []
         recent_projects = [str(p) for p in raw_recent if p] if isinstance(raw_recent, list) else []
         return cls(
@@ -215,7 +218,7 @@ class CarbonDockConfig:
             plip=PLIPConfig(**_filter_dataclass_kwargs(PLIPConfig, data.get("plip"))),
             batch=BatchConfig(**_filter_dataclass_kwargs(BatchConfig, data.get("batch"))),
             log=LogConfig(**_filter_dataclass_kwargs(LogConfig, data.get("log"))),
-            ui=UIConfig(theme=theme, recent_projects=recent_projects),
+            ui=UIConfig(theme=theme, ui_mode=ui_mode, recent_projects=recent_projects),
             tool_paths=tool_paths,
         )
 

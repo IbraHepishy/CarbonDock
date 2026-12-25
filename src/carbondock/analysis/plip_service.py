@@ -288,9 +288,18 @@ class PLIPService:
             if res.ok and isinstance(res.value, PLIPReport):
                 rep: PLIPReport = res.value
                 reports.append(rep)
+                matched_pdb: Path | None = None
                 for pose in lig.target_poses:
                     if pose.pose_id == pose_id:
                         pose.plip_report_path = rep.xml_path
+                        matched_pdb = Path(pose.pdb_path) if pose.pdb_path else None
+                for eng_poses in lig.engine_poses.values():
+                    for epose in eng_poses:
+                        if epose.pose_id == pose_id and (
+                            matched_pdb is None
+                            or (epose.pdb_path and Path(epose.pdb_path).resolve() == matched_pdb.resolve())
+                        ):
+                            epose.plip_report_path = rep.xml_path
                 if not lig.plip_summary:
                     lig.plip_summary = rep.total_counts()
 

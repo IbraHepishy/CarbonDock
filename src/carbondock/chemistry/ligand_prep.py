@@ -1315,11 +1315,12 @@ def prepare_ligand_batch(
     max_workers: int = 1,
     skip_failed: bool = True,
     tools: ToolRegistry | None = None,
+    cancel_event: Any | None = None,
     on_progress: Callable[[int, int, TaskResult], None] | None = None,
 ) -> list[LigandItem]:
     """Prepare a series of ligands concurrently or sequentially via BatchExecutor."""
     tools = tools or ToolRegistry()
-    executor = BatchExecutor(max_workers=max_workers, skip_failed=skip_failed)
+    executor = BatchExecutor(max_workers=max_workers, skip_failed=skip_failed, cancel_event=cancel_event)
     tasks: list[TaskSpec] = []
     for item in items:
         if item.status == LigandStatus.SKIPPED:

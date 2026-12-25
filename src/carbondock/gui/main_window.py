@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import threading
 from typing import Any, Callable
@@ -44,10 +45,21 @@ from carbondock.analysis.pymol_bridge import (
     launch_pymol,
 )
 from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd
+from carbondock.chemistry.binding_site import compute_series_box
 from carbondock.chemistry.filters import annotate_tanimoto_vs_reference
 from carbondock.chemistry.ligand_prep import expand_undefined_stereoisomers, prepare_ligand_batch
+from carbondock.chemistry.pdb_fetch import (
+    extract_pdb_hetnam,
+    fetch_alphafold_from_ebi,
+    fetch_pdb_from_rcsb,
+    is_pdb_code,
+    is_uniprot_id,
+    resolve_cocrystal_name,
+)
+from carbondock.chemistry.pockets import detect_and_rank_pockets
 from carbondock.chemistry.receptor_prep import prepare_receptor
 from carbondock.chemistry.structure import StructureInfo
+from carbondock.core.autopilot import evaluate_autopilot_plan
 from carbondock.core.cache import DockingCache, compute_docking_cache_key
 from carbondock.core.citations import CitationEntry, format_citations_text, get_citation
 from carbondock.core.config import CarbonDockConfig, VinaConfig
@@ -64,14 +76,17 @@ from carbondock.core.models import (
 )
 from carbondock.core.paths import ToolRegistry, check_python_dependencies, has_python_vina
 from carbondock.core.project_io import load_project, save_project
+from carbondock.core.runner import TaskRunner
 from carbondock.engines.ad4_engine import AD4Engine
 from carbondock.engines.base import DockingJob, DockingOutcome
 from carbondock.engines.smina_engine import SminaEngine
 from carbondock.engines.vina_engine import VinaEngine
 from carbondock.gui.activity_log import ActivityLogBar
+from carbondock.gui.basic_autopilot import BasicAutopilotWidget
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.results_tab import ResultsTab
 from carbondock.gui.settings_tab import SettingsTab
+from carbondock.gui.start_lobby import StartLobbyWidget
 from carbondock.gui.stepper_rail import STEP_DEFINITIONS, StepperRail
 from carbondock.gui.steps import (
     EnginesStepWidget,
@@ -636,6 +651,10 @@ class MainWindow(QMainWindow):
     _batch_progress = Signal(int, int, str)
     _live_log = Signal(str, str)
     _busy_progress = Signal(int, int, str)
+    _cocrystal_names_ready = Signal(object)  # dict[str, str]
+    _cocrystal_lookup_state = Signal(bool, str)  # (fetching, message)
+    _autopilot_stage = Signal(int, str, str)  # (stage_idx, state, detail)
+    _autopilot_progress = Signal(int)
 
     def __init__(self, config: CarbonDockConfig | None = None) -> None:
         super().__init__()
@@ -644,12 +663,19 @@ class MainWindow(QMainWindow):
         self.project: Project | None = None
         self._target_boxes: dict[str, DockingBox] = {}
         self._offtarget_boxes: dict[str, DockingBox] = {}
+        self._cocrystal_names: dict[str, str] = {}
+        self._skip_online_ccd_lookup = os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+        self._ui_mode = "advanced" if self.config.ui.ui_mode == "advanced" else "basic"
+        self._basic_3d_visible = False
+        self._in_lobby = True
         self._cancel_event = threading.Event()
+        self._runners_lock = threading.Lock()
+        self._active_runners: set[TaskRunner] = set()
         self._active_workers = 0
         self._running_workers: set[FunctionWorker] = set()
         self.thread_pool = QThreadPool.globalInstance()
 
-        self.setWindowTitle(f"CarbonDock v{__version__} — Guided Molecular Docking Suite")
+        self.setWindowTitle(f"CarbonDock v{__version__} — Medicinal Chemistry Docking & Analysis Workbench")
         icon = load_app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
@@ -664,19 +690,32 @@ class MainWindow(QMainWindow):
         self.top_header = TopHeaderBar(central)
         root_layout.addWidget(self.top_header)
 
-        # 2. Vertical Splitter: (Stepper + Active Step) above (Minimized 32 px Activity Log Bar / Drawer)
+        # 2. Vertical Splitter: (Start Lobby / Basic Autopilot / Advanced 8-Step) above (Activity Log Bar)
         self.main_splitter = QSplitter(Qt.Orientation.Vertical, central)
         self.main_splitter.setChildrenCollapsible(False)
 
-        workspace = QWidget(self.main_splitter)
-        ws_lay = QHBoxLayout(workspace)
+        self.workspace_stack = QStackedWidget(self.main_splitter)
+        self.workspace_stack.setObjectName("workspace_stack")
+
+        # Page 0: Start Lobby
+        self.start_lobby = StartLobbyWidget(self.config, self.workspace_stack)
+        self.workspace_stack.addWidget(self.start_lobby)
+
+        # Page 1: Basic (Autopilot) 3-Screen Workflow
+        self.basic_autopilot = BasicAutopilotWidget(self.config, self.tools, self.workspace_stack)
+        self.workspace_stack.addWidget(self.basic_autopilot)
+
+        # Page 2: Advanced 8-Step Workbench
+        self.advanced_workspace = QWidget(self.workspace_stack)
+        self.advanced_workspace.setObjectName("advanced_workspace")
+        ws_lay = QHBoxLayout(self.advanced_workspace)
         ws_lay.setContentsMargins(0, 0, 0, 0)
         ws_lay.setSpacing(0)
 
-        self.stepper_rail = StepperRail(workspace)
+        self.stepper_rail = StepperRail(self.advanced_workspace)
         ws_lay.addWidget(self.stepper_rail)
 
-        content_col = QWidget(workspace)
+        content_col = QWidget(self.advanced_workspace)
         c_lay = QVBoxLayout(content_col)
         c_lay.setContentsMargins(0, 0, 0, 0)
         c_lay.setSpacing(0)
@@ -689,7 +728,14 @@ class MainWindow(QMainWindow):
         self.step5_prep = PrepQCStepWidget(self.config, self.step_stack)
         self.step6_pocket = PocketBoxStepWidget(self.config, self.tools, self.step_stack)
         self.step7_run = RunDockingStepWidget(self.config, self.step_stack)
-        self.results_tab = ResultsTab(self.step_stack, config=self.config)
+
+        self._adv_results_host = QWidget(self.step_stack)
+        self._adv_results_host.setObjectName("advanced_results_host")
+        self._adv_results_layout = QVBoxLayout(self._adv_results_host)
+        self._adv_results_layout.setContentsMargins(0, 0, 0, 0)
+        self._adv_results_layout.setSpacing(0)
+        self.results_tab = ResultsTab(self._adv_results_host, config=self.config)
+        self._adv_results_layout.addWidget(self.results_tab, 1)
 
         for w in (
             self.step1_project,
@@ -699,7 +745,7 @@ class MainWindow(QMainWindow):
             self.step5_prep,
             self.step6_pocket,
             self.step7_run,
-            self.results_tab,
+            self._adv_results_host,
         ):
             self.step_stack.addWidget(w)
         c_lay.addWidget(self.step_stack, 1)
@@ -723,7 +769,8 @@ class MainWindow(QMainWindow):
         c_lay.addWidget(self.step_footer)
 
         ws_lay.addWidget(content_col, 1)
-        self.main_splitter.addWidget(workspace)
+        self.workspace_stack.addWidget(self.advanced_workspace)
+        self.main_splitter.addWidget(self.workspace_stack)
 
         # 3. Minimized 32 px Bottom Activity Log Bar + Expandable Drawer
         self.activity_log = ActivityLogBar(self.main_splitter)
@@ -743,7 +790,8 @@ class MainWindow(QMainWindow):
 
         self._wire_signals()
         self._apply_ui_theme(self.config.ui.theme)
-        self.go_to_step(0)
+        self._mount_results_tab(self._ui_mode)
+        self.show_start_lobby()
         self._update_header_badges()
         self._update_step_statuses()
 
@@ -754,6 +802,29 @@ class MainWindow(QMainWindow):
         self.top_header.theme_toggled.connect(self._toggle_theme)
         self.top_header.reset_requested.connect(self._reset_for_new_docking)
         self.top_header.about_requested.connect(self._show_about_dialog)
+        self.top_header.mode_changed.connect(self._on_header_mode_changed)
+        self.top_header.lobby_requested.connect(self.show_start_lobby)
+
+        # Start Lobby
+        self.start_lobby.project_created.connect(self._on_lobby_project_created)
+        self.start_lobby.project_opened.connect(self._on_lobby_project_opened)
+        self.start_lobby.mode_preference_changed.connect(self._on_lobby_mode_pref_changed)
+
+        # Basic (Autopilot) 3-screen workflow
+        self.basic_autopilot.receptor_file_selected.connect(self._on_basic_receptor_file)
+        self.basic_autopilot.receptor_fetch_requested.connect(self._on_basic_fetch_receptor)
+        self.basic_autopilot.cocrystal_changed.connect(self._on_basic_cocrystal_changed)
+        self.basic_autopilot.add_cocrystal_requested.connect(self._on_basic_add_cocrystal_to_ligands)
+        self.basic_autopilot.redock_ref_toggled.connect(self._on_basic_redock_toggled)
+        self.basic_autopilot.ligand_files_selected.connect(self._on_basic_ligand_files)
+        self.basic_autopilot.smiles_import_requested.connect(self._on_basic_smiles_import)
+        self.basic_autopilot.ligands_cleared.connect(self._on_basic_ligands_cleared)
+        self.basic_autopilot.run_autopilot_requested.connect(self._run_autopilot)
+        self.basic_autopilot.cancel_requested.connect(self._cancel_active)
+        self.basic_autopilot.switch_to_advanced_requested.connect(lambda: self.set_ui_mode("advanced"))
+
+        # Track 3D viewer preference in Basic mode
+        self.results_tab.toggle_3d_btn.toggled.connect(self._on_results_3d_toggled)
 
         # Navigation
         self.stepper_rail.step_selected.connect(self.go_to_step)
@@ -830,9 +901,93 @@ class MainWindow(QMainWindow):
         self._batch_progress.connect(self._on_docking_progress)
         self._live_log.connect(self.activity_log.append_log)
         self._busy_progress.connect(self._on_busy_progress)
+        self._cocrystal_names_ready.connect(self._on_cocrystal_names_ready)
+        self._cocrystal_lookup_state.connect(self._on_cocrystal_lookup_state)
+        self._autopilot_stage.connect(self.basic_autopilot.set_run_stage)
+        self._autopilot_progress.connect(self.basic_autopilot.run_progress.setValue)
+
+    # ------------------------------------------------------------------
+    # Dual-UI Workspace Switching (Start Lobby / Basic Autopilot / Advanced)
+    # ------------------------------------------------------------------
+
+    def _on_results_3d_toggled(self, visible: bool) -> None:
+        if self._ui_mode == "basic":
+            self._basic_3d_visible = bool(visible)
+
+    def _mount_results_tab(self, mode: str) -> None:
+        normalized = "advanced" if mode == "advanced" else "basic"
+        if normalized == "advanced":
+            if self.results_tab.parent() is not self._adv_results_host:
+                self.results_tab.setParent(self._adv_results_host)
+            if self._adv_results_layout.indexOf(self.results_tab) < 0:
+                self._adv_results_layout.addWidget(self.results_tab, 1)
+            self.results_tab.show()
+            self.results_tab.set_3d_toggle_available(False)
+            self.results_tab.set_3d_viewer_visible(True)
+        else:
+            self.basic_autopilot.mount_results_widget(self.results_tab)
+            self.results_tab.set_3d_toggle_available(True)
+            self.results_tab.set_3d_viewer_visible(self._basic_3d_visible)
+
+    def show_start_lobby(self) -> None:
+        self._in_lobby = True
+        self.start_lobby.set_recent_projects(self.config.ui.recent_projects)
+        self.start_lobby.set_selected_mode(self._ui_mode)
+        self.top_header.set_ui_mode(self._ui_mode, in_lobby=True)
+        self.workspace_stack.setCurrentWidget(self.start_lobby)
+
+    def _on_lobby_mode_pref_changed(self, mode: str) -> None:
+        self._ui_mode = "advanced" if mode == "advanced" else "basic"
+        self.config.ui.ui_mode = self._ui_mode
+        self.config.save()
+        self.top_header.set_ui_mode(self._ui_mode, in_lobby=self._in_lobby)
+
+    def _on_header_mode_changed(self, mode: str) -> None:
+        if self._in_lobby and self.project is None:
+            self._on_lobby_mode_pref_changed(mode)
+            self.start_lobby.set_selected_mode(self._ui_mode)
+            return
+        self.set_ui_mode(mode, persist=True)
+
+    def set_ui_mode(self, mode: str, *, persist: bool = True) -> None:
+        normalized = "advanced" if str(mode).lower() == "advanced" else "basic"
+        self._ui_mode = normalized
+        if persist:
+            self.config.ui.ui_mode = normalized
+            self.config.save()
+        self._in_lobby = False
+        self.start_lobby.set_selected_mode(normalized)
+        self.top_header.set_ui_mode(normalized, in_lobby=False)
+        self._mount_results_tab(normalized)
+        if normalized == "basic":
+            self.workspace_stack.setCurrentWidget(self.basic_autopilot)
+            self.basic_autopilot.refresh_from_project(self.project)
+        else:
+            self.workspace_stack.setCurrentWidget(self.advanced_workspace)
+            self._sync_all_steps_from_project()
+
+    def _on_lobby_project_created(self, project: Project, mode: str) -> None:
+        self._on_project_created(project, target_mode=mode)
+
+    def _on_lobby_project_opened(self, project: Project, path_str: str, mode: str) -> None:
+        self._on_project_loaded(project)
+        self._record_recent_project(project, path_str)
+        self.set_ui_mode(mode, persist=True)
+        if mode == "basic":
+            has_poses = any(l.target_poses or l.engine_poses for l in project.ligands)
+            self.basic_autopilot.go_to_screen(2 if has_poses else 0)
+        else:
+            self.go_to_step(7 if any(l.target_poses or l.engine_poses for l in project.ligands) else 0)
+        self.activity_log.append_log("success", f"Loaded project: {path_str}")
 
     def go_to_step(self, index: int) -> None:
         clamped = max(0, min(self.step_stack.count() - 1, index))
+        if self.workspace_stack.currentWidget() is not self.advanced_workspace or self._in_lobby:
+            self._in_lobby = False
+            self._ui_mode = "advanced"
+            self.top_header.set_ui_mode("advanced", in_lobby=False)
+            self._mount_results_tab("advanced")
+            self.workspace_stack.setCurrentWidget(self.advanced_workspace)
         self.step_stack.setCurrentIndex(clamped)
         self.stepper_rail.set_current_step(clamped)
         title = STEP_DEFINITIONS[clamped][0]
@@ -905,6 +1060,8 @@ class MainWindow(QMainWindow):
     def _apply_ui_theme(self, theme_name: str) -> None:
         resolved = apply_theme(QApplication.instance() or self, theme_name)
         self.top_header.apply_theme(resolved)
+        self.start_lobby.apply_theme(resolved)
+        self.basic_autopilot.apply_theme(resolved)
         self.stepper_rail.apply_theme(resolved)
         self.activity_log.apply_theme(resolved)
         self.step1_project.apply_theme(resolved)
@@ -999,6 +1156,7 @@ class MainWindow(QMainWindow):
         self.config.add_recent_project(target)
         self.config.save()
         self.step1_project.set_recent_projects(self.config.ui.recent_projects)
+        self.start_lobby.set_recent_projects(self.config.ui.recent_projects)
 
     def _open_recent_project(self, path_str: str) -> None:
         p = Path(path_str)
@@ -1015,7 +1173,7 @@ class MainWindow(QMainWindow):
         self.go_to_step(7)
         self.activity_log.append_log("success", f"Loaded project: {p}")
 
-    def _on_project_created(self, project: Project) -> None:
+    def _on_project_created(self, project: Project, target_mode: str | None = None) -> None:
         raw_engines = self.step2_engines.selected_engines()
         engines = [e if isinstance(e, DockingProgram) else DockingProgram(e) for e in raw_engines]
         if engines:
@@ -1023,18 +1181,30 @@ class MainWindow(QMainWindow):
             project.program = engines[0]
         project.consensus_method = self.step2_engines.consensus_method()
         self.project = project
+        self._cocrystal_names = {}
         self._target_boxes.clear()
         self._offtarget_boxes.clear()
         self._sync_all_steps_from_project()
         self._record_recent_project(project)
-        self.go_to_step(1)
+        mode = target_mode or self._ui_mode
+        if target_mode is not None:
+            self.set_ui_mode(mode, persist=True)
+            if mode == "basic":
+                self.basic_autopilot.go_to_screen(0)
+            else:
+                self.go_to_step(1)
+        else:
+            self.go_to_step(1)
 
     def _on_project_loaded(self, project: Project) -> None:
         self.project = project
+        self._cocrystal_names = {}
         if project.target_box.center and project.target_box.size:
             self._target_boxes = {lig.id: project.target_box for lig in project.ligands}
         self._sync_all_steps_from_project()
         self._record_recent_project(project)
+        if project.target is not None and project.target.source_path:
+            self._trigger_cocrystal_name_lookup(Path(project.target.source_path))
 
     def _sync_all_steps_from_project(self) -> None:
         self.step1_project.set_project(self.project)
@@ -1044,9 +1214,472 @@ class MainWindow(QMainWindow):
         self.step5_prep.set_project(self.project)
         self.step6_pocket.set_project(self.project)
         self.step7_run.refresh_from_project(self.project)
+        self.basic_autopilot.set_project(self.project)
+        if self._cocrystal_names:
+            self.step6_pocket.set_cocrystal_names(self._cocrystal_names)
+            self.basic_autopilot.set_cocrystal_names(self._cocrystal_names)
         self.results_tab.set_project(self.project)
         self._update_header_badges()
         self._update_step_statuses()
+
+    def _on_cocrystal_lookup_state(self, fetching: bool, message: str) -> None:
+        self.basic_autopilot.set_ccd_lookup_status(fetching, message)
+        self.step6_pocket.set_ccd_lookup_status(fetching, message)
+        if fetching and message:
+            self.activity_log.append_log("process", message)
+
+    def _trigger_cocrystal_name_lookup(self, pdb_path: Path | None) -> None:
+        if pdb_path is None or not pdb_path.is_file():
+            self._cocrystal_lookup_state.emit(False, "")
+            return
+        local_names = extract_pdb_hetnam(pdb_path)
+        if local_names:
+            self._on_cocrystal_names_ready(local_names)
+        if self._skip_online_ccd_lookup:
+            self._cocrystal_lookup_state.emit(False, "")
+            return
+
+        self._cocrystal_lookup_state.emit(True, "Fetching co-crystal ligand chemical name(s)...")
+
+        def _fetch_names() -> dict[str, str]:
+            try:
+                lig_hets = StructureInfo(pdb_path).classify_hetatms()["ligands"]
+                codes = sorted({h.res_name.strip().upper() for h in lig_hets if h.res_name.strip()})
+                resolved: dict[str, str] = {}
+                for code in codes:
+                    name = resolve_cocrystal_name(code, pdb_path, allow_online=True, timeout=3.0)
+                    if name:
+                        resolved[code] = name
+                return resolved
+            finally:
+                self._cocrystal_lookup_state.emit(False, "")
+
+        worker = FunctionWorker("ccd_name_lookup", _fetch_names)
+        worker.signals.finished.connect(lambda res: self._cocrystal_names_ready.emit(res) if res else None)
+        worker.signals.error.connect(lambda _err: self._cocrystal_lookup_state.emit(False, ""))
+        self.thread_pool.start(worker)
+
+    def _on_cocrystal_names_ready(self, names: dict[str, str]) -> None:
+        if not isinstance(names, dict) or not names:
+            return
+        self._cocrystal_names.update({str(k).upper(): str(v) for k, v in names.items() if k and v})
+        self.step6_pocket.set_cocrystal_names(self._cocrystal_names)
+        self.basic_autopilot.set_cocrystal_names(self._cocrystal_names)
+
+    # ------------------------------------------------------------------
+    # Basic (Autopilot) Input Handlers & End-to-End Pipeline
+    # ------------------------------------------------------------------
+
+    def _on_basic_receptor_file(self, path_str: str) -> None:
+        if self.project is None:
+            return
+        self.step3_receptor.load_receptor_path(Path(path_str), is_offtarget=False)
+        self.basic_autopilot.refresh_from_project(self.project)
+
+    def _on_basic_fetch_receptor(self, code: str) -> None:
+        if self.project is None:
+            return
+        raw = code.strip()
+        if not raw:
+            return
+        dest = self.project.receptors_dir
+
+        def _fetch() -> Path:
+            if is_pdb_code(raw):
+                return fetch_pdb_from_rcsb(raw, dest)
+            if is_uniprot_id(raw):
+                return fetch_alphafold_from_ebi(raw, dest)
+            raise ValueError(f"Unrecognized identifier '{raw}'. Enter a 4-char PDB ID or UniProt ID.")
+
+        def _done(path: Path) -> None:
+            self.step3_receptor.load_receptor_path(Path(path), is_offtarget=False)
+            self.basic_autopilot.refresh_from_project(self.project)
+            self.activity_log.append_log("success", f"Fetched receptor: {Path(path).name}")
+
+        worker = FunctionWorker("basic_fetch_receptor", _fetch)
+        self._submit_worker(worker, busy_message=f"Fetching receptor {raw}...", on_finished=_done)
+
+    def _on_basic_cocrystal_changed(self, selection: str) -> None:
+        if self.project is None or self.project.target is None or not selection:
+            return
+        self.project.target_box.mode = BoxMode.HETERO
+        self.project.target_box.selection = selection
+        self.project.target.water_reference_selection = selection
+        self.step6_pocket.sync_reference_selection(selection, switch_to_hetero=True)
+        self.basic_autopilot.refresh_from_project(self.project)
+
+    def _on_basic_add_cocrystal_to_ligands(self, selection: str) -> None:
+        if self.project is None or self.project.target is None or not selection:
+            return
+        src = Path(self.project.target.source_path)
+        if not src.is_file():
+            return
+        try:
+            info = StructureInfo(src)
+            safe_tag = selection.replace(":", "_")
+            out_pdb = self.project.receptors_dir / f"{self.project.target.name}_cocrystal_{safe_tag}.pdb"
+            info.extract_het_ligand(selection, out_pdb)
+            self.project.reference_ligand = out_pdb
+            self.project.reference_ligand_selection = selection
+            self.project.target.water_reference_selection = selection
+            self._on_reference_ligand_set(out_pdb)
+        except Exception as exc:  # noqa: BLE001
+            self.activity_log.append_log("warning", f"Could not extract co-crystal {selection}: {exc}")
+        self.basic_autopilot.refresh_from_project(self.project)
+
+    def _on_basic_redock_toggled(self, checked: bool) -> None:
+        if checked:
+            sel = str(self.basic_autopilot.cocrystal_combo.currentData() or "").strip()
+            if sel:
+                self._on_basic_add_cocrystal_to_ligands(sel)
+
+    def _on_basic_ligand_files(self, paths: list[str]) -> None:
+        if self.project is None or not paths:
+            return
+        self.step4_ligands.ingest_paths([Path(p) for p in paths])
+        self.basic_autopilot.refresh_from_project(self.project)
+
+    def _on_basic_smiles_import(self, text: str) -> None:
+        if self.project is None or not text.strip():
+            return
+        self.step4_ligands.smiles_text.setPlainText(text)
+        self.step4_ligands._commit_pasted_smiles()
+        self.basic_autopilot.refresh_from_project(self.project)
+
+    def _on_basic_ligands_cleared(self) -> None:
+        if self.project is None:
+            return
+        self.step4_ligands._clear_all()
+        self.basic_autopilot.refresh_from_project(self.project)
+
+    def _run_autopilot(self, preset_id: str) -> None:
+        proj = self.project
+        if proj is None or proj.target is None or not Path(proj.target.source_path).is_file():
+            QMessageBox.warning(self, "Missing Receptor", "Load or fetch a receptor structure first.")
+            self.basic_autopilot.go_to_screen(0)
+            return
+        if not proj.ligands:
+            QMessageBox.warning(self, "Missing Ligands", "Add at least one ligand file or paste SMILES first.")
+            self.basic_autopilot.go_to_screen(0)
+            return
+
+        plan = evaluate_autopilot_plan(
+            proj,
+            self.tools,
+            preset=preset_id,
+            config=self.config,
+            cocrystal_names=self._cocrystal_names,
+            allow_online_lookup=False,
+        )
+        engines = [DockingProgram(e) for e in plan.engines]
+        required: list[str] = []
+        for eng in engines:
+            required.extend(self._required_tools_for_program(eng))
+        if not self._ensure_tools(required):
+            self.basic_autopilot.go_to_screen(0)
+            return
+
+        proj.selected_engines = list(engines)
+        proj.program = engines[0]
+        proj.consensus_method = str(plan.parameter_updates.get("consensus.method", "ecr"))
+        proj.parameter_provenance = dict(plan.resolved_params)
+        proj.autopilot_log = [d.to_dict() for d in plan.decisions]
+        save_project(proj)
+
+        self._cancel_event.clear()
+        self.basic_autopilot.reset_run_stages()
+        self.basic_autopilot.set_running(True, f"Starting Autopilot ({plan.preset_id})...")
+
+        exhaust = int(plan.parameter_updates.get("docking.exhaustiveness", 8))
+        num_poses = int(plan.parameter_updates.get("docking.num_poses", 9))
+        use_cache = bool(plan.parameter_updates.get("docking.use_cache", True))
+        plip_top_n = int(plan.parameter_updates.get("plip.top_n_poses", 0))
+        max_workers = max(1, int(self.config.batch.max_parallel_ligands))
+        rmsd_cutoff = float(self.config.consensus.pose_rmsd_cutoff)
+        prot_cfg = self.config.protonation
+        default_box_size = float(self.config.box.default_box_size)
+        box_strategy = str(self.config.batch.box_sizing)
+        # Build engines on the Qt main thread (reads step2_engines widget configs safely).
+        engine_impls: list[tuple[DockingProgram, Any]] = []
+        for eng in engines:
+            eng_impl = self._build_engine_for(eng, proj)
+            if hasattr(eng_impl, "config"):
+                if hasattr(eng_impl.config, "exhaustiveness"):
+                    eng_impl.config.exhaustiveness = exhaust
+                if hasattr(eng_impl.config, "num_poses"):
+                    eng_impl.config.num_poses = num_poses
+            engine_impls.append((eng, eng_impl))
+
+        # Respect any user-selected co-crystal box already set on the project.
+        chosen_het_sel = (
+            proj.target_box.selection
+            if (proj.target_box.mode == BoxMode.HETERO and proj.target_box.selection)
+            else plan.box_selection
+        )
+
+        def _autopilot_task() -> tuple[Project, list[PLIPReport]]:
+            assert proj.target is not None
+            shared_runner = TaskRunner(cancel_event=self._cancel_event)
+            self._register_runner(shared_runner)
+            try:
+                # Stage 0: Prepare receptor & ligands
+                self._autopilot_stage.emit(0, "running", "Preparing receptor and ligands...")
+                self._autopilot_progress.emit(10)
+                if proj.target.needs_preparation or not (proj.target.prepared_pdbqt and Path(proj.target.prepared_pdbqt).is_file()):
+                    prepare_receptor(
+                        proj.target,
+                        output_dir=proj.receptors_dir,
+                        ph=proj.ph,
+                        forcefield=self.config.pdb2pqr.forcefield,
+                        tools=self.tools,
+                        runner=shared_runner,
+                        project=proj,
+                        on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
+                    )
+                if self._cancel_event.is_set():
+                    return proj, []
+                unready = [
+                    l for l in proj.ligands
+                    if l.status != LigandStatus.READY or not (l.prepared_pdbqt and Path(l.prepared_pdbqt).is_file())
+                ]
+                if unready:
+                    prepare_ligand_batch(
+                        unready,
+                        project=proj,
+                        ph=proj.ph,
+                        protonate=prot_cfg.enabled,
+                        strip_salts=prot_cfg.strip_salts,
+                        standardize_tautomers=prot_cfg.standardize_tautomers,
+                        protonation_backend=prot_cfg.program,
+                        max_workers=max_workers,
+                        skip_failed=True,
+                        tools=self.tools,
+                        cancel_event=self._cancel_event,
+                    )
+                if self._cancel_event.is_set():
+                    return proj, []
+                ready_n = sum(1 for l in proj.ligands if l.prepared_pdbqt and Path(l.prepared_pdbqt).is_file())
+                self._live_log.emit("process", f"Autopilot prep complete: {ready_n}/{len(proj.ligands)} ligand(s) ready.")
+                self._autopilot_stage.emit(0, "done", f"Preparation complete ({ready_n}/{len(proj.ligands)} ready).")
+                self._autopilot_progress.emit(28)
+
+                # Stage 1: Resolve pocket (default co-crystal hetero, else Auto-Pocket)
+                self._autopilot_stage.emit(1, "running", "Resolving binding pocket...")
+                rec_for_box = proj.target.source_path if Path(proj.target.source_path).is_file() else proj.target.prepared_pdb
+                info = StructureInfo(rec_for_box)
+                box: DockingBox | None = None
+                if chosen_het_sel and (plan.box_mode == BoxMode.HETERO.value or proj.target_box.mode == BoxMode.HETERO):
+                    cx, cy, cz = info.selection_center(chosen_het_sel)
+                    box = DockingBox(
+                        mode=BoxMode.HETERO,
+                        selection=chosen_het_sel,
+                        center=(cx, cy, cz),
+                        size=(default_box_size,) * 3,
+                    )
+                else:
+                    pockets = detect_and_rank_pockets(
+                        rec_for_box,
+                        ligands=proj.ligands,
+                        backend="auto",
+                        tools=self.tools,
+                        cancel_event=self._cancel_event,
+                    )
+                    if self._cancel_event.is_set():
+                        return proj, []
+                    if pockets:
+                        top_p = pockets[0]
+                        box = DockingBox(
+                            mode=BoxMode.AUTOMATIC,
+                            selection=top_p.pocket_id,
+                            center=top_p.center,
+                            size=top_p.recommended_box_size,
+                        )
+                    else:
+                        base_box = DockingBox(mode=BoxMode.AUTOMATIC, size=(default_box_size,) * 3)
+                        box_map = compute_series_box(
+                            info,
+                            base_box,
+                            proj.ligands,
+                            strategy=box_strategy,
+                            auto_detect_pocket=True,
+                            tools=self.tools,
+                        )
+                        box = next(
+                            iter(box_map.values()),
+                            DockingBox(
+                                mode=BoxMode.AUTOMATIC,
+                                center=info.geometric_center(),
+                                size=(default_box_size,) * 3,
+                            ),
+                        )
+                proj.target_box = box
+                self._target_boxes = {lig.id: box for lig in proj.ligands}
+                lbl = f"{chosen_het_sel} — {plan.box_selection_name}" if (chosen_het_sel and plan.box_selection_name) else (box.selection or "Auto-Pocket")
+                self._live_log.emit("process", f"Autopilot pocket resolved: {lbl} center={box.center} size={box.size}")
+                self._autopilot_stage.emit(1, "done", f"Pocket resolved: {lbl}")
+                self._autopilot_progress.emit(42)
+
+                if self._cancel_event.is_set():
+                    return proj, []
+
+                # Stage 2: Docking & 5-layer Pose Audit
+                candidates = [l for l in proj.ligands if l.prepared_pdbqt and Path(l.prepared_pdbqt).is_file()]
+                if not candidates:
+                    msg = "No prepared ligands available for docking."
+                    self._live_log.emit("error", msg)
+                    self._autopilot_stage.emit(2, "failed", msg)
+                    return proj, []
+
+                self._autopilot_stage.emit(2, "running", f"Docking {len(candidates)} ligand(s) with {', '.join(plan.engines)}...")
+                by_lig = {l.id: l for l in candidates}
+                cache = DockingCache(proj.db_path) if use_cache else None
+                is_consensus = len(engine_impls) >= 2
+
+                for eng_idx, (eng, engine_impl) in enumerate(engine_impls):
+                    if self._cancel_event.is_set():
+                        break
+                    eng_key = eng.value
+                    eng_tag = _ENGINE_DIR_TAGS.get(eng, "dock")
+                    jobs: list[DockingJob] = []
+                    ck_map: dict[str, str] = {}
+                    for lig in candidates:
+                        base_out = proj.ligand_results_dir(lig.id) / eng_tag if is_consensus else proj.ligand_results_dir(lig.id)
+                        ck = (
+                            compute_docking_cache_key(
+                                proj.target.prepared_pdbqt or proj.target.source_path,
+                                lig.prepared_pdbqt or lig.source_path,
+                                box,
+                                eng_key,
+                                {"exhaustiveness": exhaust, "num_poses": num_poses},
+                                score_only=False,
+                            )
+                            if cache is not None
+                            else ""
+                        )
+                        cached = cache.get(ck) if (cache is not None and ck) else None
+                        if cached is not None:
+                            for cp in cached:
+                                cp.engine = eng_key
+                            lig.engine_poses[eng_key] = cached
+                            lig.engine_statuses[eng_key] = "completed"
+                            if not lig.target_poses or eng_idx == 0:
+                                lig.target_poses = cached
+                            self._live_log.emit("info", f"[{eng_key}] {lig.name}: [CACHE HIT] ({len(cached)} pose(s))")
+                        else:
+                            jobs.append(DockingJob(ligand=lig, receptor=proj.target, box=box, output_dir=base_out / "target"))
+                            if ck:
+                                ck_map[lig.id] = ck
+                    outcomes = engine_impl.dock_batch(jobs, max_workers=max_workers, skip_failed=True) if jobs else []
+                    for out in outcomes:
+                        lig = by_lig.get(out.ligand_id)
+                        if lig is None:
+                            continue
+                        if out.ok:
+                            for pose in out.poses:
+                                pose.engine = eng_key
+                            if cache is not None and out.ligand_id in ck_map:
+                                cache.put(ck_map[out.ligand_id], out.poses, meta={"engine": eng_key, "ligand_id": out.ligand_id})
+                            lig.engine_poses[eng_key] = out.poses
+                            lig.engine_statuses[eng_key] = "completed"
+                            if not lig.target_poses or eng_idx == 0:
+                                lig.target_poses = out.poses
+                            best_aff = f"{min(p.affinity_kcal for p in out.poses):.2f} kcal/mol" if out.poses else "no poses"
+                            self._live_log.emit("success", f"[{eng_key}] {lig.name}: OK ({len(out.poses)} pose(s), best {best_aff})")
+                        else:
+                            lig.engine_statuses[eng_key] = "failed"
+                            lig.engine_errors[eng_key] = out.error or "error"
+                            self._live_log.emit("warning", f"[{eng_key}] {lig.name}: FAILED — {out.error or 'error'}")
+                    self._autopilot_progress.emit(42 + int(34 * (eng_idx + 1) / max(1, len(engine_impls))))
+
+                if self._cancel_event.is_set():
+                    return proj, []
+
+                completed_n = 0
+                for lig in candidates:
+                    if any(lig.engine_poses.get(e.value) for e in engines):
+                        lig.status = LigandStatus.COMPLETED
+                        completed_n += 1
+                    else:
+                        lig.status = LigandStatus.FAILED
+                        lig.error = "; ".join(f"{k}: {v}" for k, v in lig.engine_errors.items()) or "All engines failed"
+
+                if completed_n == 0:
+                    self._autopilot_stage.emit(2, "failed", "All docking jobs failed — check Activity Log.")
+                    save_project(proj)
+                    return proj, []
+
+                if proj.reference_ligand is not None and Path(proj.reference_ligand).is_file():
+                    ref_path = Path(proj.reference_ligand)
+                    for lig in candidates:
+                        if lig.target_poses:
+                            annotate_poses_with_ref_rmsd(lig.target_poses, ref_path)
+                        for e_poses in lig.engine_poses.values():
+                            annotate_poses_with_ref_rmsd(e_poses, ref_path)
+
+                if is_consensus:
+                    compute_consensus_ranking(
+                        proj.ligands,
+                        [e.value for e in engines],
+                        method=proj.consensus_method,
+                        pose_rmsd_cutoff=rmsd_cutoff,
+                        compute_pose_rmsd=True,
+                    )
+                self._autopilot_stage.emit(2, "done", f"Docking finished ({completed_n}/{len(candidates)} completed).")
+
+                # Stage 3: PLIP + 5-layer Pose Audit
+                self._autopilot_stage.emit(3, "running", "Running Pose Audit & interactions...")
+                plip_reports: list[PLIPReport] = []
+                if plip_top_n > 0 and not self._cancel_event.is_set():
+                    try:
+                        svc = PLIPService(config=self.config.plip, tools=self.tools, cancel_event=self._cancel_event)
+                        plip_reports = svc.analyze_batch(proj, top_k_poses=plip_top_n, max_workers=max_workers, skip_failed=True)
+                    except Exception as exc:  # noqa: BLE001
+                        self._live_log.emit("warning", f"Autopilot PLIP skipped: {exc}")
+                if self._cancel_event.is_set():
+                    return proj, []
+                try:
+                    audit_project_poses(proj, plip_reports=plip_reports, pose_rmsd_cutoff=rmsd_cutoff)
+                except Exception as exc:  # noqa: BLE001
+                    self._live_log.emit("warning", f"Autopilot Pose Audit skipped: {exc}")
+
+                save_project(proj)
+                self._autopilot_stage.emit(3, "done", f"Evidence profile ready ({len(plip_reports)} PLIP report(s)).")
+                self._autopilot_progress.emit(100)
+                return proj, plip_reports
+            finally:
+                self._unregister_runner(shared_runner)
+
+        def _on_autopilot_done(payload: tuple[Project, list[PLIPReport]]) -> None:
+            done_proj, reports = payload
+            if self._cancel_event.is_set():
+                self.basic_autopilot.set_running(False, "Autopilot cancelled by user.")
+                for idx in range(4):
+                    if self.basic_autopilot.stage_badges[idx].text() == "Running…":
+                        self.basic_autopilot.set_run_stage(idx, "skipped", "Cancelled by user.")
+                self.basic_autopilot.refresh_from_project(done_proj)
+                self.activity_log.append_log("warning", "Autopilot run cancelled by user.")
+                return
+            done_cnt = sum(1 for l in done_proj.ligands if l.status == LigandStatus.COMPLETED)
+            self.basic_autopilot.set_running(
+                False,
+                f"Autopilot complete — {done_cnt}/{len(done_proj.ligands)} docked, {len(reports)} PLIP report(s)."
+                if done_cnt > 0
+                else "Autopilot finished with 0 docked ligands — check Activity Log.",
+            )
+            self._sync_all_steps_from_project()
+            for rep in reports:
+                self.results_tab.register_plip_report(rep)
+            self.results_tab.refresh_ranking()
+            self.basic_autopilot.refresh_from_project(done_proj)
+            if done_cnt > 0 and self._ui_mode == "basic":
+                self.basic_autopilot.go_to_screen(2)
+            self.activity_log.append_log(
+                "success" if done_cnt > 0 else "warning",
+                f"Autopilot run finished: {done_cnt}/{len(done_proj.ligands)} ligand(s), {len(reports)} PLIP report(s).",
+            )
+
+        worker = FunctionWorker("autopilot_run", _autopilot_task)
+        self._submit_worker(worker, busy_message="Running Autopilot...", on_finished=_on_autopilot_done)
 
     def _on_engines_changed(self, engines: list[DockingProgram]) -> None:
         coerced = [e if isinstance(e, DockingProgram) else DockingProgram(e) for e in engines]
@@ -1064,6 +1697,9 @@ class MainWindow(QMainWindow):
         self._update_step_statuses()
         self.step5_prep.refresh_from_project(self.project)
         self.step6_pocket.set_project(self.project)
+        self.basic_autopilot.refresh_from_project(self.project)
+        if self.project is not None and self.project.target is not None and self.project.target.source_path:
+            self._trigger_cocrystal_name_lookup(Path(self.project.target.source_path))
 
     def _on_reference_ligand_set(self, ref_path: Path) -> None:
         if self.project is not None:
@@ -1091,6 +1727,7 @@ class MainWindow(QMainWindow):
         self._update_step_statuses()
         self.step5_prep.refresh_from_project(self.project)
         self.step7_run.refresh_from_project(self.project)
+        self.basic_autopilot.refresh_from_project(self.project)
 
     def _on_config_changed(self, cfg: CarbonDockConfig) -> None:
         self.config = cfg
@@ -1171,6 +1808,14 @@ class MainWindow(QMainWindow):
         if self._active_workers == 0:
             self.activity_log.clear_progress()
 
+    def _register_runner(self, runner: TaskRunner) -> None:
+        with self._runners_lock:
+            self._active_runners.add(runner)
+
+    def _unregister_runner(self, runner: TaskRunner) -> None:
+        with self._runners_lock:
+            self._active_runners.discard(runner)
+
     def _on_worker_error(self, err_text: str, worker: FunctionWorker | None = None) -> None:
         if worker is not None:
             self._running_workers.discard(worker)
@@ -1179,13 +1824,21 @@ class MainWindow(QMainWindow):
             self.activity_log.clear_progress()
         self.step5_prep.set_running(False, "Preparation failed — check Activity Log.")
         self.step7_run.set_running(False, "Docking failed — check Activity Log.")
+        self.basic_autopilot.set_running(False, "Execution failed — check Activity Log.")
         self.results_tab.set_plip_running(False)
         self.activity_log.append_log("error", err_text)
         QMessageBox.critical(self, "Execution Error", err_text.splitlines()[0])
 
     def _cancel_active(self) -> None:
         self._cancel_event.set()
-        self.activity_log.append_log("warning", "Cancellation requested...")
+        with self._runners_lock:
+            runners = list(self._active_runners)
+        for runner in runners:
+            runner.cancel()
+        self.basic_autopilot.set_running(False, "Cancelling active task...")
+        self.step5_prep.status_lbl.setText("Cancelling preparation...")
+        self.step7_run.status_lbl.setText("Cancelling docking...")
+        self.activity_log.append_log("warning", "Cancellation requested — stopping active task(s)...")
 
     def _run_preparation(self, *, failed_only: bool = False) -> None:
         proj = self.project
@@ -1215,76 +1868,89 @@ class MainWindow(QMainWindow):
 
         def _prep_task() -> Project:
             assert proj.target is not None
-            if not failed_only:
-                self._live_log.emit("process", f"Preparing target receptor: {proj.target.name} (pH {proj.ph:.2f})...")
-                self._busy_progress.emit(0, 0, f"Preparing receptor {proj.target.name}...")
-                prepare_receptor(
-                    proj.target,
-                    output_dir=proj.receptors_dir,
-                    ph=proj.ph,
-                    forcefield=ff,
-                    tools=self.tools,
-                    project=proj,
-                    on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
-                )
-                self._live_log.emit("success", f"Target receptor ready: {proj.target.name}")
-                if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
-                    self._live_log.emit("process", f"Preparing off-target receptor: {proj.offtarget.name}...")
+            shared_runner = TaskRunner(cancel_event=self._cancel_event)
+            self._register_runner(shared_runner)
+            try:
+                if not failed_only:
+                    self._live_log.emit("process", f"Preparing target receptor: {proj.target.name} (pH {proj.ph:.2f})...")
+                    self._busy_progress.emit(0, 0, f"Preparing receptor {proj.target.name}...")
                     prepare_receptor(
-                        proj.offtarget,
+                        proj.target,
                         output_dir=proj.receptors_dir,
                         ph=proj.ph,
                         forcefield=ff,
                         tools=self.tools,
+                        runner=shared_runner,
                         project=proj,
                         on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
                     )
-                    self._live_log.emit("success", f"Off-target receptor ready: {proj.offtarget.name}")
+                    if self._cancel_event.is_set():
+                        return proj
+                    self._live_log.emit("success", f"Target receptor ready: {proj.target.name}")
+                    if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
+                        self._live_log.emit("process", f"Preparing off-target receptor: {proj.offtarget.name}...")
+                        prepare_receptor(
+                            proj.offtarget,
+                            output_dir=proj.receptors_dir,
+                            ph=proj.ph,
+                            forcefield=ff,
+                            tools=self.tools,
+                            runner=shared_runner,
+                            project=proj,
+                            on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
+                        )
+                        if self._cancel_event.is_set():
+                            return proj
+                        self._live_log.emit("success", f"Off-target receptor ready: {proj.offtarget.name}")
 
-            if enum_stereo and not failed_only:
-                proj.ligands = expand_undefined_stereoisomers(
-                    proj.ligands,
-                    proj.ligands_dir,
-                    max_stereoisomers=max_stereo,
-                )
-
-            target_ligs = [l for l in proj.ligands if l.status == LigandStatus.FAILED] if failed_only else proj.ligands
-
-            def _on_lig_prog(done: int, total: int, res) -> None:
-                lig = res.value if isinstance(getattr(res, "value", None), LigandItem) else None
-                if lig is not None and lig.status == LigandStatus.READY:
-                    prot_lbl = {
-                        "dimorphite_dl": f"Dimorphite-DL (pH {proj.ph:.1f})",
-                        "obabel": f"Open Babel (pH {proj.ph:.1f})",
-                        "disabled": "disabled",
-                        "prebuilt": "prebuilt",
-                    }.get(lig.protonation_backend, lig.protonation_backend or "default")
-                    pdbqt_lbl = {"meeko": "Meeko", "obabel": "Open Babel", "prebuilt": "prebuilt"}.get(
-                        lig.prep_backend, lig.prep_backend or "default"
+                if enum_stereo and not failed_only:
+                    proj.ligands = expand_undefined_stereoisomers(
+                        proj.ligands,
+                        proj.ligands_dir,
+                        max_stereoisomers=max_stereo,
                     )
-                    note = f" [{lig.prep_note}]" if lig.prep_note else ""
-                    msg = f"Prepared [{done}/{total}] {lig.id} ({lig.name}) — Protonation: {prot_lbl} | PDBQT: {pdbqt_lbl}{note}"
-                    self._live_log.emit("process", msg)
-                    self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
-                elif lig is not None:
-                    self._live_log.emit("warning", f"Ligand failed [{done}/{total}] {lig.id}: {lig.error or 'error'}")
-                    self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
 
-            prepare_ligand_batch(
-                target_ligs,
-                project=proj,
-                ph=proj.ph,
-                protonate=protonate,
-                strip_salts=strip_salts,
-                standardize_tautomers=tautomers,
-                protonation_backend=prot_backend,
-                max_workers=max_workers,
-                skip_failed=self.config.batch.skip_failed,
-                tools=self.tools,
-                on_progress=_on_lig_prog,
-            )
-            save_project(proj)
-            return proj
+                target_ligs = [l for l in proj.ligands if l.status == LigandStatus.FAILED] if failed_only else proj.ligands
+
+                def _on_lig_prog(done: int, total: int, res) -> None:
+                    lig = res.value if isinstance(getattr(res, "value", None), LigandItem) else None
+                    if lig is not None and lig.status == LigandStatus.READY:
+                        prot_lbl = {
+                            "dimorphite_dl": f"Dimorphite-DL (pH {proj.ph:.1f})",
+                            "obabel": f"Open Babel (pH {proj.ph:.1f})",
+                            "disabled": "disabled",
+                            "prebuilt": "prebuilt",
+                        }.get(lig.protonation_backend, lig.protonation_backend or "default")
+                        pdbqt_lbl = {"meeko": "Meeko", "obabel": "Open Babel", "prebuilt": "prebuilt"}.get(
+                            lig.prep_backend, lig.prep_backend or "default"
+                        )
+                        note = f" [{lig.prep_note}]" if lig.prep_note else ""
+                        msg = f"Prepared [{done}/{total}] {lig.id} ({lig.name}) — Protonation: {prot_lbl} | PDBQT: {pdbqt_lbl}{note}"
+                        self._live_log.emit("process", msg)
+                        self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
+                    elif lig is not None:
+                        self._live_log.emit("warning", f"Ligand failed [{done}/{total}] {lig.id}: {lig.error or 'error'}")
+                        self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
+
+                prepare_ligand_batch(
+                    target_ligs,
+                    project=proj,
+                    ph=proj.ph,
+                    protonate=protonate,
+                    strip_salts=strip_salts,
+                    standardize_tautomers=tautomers,
+                    protonation_backend=prot_backend,
+                    max_workers=max_workers,
+                    skip_failed=self.config.batch.skip_failed,
+                    tools=self.tools,
+                    cancel_event=self._cancel_event,
+                    on_progress=_on_lig_prog,
+                )
+                if not self._cancel_event.is_set():
+                    save_project(proj)
+                return proj
+            finally:
+                self._unregister_runner(shared_runner)
 
         worker = FunctionWorker("prepare_all", _prep_task)
         self._submit_worker(
@@ -1300,6 +1966,11 @@ class MainWindow(QMainWindow):
         self.step6_pocket.set_project(proj)
         self.step7_run.refresh_from_project(proj)
         self._update_step_statuses()
+        if self._cancel_event.is_set():
+            msg = "Preparation cancelled by user."
+            self.step5_prep.status_lbl.setText(msg)
+            self.activity_log.append_log("warning", msg)
+            return
         ready = sum(1 for l in proj.ligands if l.status == LigandStatus.READY)
         dl_cnt = sum(1 for l in proj.ligands if l.status == LigandStatus.READY and l.protonation_backend == "dimorphite_dl")
         ob_prot_cnt = sum(1 for l in proj.ligands if l.status == LigandStatus.READY and l.protonation_backend == "obabel")
@@ -1677,6 +2348,11 @@ class MainWindow(QMainWindow):
         for rep in reports:
             self.results_tab.register_plip_report(rep)
         self._update_step_statuses()
+        if self._cancel_event.is_set():
+            msg = "Docking cancelled by user."
+            self.step7_run.status_lbl.setText(msg)
+            self.activity_log.append_log("warning", msg)
+            return
         done_cnt = sum(1 for l in proj.ligands if l.status == LigandStatus.COMPLETED)
         summary = f"Docking finished: {done_cnt}/{len(proj.ligands)} completed, {len(reports)} PLIP report(s)."
         self.activity_log.append_log("success", summary)
@@ -1996,6 +2672,7 @@ class MainWindow(QMainWindow):
                 return
             self._cancel_event.set()
         self.project = None
+        self._cocrystal_names = {}
         self._target_boxes.clear()
         self._offtarget_boxes.clear()
         self.step1_project.reset()
@@ -2005,11 +2682,12 @@ class MainWindow(QMainWindow):
         self.step5_prep.reset()
         self.step6_pocket.reset()
         self.step7_run.reset()
+        self.basic_autopilot.set_project(None)
         self.results_tab.set_project(None)
         self.stepper_rail.reset_statuses()
-        self.go_to_step(0)
         self._update_header_badges()
-        self.activity_log.append_log("info", "Workspace reset — ready for a new project.")
+        self.show_start_lobby()
+        self.activity_log.append_log("info", "Workspace reset — returned to Start Lobby.")
 
     def closeEvent(self, event) -> None:
         if self._active_workers > 0:

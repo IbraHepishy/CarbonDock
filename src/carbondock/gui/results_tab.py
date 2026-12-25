@@ -822,6 +822,7 @@ class ResultsTab(QWidget):
                         target_row = row
                         break
             self.ranking_table.selectRow(target_row)
+            self._on_ligand_selected()
         self.sar_panel.set_data(self._project, list(self._reports_cache.values()))
 
     @staticmethod
@@ -1037,6 +1038,7 @@ class ResultsTab(QWidget):
                         target_row = row
                         break
             self.poses_table.selectRow(target_row)
+            self._on_pose_selected()
         else:
             self._current_report = None
             self._refresh_plip_table()

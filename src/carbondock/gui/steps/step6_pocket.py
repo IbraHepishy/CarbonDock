@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from carbondock.chemistry.binding_site import compute_series_box
+from carbondock.chemistry.pdb_fetch import extract_pdb_hetnam
 from carbondock.chemistry.pockets import PocketInfo, detect_and_rank_pockets
 from carbondock.chemistry.structure import HetResidueInfo, StructureInfo
 from carbondock.core.config import CarbonDockConfig
@@ -56,6 +57,7 @@ class PocketBoxStepWidget(QWidget):
         self._offtarget_info: StructureInfo | None = None
         self._pockets: list[PocketInfo] = []
         self._hetero_items: list[HetResidueInfo] = []
+        self._cocrystal_names: dict[str, str] = {}
         self._loaded_target_key: tuple[str, str, tuple[str, ...]] | None = None
         self._theme = "light"
 
@@ -86,8 +88,9 @@ class PocketBoxStepWidget(QWidget):
         cf = QFormLayout(cfg_box)
         mode_row = QHBoxLayout()
         self.mode_combo = QComboBox(cfg_box)
+        self.mode_combo.setObjectName("step6_mode_combo")
+        self.mode_combo.addItem("Co-Crystal Hetero Ligand (Default when present)", BoxMode.HETERO)
         self.mode_combo.addItem("Automatic (Ranked Pocket Detection)", BoxMode.AUTOMATIC)
-        self.mode_combo.addItem("Co-Crystal Hetero Ligand", BoxMode.HETERO)
         self.mode_combo.addItem("Residue Picker", BoxMode.RESIDUES)
         self.mode_combo.addItem("Custom Box Coordinates", BoxMode.CUSTOM)
         self.strategy_combo = QComboBox(cfg_box)
@@ -140,7 +143,14 @@ class PocketBoxStepWidget(QWidget):
         # Hetero selector
         self.hetero_label = QLabel("Co-Crystal Hetero:", cfg_box)
         self.hetero_combo = QComboBox(cfg_box)
+        self.hetero_combo.setObjectName("step6_hetero_combo")
         cf.addRow(self.hetero_label, self.hetero_combo)
+
+        self.ccd_status_lbl = QLabel("", cfg_box)
+        self.ccd_status_lbl.setObjectName("step6_ccd_status_lbl")
+        self.ccd_status_lbl.setProperty("pill", "info")
+        self.ccd_status_lbl.hide()
+        cf.addRow("", self.ccd_status_lbl)
 
         # Residue picker
         self.res_label = QLabel("Residues:", cfg_box)
@@ -270,6 +280,37 @@ class PocketBoxStepWidget(QWidget):
         txt = self.hetero_combo.currentText().strip()
         return txt.split()[0].strip() if txt else ""
 
+    def _format_hetero_label(self, h: HetResidueInfo) -> str:
+        name = self._cocrystal_names.get(h.res_name.strip().upper(), "")
+        if name:
+            short = name if len(name) <= 44 else name[:41] + "..."
+            return f"{h.selection} — {short}  ({h.atom_count} heavy atoms)"
+        return f"{h.selection}  ({h.atom_count} heavy atoms)"
+
+    def set_cocrystal_names(self, names: dict[str, str]) -> None:
+        """Update co-crystal combo labels with resolved chemical names without losing selection."""
+        if not names:
+            return
+        for k, v in names.items():
+            if k and v:
+                self._cocrystal_names[str(k).strip().upper()] = str(v).strip()
+        if not self._hetero_items:
+            return
+        self.hetero_combo.blockSignals(True)
+        for i, h in enumerate(self._hetero_items):
+            if i < self.hetero_combo.count():
+                self.hetero_combo.setItemText(i, self._format_hetero_label(h))
+        self.hetero_combo.blockSignals(False)
+
+    def set_ccd_lookup_status(self, fetching: bool, message: str = "") -> None:
+        """Show/hide non-blocking indicator while co-crystal ligand names are being fetched."""
+        if fetching:
+            self.ccd_status_lbl.setText(message or "Fetching co-crystal ligand name(s)...")
+            self.ccd_status_lbl.show()
+        else:
+            self.ccd_status_lbl.hide()
+            self.ccd_status_lbl.setText("")
+
     def _on_hetero_selected(self) -> None:
         if self._current_mode() != BoxMode.HETERO or self._target_info is None:
             return
@@ -334,12 +375,15 @@ class PocketBoxStepWidget(QWidget):
         self.hetero_combo.clear()
         self._hetero_items = []
         if self._target_info is not None:
+            local_names = extract_pdb_hetnam(target_pdb)
+            for k, v in local_names.items():
+                self._cocrystal_names.setdefault(k, v)
             het_ligs = self._target_info.classify_hetatms(list(selected_chains) or None)["ligands"]
             if not het_ligs and selected_chains:
                 het_ligs = self._target_info.classify_hetatms()["ligands"]
             self._hetero_items = list(het_ligs)
             for h in het_ligs:
-                self.hetero_combo.addItem(f"{h.selection}  ({h.atom_count} heavy atoms)", h.selection)
+                self.hetero_combo.addItem(self._format_hetero_label(h), h.selection)
 
             candidates: list[str] = []
             if same_target and prev_sel:
@@ -367,7 +411,7 @@ class PocketBoxStepWidget(QWidget):
             target_mode = BoxMode.AUTOMATIC
             if project.target_box.center is not None or project.target_box.selection:
                 target_mode = project.target_box.mode
-            elif project.reference_ligand_selection and self.hetero_combo.findData(project.reference_ligand_selection) >= 0:
+            elif self.hetero_combo.count() > 0:
                 target_mode = BoxMode.HETERO
             mode_idx = self.mode_combo.findData(target_mode)
             if mode_idx >= 0:

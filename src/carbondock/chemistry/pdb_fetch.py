@@ -228,3 +228,163 @@ def fetch_alphafold_from_ebi(
         return out_cif
 
     raise FileNotFoundError(f"AlphaFold model for UniProt '{uid}' was not found.")
+
+
+# ---------------------------------------------------------------------------
+# Co-crystal ligand chemical name lookup (offline HETNAM + optional RCSB CCD)
+# ---------------------------------------------------------------------------
+
+_RCSB_CHEMCOMP_URL = "https://data.rcsb.org/rest/v1/core/chemcomp/{code}"
+_CCD_NAME_CACHE: dict[str, str] = {}
+
+
+def _format_chem_name(raw: str) -> str:
+    """Normalize whitespace and ALL-CAPS PDB ligand names to readable text."""
+    text = re.sub(r"\s+", " ", (raw or "").strip()).strip(";,")
+    if not text:
+        return ""
+    if text.isupper() and len(text) >= 4:
+        # Preserve chemical symbols / short bracket tokens while title-casing simple drug names.
+        if re.match(r"^[A-Z0-9 \-']+$", text):
+            return text.title()
+    return text
+
+
+def extract_pdb_hetnam(pdb_path: Path | str | None) -> dict[str, str]:
+    """Parse offline ``HETNAM`` (and concise ``HETSYN``) records from a local PDB file."""
+    if pdb_path is None:
+        return {}
+    path = Path(pdb_path)
+    if not path.is_file() or path.suffix.lower() not in {".pdb", ".ent"}:
+        return {}
+
+    hetnam_parts: dict[str, list[str]] = {}
+    hetsyn_parts: dict[str, list[str]] = {}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+
+    for line in lines:
+        rec = line[:6]
+        if rec == "HETNAM" and len(line) >= 16:
+            res_id = line[11:14].strip().upper()
+            text = line[15:70].strip()
+            if res_id and text:
+                hetnam_parts.setdefault(res_id, []).append(text)
+        elif rec == "HETSYN" and len(line) >= 16:
+            res_id = line[11:14].strip().upper()
+            text = line[15:70].strip()
+            if res_id and text:
+                hetsyn_parts.setdefault(res_id, []).append(text)
+
+    out: dict[str, str] = {}
+    for res_id, parts in hetnam_parts.items():
+        # Join continuation lines cleanly without introducing spurious spaces after hyphens.
+        joined = ""
+        for chunk in parts:
+            if not joined:
+                joined = chunk
+            elif joined.endswith("-"):
+                joined += chunk
+            else:
+                joined += " " + chunk
+        out[res_id] = _format_chem_name(joined)
+
+    # Prefer a short readable HETSYN drug/INN name over a very long IUPAC HETNAM when available.
+    for res_id, parts in hetsyn_parts.items():
+        syn_raw = " ".join(parts)
+        for token in re.split(r"[;,]", syn_raw):
+            cand = _format_chem_name(token)
+            if 3 <= len(cand) <= 32 and re.match(r"^[A-Za-z][A-Za-z0-9\- ]+$", cand):
+                existing = out.get(res_id, "")
+                if not existing or len(existing) > 36:
+                    out[res_id] = cand
+                break
+    return out
+
+
+def _pick_ccd_display_name(payload: dict) -> str:
+    """Choose the clearest concise display name from an RCSB chemcomp JSON payload."""
+    # 1. Check structured synonyms list for concise INN / common drug name.
+    synonyms: list[str] = []
+    for entry in payload.get("rcsb_chem_comp_synonyms") or []:
+        if isinstance(entry, dict):
+            name = str(entry.get("name") or "").strip()
+            if name:
+                synonyms.append(name)
+    chem_comp = payload.get("chem_comp") if isinstance(payload.get("chem_comp"), dict) else {}
+    raw_pdbx_syn = chem_comp.get("pdbx_synonyms")
+    if isinstance(raw_pdbx_syn, str) and raw_pdbx_syn.strip():
+        for tok in re.split(r"[;,]", raw_pdbx_syn):
+            if tok.strip():
+                synonyms.append(tok.strip())
+
+    # Prefer a short clean drug name (e.g. "Erlotinib", "Sorafenib", "Imatinib").
+    for syn in synonyms:
+        cleaned = _format_chem_name(syn)
+        if 3 <= len(cleaned) <= 32 and re.match(r"^[A-Za-z][A-Za-z0-9\- ]*$", cleaned):
+            # Skip pure catalog codes like "OSI-774" when a full name exists later
+            if not re.match(r"^[A-Z]{2,5}[- ]?\d+$", syn.strip()):
+                return cleaned
+
+    full_name = _format_chem_name(str(chem_comp.get("name") or ""))
+    if full_name:
+        return full_name
+    for syn in synonyms:
+        cleaned = _format_chem_name(syn)
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def fetch_ccd_ligand_name(comp_id: str, *, timeout: float = 4.0) -> str:
+    """Fetch a co-crystallized ligand's common/chemical name from RCSB CCD REST API.
+
+    Returns ``""`` gracefully when offline, timed out, or unknown. Never raises.
+    """
+    code = (comp_id or "").strip().upper()
+    if not code or not re.match(r"^[A-Z0-9]{1,5}$", code):
+        return ""
+    if code in _CCD_NAME_CACHE:
+        return _CCD_NAME_CACHE[code]
+
+    url = _RCSB_CHEMCOMP_URL.format(code=code)
+    try:
+        raw = _download_text(url, timeout=timeout)
+        payload = json.loads(raw)
+    except Exception:  # noqa: BLE001
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    name = _pick_ccd_display_name(payload)
+    if name:
+        _CCD_NAME_CACHE[code] = name
+    return name
+
+
+def resolve_cocrystal_name(
+    comp_id: str,
+    pdb_path: Path | str | None = None,
+    *,
+    allow_online: bool = True,
+    timeout: float = 4.0,
+) -> str:
+    """Resolve a co-crystal ligand residue code to a human-readable chemical name.
+
+    Order: in-memory cache → online RCSB CCD (when ``allow_online=True``, preferring
+    concise INN/common name) → local PDB ``HETNAM``/``HETSYN`` fallback → ``""``.
+    """
+    code = (comp_id or "").strip().upper()
+    if not code:
+        return ""
+    if code in _CCD_NAME_CACHE:
+        return _CCD_NAME_CACHE[code]
+    local_name = extract_pdb_hetnam(pdb_path).get(code, "")
+    if allow_online:
+        online_name = fetch_ccd_ligand_name(code, timeout=timeout)
+        if online_name:
+            # Prefer online concise drug name over long raw IUPAC HETNAM.
+            if not local_name or len(online_name) <= len(local_name) or len(local_name) > 36:
+                return online_name
+    return local_name

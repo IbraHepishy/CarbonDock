@@ -2,6 +2,15 @@
 
 All notable changes to **CarbonDock** are documented in this file.
 
+## [Unreleased — v2.0 Development]
+
+### Added (Phase 2A + Phase 2B)
+- **Start Lobby & Basic (Autopilot) Dual-UI (`gui/start_lobby.py`, `gui/basic_autopilot.py`):** Clean startup landing page to pick project folder and `Basic | Advanced` mode (remembered via `UIConfig.ui_mode`), 3-screen Autopilot workflow (`Setup & Preset` → `Live Run` → `Results & Evidence`), persistent header mode switch, and shared single `ResultsTab` instance.
+- **Co-Crystal Default Pocket & Chemical Name Lookup (`chemistry/pdb_fetch.py`, `core/autopilot.py`, `gui/steps/step6_pocket.py`):** Defaults binding pocket selection to the co-crystallized ligand (resolving readable names from local PDB `HETNAM`/`HETSYN` and optional background RCSB CCD REST lookup when online), falling back automatically to Auto-Pocket (`pyKVFinder` + `fpocket` consensus / built-in) on apo targets.
+- **Declarative `PARAMETER_REGISTRY` & Autopilot Decision Engine (`core/params.py`, `core/autopilot.py`):** Single source of truth driving Basic presets (`quick_screen`, `balanced`, Redock-Gate-locked `protocol_validated`), Advanced Workbench, and provenance logs.
+- **Offline Bundled `3Dmol.js` v3.0.0 Viewer (`gui/viewer_3d.py`, `data/3Dmol-min.js`):** Always visible in Step 8 Advanced Mode, toggleable (starts hidden) in Basic Autopilot Screen 3; loads via `QUrl.fromLocalFile` `baseUrl` with ABI-safe WebEngine probe and `Open 3D in Browser` fallback; `qt6-webengine` bundled by default in Conda/constructor specs.
+- **6-Dimension Compound Evidence Profile & Optional `ProLIF` Backend (`analysis/evidence.py`, `gui/evidence_panel.py`, `analysis/prolif_service.py`).**
+
 ## [v1.1.0] — 2026-12-25
 
 ### What's New

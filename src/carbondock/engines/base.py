@@ -53,7 +53,10 @@ class DockingEngine(ABC):
         """Run a batch of docking jobs sequentially by default."""
         outcomes: list[DockingOutcome] = []
         total = len(jobs)
+        cancel_ev = getattr(self, "cancel_event", None)
         for idx, job in enumerate(jobs, start=1):
+            if cancel_ev is not None and cancel_ev.is_set():
+                break
             outcome = self.dock_job(job)
             outcomes.append(outcome)
             if on_progress is not None:

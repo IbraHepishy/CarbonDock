@@ -33,19 +33,28 @@ $env:PYTHONPATH="src"; python -m carbondock
 
 ---
 
-## 2. Interface Overview
+## 2. Interface Overview (Start Lobby & Dual UI)
 
-CarbonDock uses a unified **8-Step Guided App Shell**:
+CarbonDock launches into a clean **Start Lobby** where you choose your project folder and preferred interface mode (your last-used mode is pre-selected):
 
+- **Basic — Autopilot (3-Screen Guided Workflow):** Designed for bench medicinal chemists:
+  1. **Setup & Preset:** Load a local PDB/mmCIF or fetch by RCSB PDB / UniProt ID, add ligand files or paste SMILES, review the default pocket (centered on the co-crystallized ligand with chemical name lookup, or Auto-Pocket fallback on apo targets), choose **`Quick Screen`**, **`Balanced`**, or Redock-Gate-locked **`Protocol-Validated`**, and inspect the auditable Autopilot plan.
+  2. **Run Autopilot:** Live 4-stage pipeline checklist (prep, pocket resolution, docking + 5-layer Pose Audit, PLIP + 6-Dimension Evidence Profile) with Cancel support.
+  3. **Results & Evidence:** Shares the full ranking, PLIP, 6-Dimension Evidence Profile, and exports view with a **toggleable** offline `3Dmol.js` panel (starts hidden; click **Show 3D View** to inspect poses in 3D).
+- **Advanced — 8-Step Workbench:** Full computational control with an **always-visible** offline `3Dmol.js` viewer in Step 8.
+- **Persistent Header Mode Switch:** Toggle **`Basic | Advanced`** or click **Lobby** anytime in the slim top header bar without losing project state.
+
+### Shell Components
 - **Slim Top Header Bar:**
   - **CarbonDock logo & active project pill**
   - **Engine / Consensus badge** (e.g., `Single • AutoDock Vina` or `Consensus • 2 Engines`)
+  - **`Basic | Advanced` mode switch & `Lobby` button**
   - **Default Settings** — opens the 7-category Global Default Settings dialog (saved to `config.json`)
   - **Environment** — opens the 3-tab Environment & Plugin Manager
   - **Light / Dark theme toggle**
-  - **New / Reset** — clears the current session safely (asks before cancelling running jobs)
+  - **New / Reset** — resets cleanly back to the Start Lobby (asks before cancelling running jobs)
   - **About** — version, license, and citation copy
-- **Collapsible Left Vertical Stepper Rail:** Numbered steps `1–8` with live status icons (`pending`, `done`, `warning`, `error`, `running`).
+- **Collapsible Left Vertical Stepper Rail (Advanced):** Numbered steps `1–8` with live status icons (`pending`, `done`, `warning`, `error`, `running`).
 - **Per-Step Collapsible `Step Settings` Panel:** Every step exposes its relevant settings initialized from `config.json`, stored per-project inside the project manifest (`project.carbondock.json`) and SQLite database (`<project>.cdock`), with a one-click **Save as Default** button.
 - **Minimized 32 px Bottom Activity Log Bar:** Shows the latest status badge, message, compact progress bar, and **Warn / Err** counter pills. Click **▲** to expand a resizable log drawer.
 

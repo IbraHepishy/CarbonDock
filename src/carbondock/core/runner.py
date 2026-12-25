@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -44,6 +46,35 @@ OutputCallback = Callable[[str, str], None]  # (task_name, line)
 ProgressCallback = Callable[[int, int, TaskResult], None]
 
 
+def _terminate_process(proc: subprocess.Popen[str]) -> None:
+    """Terminate a subprocess (and its POSIX process group) promptly."""
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name != "nt":
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        try:
+            proc.terminate()
+        except OSError:
+            return
+    try:
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        try:
+            if os.name != "nt":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
 class TaskRunner:
     """Execute a single TaskSpec (subprocess or callable) with cooperative cancellation."""
 
@@ -53,16 +84,12 @@ class TaskRunner:
         self._active_procs: list[subprocess.Popen[str]] = []
 
     def cancel(self) -> None:
-        """Signal cancellation and terminate any active subprocesses."""
+        """Signal cancellation and terminate any active subprocesses immediately."""
         self.cancel_event.set()
         with self._lock:
             procs = list(self._active_procs)
         for proc in procs:
-            if proc.poll() is None:
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
+            _terminate_process(proc)
 
     def run(
         self,
@@ -127,6 +154,8 @@ class TaskRunner:
         }
         if sys.platform == "win32":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
 
         try:
             proc = subprocess.Popen(spec.command, **popen_kwargs)
@@ -163,12 +192,7 @@ class TaskRunner:
         try:
             while proc.poll() is None:
                 if self.cancel_event.is_set():
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=2.0)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait()
+                    _terminate_process(proc)
                     break
                 time.sleep(0.05)
 

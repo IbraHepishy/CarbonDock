@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from carbondock.chemistry.pdb_fetch import resolve_cocrystal_name
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import BoxMode, DockingProgram, Project
@@ -75,6 +76,7 @@ class AutopilotPlan:
     engines: list[str] = field(default_factory=list)
     box_mode: str = BoxMode.AUTOMATIC.value
     box_selection: str = ""
+    box_selection_name: str = ""
     decisions: list[AutopilotDecision] = field(default_factory=list)
     parameter_updates: dict[str, Any] = field(default_factory=dict)
     resolved_params: dict[str, Any] = field(default_factory=dict)
@@ -87,6 +89,7 @@ class AutopilotPlan:
             "engines": list(self.engines),
             "box_mode": self.box_mode,
             "box_selection": self.box_selection,
+            "box_selection_name": self.box_selection_name,
             "decisions": [d.to_dict() for d in self.decisions],
             "parameter_updates": dict(self.parameter_updates),
             "resolved_params": dict(self.resolved_params),
@@ -140,6 +143,8 @@ def evaluate_autopilot_plan(
     *,
     preset: str = "balanced",
     config: CarbonDockConfig | None = None,
+    cocrystal_names: dict[str, str] | None = None,
+    allow_online_lookup: bool = False,
 ) -> AutopilotPlan:
     """Evaluate explicit Autopilot rules against project inputs without silently mutating structures."""
     cfg = config or CarbonDockConfig()
@@ -226,6 +231,7 @@ def evaluate_autopilot_plan(
     # Receptor inspection rules (box, metals, pocket-proximity health)
     box_mode = BoxMode.AUTOMATIC.value
     box_selection = ""
+    box_selection_name = ""
     if project.target is not None and Path(project.target.source_path).is_file():
         info = StructureInfo(project.target.source_path)
         chain_filter = project.target.selected_chains or None
@@ -242,15 +248,25 @@ def evaluate_autopilot_plan(
             )
             box_mode = BoxMode.HETERO.value
             box_selection = chosen_het.selection
+            comp_id = chosen_het.res_name.strip().upper()
+            if cocrystal_names and cocrystal_names.get(comp_id):
+                box_selection_name = str(cocrystal_names[comp_id]).strip()
+            else:
+                box_selection_name = resolve_cocrystal_name(
+                    comp_id,
+                    project.target.source_path,
+                    allow_online=allow_online_lookup,
+                )
+            display_sel = f"{chosen_het.selection} — {box_selection_name}" if box_selection_name else chosen_het.selection
             if not site_coords:
                 site_coords = info.coords_for_selection(chosen_het.selection)
             decisions.append(
                 AutopilotDecision(
                     rule_id="cocrystal_hetero_box",
                     category="box",
-                    title=f"Co-crystal binding site detected ({chosen_het.selection})",
+                    title=f"Co-crystal binding site detected ({display_sel})",
                     summary=(
-                        f"Proposed hetero box around {chosen_het.selection} and enabled automatic Redock Gate "
+                        f"Default pocket centered on {display_sel} with automatic Redock Gate "
                         f"(warns if RMSD > {cutoff:.1f} Å)."
                     ),
                     severity="info",
@@ -352,6 +368,7 @@ def evaluate_autopilot_plan(
         engines=chosen_engines,
         box_mode=box_mode,
         box_selection=box_selection,
+        box_selection_name=box_selection_name,
         decisions=decisions,
         parameter_updates=flat_updates,
         resolved_params=tracker.to_dict(),
@@ -361,6 +378,11 @@ def evaluate_autopilot_plan(
 def format_autopilot_summary(plan: AutopilotPlan) -> list[str]:
     """Format an AutopilotPlan into concise bullets for 'What CarbonDock Did Automatically'."""
     bullets: list[str] = []
+    if plan.box_mode == BoxMode.HETERO.value and plan.box_selection:
+        lbl = f"{plan.box_selection} — {plan.box_selection_name}" if plan.box_selection_name else plan.box_selection
+        bullets.append(f"• Default Pocket: Centered on co-crystal ligand ({lbl})")
+    else:
+        bullets.append("• Default Pocket: Auto-Pocket detection (Consensus pyKVFinder + fpocket / built-in)")
     prefix_map = {"info": "•", "warning": "⚠", "action_required": "Action needed:"}
     for dec in plan.decisions:
         tag = prefix_map.get(dec.severity, "•")

@@ -1,15 +1,16 @@
 # CarbonDock
 
-**CarbonDock (`v1.1.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** molecular docking, validation, multi-engine consensus, SAR analytics, and protein-ligand interaction profiling suite supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring an **8-step guided medicinal chemistry workflow**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP profiling with 4-sheet `.xlsx` & offline HTML reports**, and **verifiable `.carbondock.zip` reproducibility bundles**.
+**CarbonDock (`v1.1.0` / `v2.0` dev)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** local-first Medicinal Chemistry Docking & Analysis Workbench supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring a **Start Lobby + Dual UI** (**Basic Autopilot** 3-screen workflow & **Advanced** 8-step Workbench) over one declarative `PARAMETER_REGISTRY`, **offline bundled `3Dmol.js` v3.0.0 viewer**, **co-crystal default pocket with RCSB CCD chemical name lookup**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **6-Dimension Compound Evidence Profile**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP / optional ProLIF profiling with 4-sheet `.xlsx` & offline HTML reports**, and **verifiable `.carbondock.zip` reproducibility bundles**.
 
 ---
 
 ## Key Features
 
-1. **Unified 8-Step Guided Medicinal Chemistry GUI & Per-Step Settings**
-   - Collapsible left vertical stepper rail (**1. Project → 2. Engines & Consensus → 3. Receptor → 4. Ligands → 5. Preparation & QC → 6. Pocket & Search Box → 7. Run Docking → 8. Results Analysis**), slim top header bar, minimized 32 px bottom activity log bar with expandable drawer, and Light/Dark themes.
-   - Collapsible per-step **Step Settings** initialized from the 7-category **Global Default Settings** (`config.json`), persisted per project in `project.carbondock.json` (schema v1.1, backward-compatible with v1.0) and transactional **`<project>.cdock` SQLite 3** storage.
-   - 3-tab **Environment Manager** (`Conda / Binaries`, `Python (pip)`, `Plugins`) with 1-click installer, resumable download progress dialog, and **"Install Now..."** buttons on missing-dependency popups.
+1. **Start Lobby & Dual-UI Workbench (Basic Autopilot + Advanced 8-Step)**
+   - Launches into a clean **Start Lobby** to create/open a project folder and pick **Basic — Autopilot** (3-screen bench-chemist workflow with `Quick Screen`, `Balanced`, and Redock-Gate-locked `Protocol-Validated` presets, auditable plan preview, and toggleable `3Dmol.js` view) or **Advanced — 8-Step Workbench** (collapsible left stepper rail, per-step settings, consensus controls, and always-visible offline `3Dmol.js` viewer).
+   - Persistent **`Basic | Advanced`** switcher and **Lobby** button in the slim top header bar keep one live project, engine, `PARAMETER_REGISTRY`, and `ResultsTab` synchronized across both modes.
+   - Default binding pocket is centered automatically on the **co-crystallized ligand** (resolving readable chemical names from local PDB `HETNAM`/`HETSYN` and optional background RCSB CCD REST lookup when online), falling back to **Auto-Pocket** (`pyKVFinder` + `fpocket` consensus / built-in) on apo structures.
+   - Minimized 32 px bottom activity log bar with expandable drawer, Light/Dark themes, 7-category **Global Default Settings** (`config.json`), and 3-tab **Environment Manager** (`Conda / Binaries`, `Python (pip)`, `Plugins`).
 
 2. **Trustworthy Docking, 8-Level Identity & 5-Layer Pose Audit**
    - Bond-order-preserving pose reconstruction across the PDBQT docking boundary (`.sdf` + `CONECT` `.pdb`) and relational **8-level molecular identity lineage** in `.cdock`.

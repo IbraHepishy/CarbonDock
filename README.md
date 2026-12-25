@@ -48,6 +48,7 @@
 ## Documentation & Guides
 - **[Desktop GUI User Guide](Doc/GUI_GUIDE.md)** — Complete step-by-step manual for all 8 guided steps, settings, Environment/Plugins, Pose Audit, exports, and troubleshooting.
 - **[CLI User Guide (`carbondock-cli`)](Doc/CLI_GUIDE.md)** — All 16 subcommands, `workflow.json` schemas, reproducibility bundles, and Gate 1.5 benchmarks.
+- **[Release Notes / Changelog](CHANGELOG.md)** — Detailed summary of what's new in `v1.1.0` and earlier releases.
 - **[CarbonDock Manual Index](Doc/README.md)**
 - **[Step-by-Step Tutorials (I–VI)](Doc/Tutorials/README.md)**
 

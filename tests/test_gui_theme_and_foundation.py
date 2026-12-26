@@ -740,3 +740,91 @@ def test_qtbot_right_inspector_context_switching_and_selection_sync(qtbot, tmp_p
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_qtbot_pass3e_exit_criteria_zero_inline_qss_object_names_and_1280x720(qtbot, tmp_path: Path) -> None:
+    """Verify Pass 3E exit criteria: 0 inline QSS, 0 banned strings, objectNames, and 1280x720 inspector fit."""
+    import re
+    from PySide6.QtWidgets import QLabel, QPushButton
+    from carbondock.core.config import CarbonDockConfig
+    from carbondock.core.models import Project, Receptor
+    from carbondock.core.project_io import create_project_dirs
+    from carbondock.gui.main_window import MainWindow
+    from carbondock.gui.results_panel import _ExportOptionsDialog
+
+    assert _ExportOptionsDialog is not None
+
+    gui_root = REPO_ROOT / "src" / "carbondock" / "gui"
+    banned_copy = re.compile(r"Pre-MD|High-Confidence|High Confidence")
+    for py_file in sorted(gui_root.rglob("*.py")):
+        src = py_file.read_text(encoding="utf-8")
+        if py_file.name != "theme.py":
+            assert ".setStyleSheet(" not in src, f"Inline setStyleSheet left in {py_file}"
+        assert not banned_copy.search(src), f"Banned copy string found in {py_file}"
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "advanced"
+    win = MainWindow(config=cfg)
+    qtbot.addWidget(win)
+    try:
+        win.resize(1280, 720)
+        win.show()
+        holo = tmp_path / "holo_3e.pdb"
+        holo.write_text(
+            _atom_line("ATOM", 1, "CA", "ALA", "A", 10, 0.0, 0.0, 0.0, "C")
+            + _atom_line("HETATM", 2, "C1", "AQ4", "A", 999, 5.0, 5.0, 5.0, "C")
+            + "END\n",
+            encoding="utf-8",
+        )
+        proj = Project(
+            name="Pass3E",
+            location=tmp_path,
+            target=Receptor(name="holo_3e", source_path=holo, selected_chains=["A"]),
+        )
+        create_project_dirs(proj)
+        win._on_project_created(proj, target_mode="advanced")
+
+        # Zero visible "offline" strings across primary views
+        for container in (
+            win.start_lobby,
+            win.basic_autopilot,
+            win.results_tab,
+            win.results_tab.viewer_3d,
+            win.results_tab.sar_panel,
+            win.results_tab.exports_panel,
+        ):
+            for w in (*container.findChildren(QLabel), *container.findChildren(QPushButton)):
+                assert "offline" not in w.text().lower(), f"Found 'offline' in UI label: {w.text()!r}"
+                assert "offline" not in w.toolTip().lower(), f"Found 'offline' in tooltip: {w.toolTip()!r}"
+
+        # Key objectName coverage across Steps 1-7, Results, 3D Viewer, Inspector, Log, Header, Lobby
+        required_names = (
+            "lobby_mode_basic", "lobby_mode_advanced", "lobby_btn_new_project", "lobby_btn_open_project",
+            "header_mode_basic", "header_mode_advanced", "header_btn_lobby",
+            "step1_name_edit", "step1_btn_create", "step1_btn_open",
+            "step2_vina_exh", "step2_consensus_method", "step2_rmsd_cutoff",
+            "step3_target_edit", "step3_btn_fetch_pdb", "step3_btn_repair",
+            "step4_btn_add_files", "step4_btn_paste_smiles", "step4_table_ligands",
+            "step5_btn_prepare", "step5_table_qc",
+            "step6_strategy_combo", "step6_backend_combo", "step6_btn_detect", "step6_table_pockets",
+            "step7_btn_start", "step7_btn_cancel", "step7_table_matrix", "step7_chk_use_cache",
+            "results_inner_tabs", "results_table_ranking", "results_table_poses", "results_table_plip",
+            "results_btn_export", "results_btn_repro_bundle",
+            "viewer3d_btn_cartoon", "viewer3d_btn_plip", "viewer3d_btn_pymol",
+            "sar_x_combo", "sar_y_combo", "sar_btn_export_svg", "sar_ifp_table",
+            "exports_btn_run_selected", "exports_btn_copy_bibtex",
+            "log_text_edit",
+        )
+        for obj_name in required_names:
+            assert win.findChild(object, obj_name) is not None, f"Missing objectName: {obj_name}"
+
+        # 1280x720 clean switching with RightMolecularInspector visible and non-zero geometry
+        for step_idx in (2, 3, 5, 7):
+            win.go_to_step(step_idx)
+            qtbot.wait(20)
+            assert not win.right_inspector.isHidden()
+            assert win.right_inspector.width() > 200
+            assert win.right_inspector.height() > 200
+    finally:
+        win.close()
+        win.deleteLater()

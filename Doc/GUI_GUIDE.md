@@ -45,18 +45,23 @@ CarbonDock launches into a clean **Start Lobby** where you choose your project f
 - **Persistent Header Mode Switch:** Toggle **`Basic | Advanced`** or click **Lobby** anytime in the slim top header bar without losing project state.
 
 ### Shell Components
-- **Slim Top Header Bar:**
+- **Slim Top Header Bar (`42px`):**
   - **CarbonDock logo & active project pill**
   - **Engine / Consensus badge** (e.g., `Single • AutoDock Vina` or `Consensus • 2 Engines`)
   - **`Basic | Advanced` mode switch & `Lobby` button**
-  - **Default Settings** — opens the 7-category Global Default Settings dialog (saved to `config.json`)
   - **Environment** — opens the 3-tab Environment & Plugin Manager
-  - **Light / Dark theme toggle**
+  - **Settings** — opens the 7-category Global Default Settings dialog (saved to `config.json`)
+  - **Light / Dark theme toggle** (Pine-Emerald palette, bundled IBM Plex Sans & Mono fonts, dynamic `ThemedIconEngine` SVGs)
   - **New / Reset** — resets cleanly back to the Start Lobby (asks before cancelling running jobs)
   - **About** — version, license, and citation copy
-- **Collapsible Left Vertical Stepper Rail (Advanced):** Numbered steps `1–8` with live status icons (`pending`, `done`, `warning`, `error`, `running`).
+- **Horizontal 8-Stage Stepper Rail (Advanced, `40px`):** Numbered/dot-status stages `1–8` (`pending`, `done`, `warning`, `error`, `running`) plus the **Inspector** toggle button.
+- **Persistent Context-Aware Right Molecular Inspector (Advanced):** Vertical split with `3Dmol.js` on top and a step-aware 2D panel on the bottom, synchronized via `SelectionStore`:
+  - **Step 3 (Receptor):** 3D protein only + 1-letter **Sequence Viewer** with pocket highlights and missing-residue gap markers.
+  - **Steps 4–5 (Ligands / Prep):** 3D ligand conformer + **2D Kekulé depiction** (duplicate inline previews automatically hide when the inspector is open).
+  - **Step 6 (Pocket & Box):** 3D protein with wireframe box/pocket + radial **2D Pocket Diagram** (SVG exportable).
+  - **Step 8 (Results):** Labeled 3D PLIP interactions + **2D LigPlot-style Interaction Diagram** toggleable with the **6-Dimension Evidence Profile**.
 - **Per-Step Collapsible `Step Settings` Panel:** Every step exposes its relevant settings initialized from `config.json`, stored per-project inside the project manifest (`project.carbondock.json`) and SQLite database (`<project>.cdock`), with a one-click **Save as Default** button.
-- **Minimized 32 px Bottom Activity Log Bar:** Shows the latest status badge, message, compact progress bar, and **Warn / Err** counter pills. Click **▲** to expand a resizable log drawer.
+- **Per-App Filterable Activity Log Bar & Drawer (`32px` collapsed):** Shows tonal `Info / Process / Warn / Error` count chips and expands into a dark monospace console (`#0F1419`) with independent per-tool source filters (`App`, `Vina`, `Smina`, `GNINA`, `AutoDock4`, `RDKit / Prep`, `PDB2PQR / PDBFixer`, `Pockets`, `PLIP / ProLIF`), severity toggles, live search, clear, and `.log` export. Terminal startup/lifecycle diagnostics are controlled via `CARBONDOCK_LOG_LEVEL`.
 
 ---
 
@@ -140,10 +145,10 @@ Choose a box mode:
 - **Controls:** Parallel workers, Skip failed ligands, Auto-run PLIP (Top N poses), **Start Docking**, **Cancel**, and **Re-run Failed**.
 - After docking completes, CarbonDock reconstructs docked poses with preserved bond orders (`.sdf` + `CONECT` `.pdb`), computes redocking RMSD when a reference ligand is set, calculates consensus rankings (if 2+ engines ran), and executes the **5-Layer Pose Audit**.
 
-### Step 8 — Results Analysis
-- **Unified Ranking Table:**
-  - Single or consensus ranking (switch between **ECR**, **Mean Rank**, and **Z-Score** live without re-docking).
-  - Includes all **GNINA** columns (`GNINA Affinity`, `CNN Score`, `CNN Affinity`, `CNN_VS`, `GNINA Intramol`), `Est. Ki`, `LE`, `LLE`, `BEI`, `SEI`, `QED`, `Ref RMSD (Å)`, `Pose Audit`, and PLIP counts.
+### Step 8 — Results Analysis (3 Sub-Pages)
+1. **Docking & Poses:** Single or consensus ranking (switch between **ECR**, **Mean Rank**, and **Z-Score** live without re-docking), all **GNINA** columns (`GNINA Affinity`, `CNN Score`, `CNN Affinity`, `CNN_VS`, `GNINA Intramol`), `Est. Ki`, `cLE`/`cLLE`/`cBEI`/`cSEI`, `QED`, `Ref RMSD (Å)`, `Pose Audit`, embedded PLIP/Batch PLIP table, and 6-Dimension Evidence Profile.
+2. **SAR & MedChem:** 2×2 HiDPI SVG charts (efficiency scatter, engine correlation, descriptor distributions, interaction hotspots), scrollable **Residue Interaction Fingerprint (IFP) Matrix**, and **MedChem Developability** summary strip (`QED`, `Fsp³`, `MMFF94s Strain`, `PAINS / Brenk`).
+3. **Exports & Reproducibility:** Checkable campaign artifacts (**4-sheet `.xlsx`**, **Standalone Interactive `.html`**, **`.pml / .svg` publication figures**, **`.carbondock.zip` reproducibility bundle**, optional **`.csv`**), live auto-generated **Methods** paragraph, and **BibTeX** citation preview/copy.
   - **Honest scientific labels:** Cross-engine `RMSD ≤ 2.0 Å` is reported as **High Pose Agreement** (not experimental affinity or confidence). Cross-target differences are computational score gaps, not thermodynamic $\Delta\Delta G$.
 - **5-Layer Pose Audit & Redock Gate:** Hover over any **Pose Audit** cell (`Evidence Consistent`, `Review Required`, or `QC Failed`) to inspect:
   1. Chemical Identity (bond orders & InChIKey connectivity match vs. prepared SDF)

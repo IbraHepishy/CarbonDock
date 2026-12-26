@@ -95,6 +95,7 @@ class PocketBoxStepWidget(QWidget):
         self.mode_combo.addItem("Residue Picker", BoxMode.RESIDUES)
         self.mode_combo.addItem("Custom Box Coordinates", BoxMode.CUSTOM)
         self.strategy_combo = QComboBox(cfg_box)
+        self.strategy_combo.setObjectName("step6_strategy_combo")
         self.strategy_combo.addItem("Uniform — Largest Ligand in Series", "largest_ligand")
         self.strategy_combo.addItem("Fixed Box (Shared AD4 Grid Maps)", "fixed")
         self.strategy_combo.addItem("Adaptive Per-Ligand Box", "per_ligand")
@@ -109,6 +110,7 @@ class PocketBoxStepWidget(QWidget):
         ps_lay.setContentsMargins(0, 4, 0, 0)
         p_bar = QHBoxLayout()
         self.backend_combo = QComboBox(self.pocket_section)
+        self.backend_combo.setObjectName("step6_backend_combo")
         for lbl, key in (
             ("Auto (Consensus if both)", "auto"),
             ("Consensus (pyKVFinder + fpocket)", "consensus"),
@@ -119,6 +121,7 @@ class PocketBoxStepWidget(QWidget):
         ):
             self.backend_combo.addItem(lbl, key)
         self.detect_btn = QPushButton("Detect Pockets", self.pocket_section)
+        self.detect_btn.setObjectName("step6_btn_detect")
         p_bar.addWidget(QLabel("Backend:", self.pocket_section))
         p_bar.addWidget(self.backend_combo)
         p_bar.addWidget(self.detect_btn)
@@ -126,6 +129,7 @@ class PocketBoxStepWidget(QWidget):
         ps_lay.addLayout(p_bar)
 
         self.pocket_table = QTableWidget(0, 9, self.pocket_section)
+        self.pocket_table.setObjectName("step6_table_pockets")
         self.pocket_table.setHorizontalHeaderLabels(
             ["Rank", "ID", "Backend", "Agreement", "Volume (Å³)", "Center", "Recommended Box", "Ligand Fit", "Residues"]
         )
@@ -159,6 +163,7 @@ class PocketBoxStepWidget(QWidget):
         rr = QHBoxLayout(self.res_row_w)
         rr.setContentsMargins(0, 0, 0, 0)
         self.res_edit = QLineEdit(self.res_row_w)
+        self.res_edit.setObjectName("step6_res_edit")
         self.res_edit.setPlaceholderText("e.g. A:ASP:112;A:HIS:204")
         self.res_status = QLabel("", self.res_row_w)
         rr.addWidget(self.res_edit, 1)
@@ -188,9 +193,11 @@ class PocketBoxStepWidget(QWidget):
         # Action Bar
         act_row = QHBoxLayout()
         self.compute_btn = QPushButton("Compute Search Space", body)
+        self.compute_btn.setObjectName("step6_btn_compute")
         self.compute_btn.setProperty("variant", "primary")
         self.compute_btn.setMinimumHeight(34)
         self.preview_btn = QPushButton("Preview Box in PyMOL", body)
+        self.preview_btn.setObjectName("step6_btn_preview")
         self.preview_btn.setMinimumHeight(34)
         self.summary_lbl = QLabel("Search space not computed yet.", body)
         self.summary_lbl.setProperty("role", "muted")
@@ -203,10 +210,12 @@ class PocketBoxStepWidget(QWidget):
         self.settings_panel = CollapsibleSettingsPanel("Step 6 Settings — Box && Grid Defaults", body)
         sf = QFormLayout()
         self.spacing_spin = QDoubleSpinBox(self.settings_panel.body_widget)
+        self.spacing_spin.setObjectName("step6_spacing_spin")
         self.spacing_spin.setRange(0.1, 2.0)
         self.spacing_spin.setSingleStep(0.025)
         self.spacing_spin.setValue(0.375)
         self.default_strategy_combo = QComboBox(self.settings_panel.body_widget)
+        self.default_strategy_combo.setObjectName("step6_default_strategy_combo")
         self.default_strategy_combo.addItems(["largest_ligand", "fixed", "per_ligand"])
         sf.addRow("AD4 Grid Spacing (Å):", self.spacing_spin)
         sf.addRow("Default Series Strategy:", self.default_strategy_combo)

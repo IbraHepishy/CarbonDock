@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from carbondock.chemistry.filters import _load_rdkit_mol as _filters_load_rdkit_mol, _neutralize_mol
 from carbondock.core.models import LigandItem
+from carbondock.gui.theme import repolish
 
 try:
     from rdkit import Chem
@@ -184,12 +185,8 @@ class _LigandImageDialog(QDialog):
 
     def _render(self) -> None:
         self.bg_btn.setText("White Background" if self._dark else "Dark Background")
-        bg_hex = "#0F172A" if self._dark else "#FFFFFF"
-        self.img_label.setStyleSheet(
-            f"background-color: {bg_hex}; border: 1px solid #334155; border-radius: 8px; padding: 8px;"
-            if self._dark
-            else f"background-color: {bg_hex}; border: 1px solid #CBD5E1; border-radius: 8px; padding: 8px;"
-        )
+        self.img_label.setProperty("mol_canvas", "dark" if self._dark else "light")
+        repolish(self.img_label)
         png_bytes = _render_mol_png(self._mol, 1080, 740, dark=self._dark)
         if not png_bytes:
             self.img_label.setText("Could not render 2D depiction.")

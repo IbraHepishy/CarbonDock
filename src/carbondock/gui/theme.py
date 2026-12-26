@@ -1828,6 +1828,28 @@ QTextEdit#basic_plan_preview {{
     padding: 6px 8px;
     font-size: 8.2pt;
 }}
+
+/* Pass 3E — Zero-Inline-QSS Completion Tokens */
+QPushButton[step_settings_toggle="true"] {{
+    font-weight: 600;
+    font-size: 9pt;
+    text-align: left;
+    padding: 3px 6px;
+}}
+
+QLabel[mol_canvas="dark"] {{
+    background-color: #0F172A;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px;
+}}
+
+QLabel[mol_canvas="light"] {{
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 8px;
+}}
 """
 
 

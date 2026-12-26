@@ -154,6 +154,7 @@ class SARChartsPanel(QWidget):
         bar.setSpacing(6)
         bar.addWidget(QLabel("X:", body))
         self.x_combo = QComboBox(body)
+        self.x_combo.setObjectName("sar_x_combo")
         self.x_combo.setMaximumWidth(145)
         for key, label in SCATTER_X_AXES:
             self.x_combo.addItem(label, key)
@@ -161,6 +162,7 @@ class SARChartsPanel(QWidget):
 
         bar.addWidget(QLabel("Y:", body))
         self.y_combo = QComboBox(body)
+        self.y_combo.setObjectName("sar_y_combo")
         self.y_combo.setMaximumWidth(155)
         for key, label in SCATTER_Y_AXES:
             self.y_combo.addItem(label, key)
@@ -168,9 +170,11 @@ class SARChartsPanel(QWidget):
 
         self.eng_x_lbl = QLabel("Eng X:", body)
         self.eng_x_combo = QComboBox(body)
+        self.eng_x_combo.setObjectName("sar_eng_x_combo")
         self.eng_x_combo.setMaximumWidth(135)
         self.eng_y_lbl = QLabel("Y:", body)
         self.eng_y_combo = QComboBox(body)
+        self.eng_y_combo.setObjectName("sar_eng_y_combo")
         self.eng_y_combo.setMaximumWidth(135)
         bar.addWidget(self.eng_x_lbl)
         bar.addWidget(self.eng_x_combo)
@@ -179,7 +183,9 @@ class SARChartsPanel(QWidget):
         bar.addStretch(1)
 
         self.export_svg_btn = QPushButton("Save SVGs...", body)
+        self.export_svg_btn.setObjectName("sar_btn_export_svg")
         self.export_html_btn = QPushButton("HTML Report...", body)
+        self.export_html_btn.setObjectName("sar_btn_export_html")
         self.export_html_btn.setProperty("variant", "primary")
         bar.addWidget(self.export_svg_btn)
         bar.addWidget(self.export_html_btn)

@@ -95,18 +95,25 @@ class LigandsStepWidget(QWidget):
         # Toolbar
         toolbar = QHBoxLayout()
         self.add_files_btn = QPushButton("Add Files...", self)
+        self.add_files_btn.setObjectName("step4_btn_add_files")
         self.add_dir_btn = QPushButton("Add Folder...", self)
+        self.add_dir_btn.setObjectName("step4_btn_add_dir")
         self.paste_smiles_btn = QPushButton("Paste SMILES", self)
+        self.paste_smiles_btn.setObjectName("step4_btn_paste_smiles")
         self.paste_smiles_btn.setCheckable(True)
         self.paste_smiles_btn.setProperty("variant", "primary")
         self.redock_btn = QPushButton("Redock Co-Crystal...", self)
+        self.redock_btn.setObjectName("step4_btn_redock")
         self.redock_btn.setToolTip(
             "Extract a co-crystallized ligand from the Target PDB, set as redocking reference, "
             "and add it to this ligand library"
         )
         self.filter_btn = QPushButton("MedChem Filter...", self)
+        self.filter_btn.setObjectName("step4_btn_filter")
         self.remove_btn = QPushButton("Remove Selected", self)
+        self.remove_btn.setObjectName("step4_btn_remove")
         self.clear_btn = QPushButton("Clear", self)
+        self.clear_btn.setObjectName("step4_btn_clear")
         toolbar.addWidget(self.add_files_btn)
         toolbar.addWidget(self.add_dir_btn)
         toolbar.addWidget(self.paste_smiles_btn)
@@ -136,6 +143,7 @@ class LigandsStepWidget(QWidget):
         sd_left.addLayout(sd_hdr)
 
         self.smiles_text = QTextEdit(self.smiles_drawer)
+        self.smiles_text.setObjectName("step4_smiles_text")
         self.smiles_text.setPlaceholderText(
             "Examples:\n"
             "CC(=O)Oc1ccccc1C(=O)O aspirin\n"
@@ -149,12 +157,16 @@ class LigandsStepWidget(QWidget):
 
         sd_opts = QHBoxLayout()
         self.dedup_cb = QCheckBox("Canonical SMILES deduplication", self.smiles_drawer)
+        self.dedup_cb.setObjectName("step4_chk_dedup")
         self.dedup_cb.setChecked(True)
         self.enum_stereo_cb = QCheckBox("Auto-enumerate up to 4 stereoisomers (off by default)", self.smiles_drawer)
+        self.enum_stereo_cb.setObjectName("step4_chk_enum_stereo")
         self.enum_stereo_cb.setChecked(self._config.protonation.enumerate_undefined_stereo)
         self.add_smiles_btn = QPushButton("Add Valid SMILES", self.smiles_drawer)
+        self.add_smiles_btn.setObjectName("step4_btn_add_smiles")
         self.add_smiles_btn.setProperty("variant", "primary")
         self.clear_smiles_btn = QPushButton("Clear", self.smiles_drawer)
+        self.clear_smiles_btn.setObjectName("step4_btn_clear_smiles")
         sd_opts.addWidget(self.dedup_cb)
         sd_opts.addWidget(self.enum_stereo_cb)
         sd_opts.addStretch(1)
@@ -170,6 +182,7 @@ class LigandsStepWidget(QWidget):
         # Table + 2D Kekule preview
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.ligand_table = QTableWidget(0, 13, splitter)
+        self.ligand_table.setObjectName("step4_table_ligands")
         self.ligand_table.setHorizontalHeaderLabels(
             ["Use", "ID", "Name", "Fmt", "HA", "MW", "LogP", "QED", "Fsp3", "Alerts", "Chiral ?", "Tc (Ref)", "Status"]
         )
@@ -201,11 +214,16 @@ class LigandsStepWidget(QWidget):
         self.settings_panel = CollapsibleSettingsPanel("Step 4 Settings — Standardization && Stereochemistry", self)
         sf = QFormLayout()
         self.strip_salts_cb = QCheckBox("Strip salts && counterions (keep largest fragment)", self.settings_panel.body_widget)
+        self.strip_salts_cb.setObjectName("step4_chk_strip_salts")
         self.tautomers_cb = QCheckBox("Canonicalize tautomers (RDKit)", self.settings_panel.body_widget)
+        self.tautomers_cb.setObjectName("step4_chk_tautomers")
         self.protonate_cb = QCheckBox("Enable pH-based protonation", self.settings_panel.body_widget)
+        self.protonate_cb.setObjectName("step4_chk_protonate")
         self.prot_backend_combo = QComboBox(self.settings_panel.body_widget)
+        self.prot_backend_combo.setObjectName("step4_prot_backend_combo")
         self.prot_backend_combo.addItems(["auto", "dimorphite_dl", "obabel"])
         self.max_stereo_spin = QSpinBox(self.settings_panel.body_widget)
+        self.max_stereo_spin.setObjectName("step4_max_stereo_spin")
         self.max_stereo_spin.setRange(1, 16)
         sf.addRow(self.strip_salts_cb)
         sf.addRow(self.tautomers_cb)

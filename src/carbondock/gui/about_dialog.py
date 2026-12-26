@@ -40,7 +40,7 @@ class _AboutDialog(QDialog):
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
         name_lbl = QLabel(f"CarbonDock  v{__version__}", self)
-        name_lbl.setStyleSheet("font-size: 16pt; font-weight: 700;")
+        name_lbl.setProperty("role", "lobby_title")
         tag_lbl = QLabel("Cross-Platform Molecular Docking & Interaction Profiling Suite", self)
         tag_lbl.setProperty("role", "muted")
         repo_lbl = QLabel(
@@ -55,9 +55,10 @@ class _AboutDialog(QDialog):
         layout.addLayout(header)
 
         body = QLabel(
-            "8-step guided workflow supporting AutoDock Vina, AutoDock4/4Zn, Smina, GNINA (CNN), "
-            "multi-engine consensus docking (ECR / Mean Rank / Z-Score), MedChem curation, "
-            "co-crystal redocking RMSD, and native PLIP interaction profiling.\n\n"
+            "Dual-UI medicinal chemistry docking workbench (Basic Autopilot + Advanced 8-Step Workbench) "
+            "supporting AutoDock Vina, AutoDock4/4Zn, Smina, GNINA (CNN), multi-engine consensus ranking "
+            "(ECR / Mean Rank / Z-Score), 5-layer Pose Audit, persistent 3Dmol.js + 2D inspection, "
+            "and native PLIP / optional ProLIF interaction profiling.\n\n"
             "Authored by Ibrahim Hepishy. Licensed under GNU GPLv3.",
             self,
         )

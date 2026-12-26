@@ -1,16 +1,18 @@
 # CarbonDock
 
-**CarbonDock (`v1.2.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** local-first Medicinal Chemistry Docking & Analysis Workbench supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring a **Start Lobby + Dual UI** (**Basic Autopilot** 3-screen workflow & **Advanced** 8-step Workbench) over one declarative `PARAMETER_REGISTRY`, **offline bundled `3Dmol.js` v3.0.0 viewer**, **co-crystal default pocket with RCSB CCD chemical name lookup**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **6-Dimension Compound Evidence Profile**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP / optional ProLIF profiling with 4-sheet `.xlsx` & offline HTML reports**, and **verifiable `.carbondock.zip` reproducibility bundles**.
+**CarbonDock (`v1.2.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** local-first Medicinal Chemistry Docking & Analysis Workbench supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring a **Start Lobby + Dual UI** (**Basic Autopilot** 3-screen workflow & **Advanced** 8-step Workbench) styled in the Pine-Emerald Light/Dark design system (bundled **IBM Plex Sans & Mono** fonts, dynamic `ThemedIconEngine`, zero inline QSS), a shared `SelectionStore` and declarative `PARAMETER_REGISTRY`, persistent context-aware **3D (`3Dmol.js` v3.0.0) + 2D** molecular inspector across steps, **co-crystal default pocket with RCSB CCD chemical name lookup**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **6-Dimension Compound Evidence Profile**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP / optional ProLIF profiling with 3-page Results (`Docking & Poses`, `SAR & MedChem`, `Exports & Reproducibility`)**, **per-app filterable dark console Activity Log drawer**, and **verifiable `.carbondock.zip` reproducibility bundles**.
 
 ---
 
 ## Key Features
 
-1. **Start Lobby & Dual-UI Workbench (Basic Autopilot + Advanced 8-Step)**
-   - Launches into a clean **Start Lobby** to create/open a project folder and pick **Basic — Autopilot** (3-screen bench-chemist workflow with `Quick Screen`, `Balanced`, and Redock-Gate-locked `Protocol-Validated` presets, auditable plan preview, and toggleable `3Dmol.js` view) or **Advanced — 8-Step Workbench** (collapsible left stepper rail, per-step settings, consensus controls, and always-visible `3Dmol.js` viewer).
-   - Persistent **`Basic | Advanced`** switcher and **Lobby** button in the slim top header bar keep one live project, engine, `PARAMETER_REGISTRY`, and `ResultsPanel` synchronized across both modes.
-   - Default binding pocket is centered automatically on the **co-crystallized ligand** (resolving readable chemical names from local PDB `HETNAM`/`HETSYN` and optional background RCSB CCD REST lookup when online), falling back to **Auto-Pocket** (`pyKVFinder` + `fpocket` consensus / built-in) on apo structures.
-   - Minimized 32 px bottom activity log bar with expandable drawer, Light/Dark themes, 7-category **Global Default Settings** (`config.json`), and 3-tab **Environment Manager** (`Conda / Binaries`, `Python (pip)`, `Plugins`).
+1. **Start Lobby, Precision Dual-UI Workbench & Persistent 3D+2D Inspector**
+   - Launches into a clean **Start Lobby** with top **`Basic | Advanced`** mode cards (descriptions directly below), a 2-column New/Open + searchable/filterable **Recent Projects** table with async loading banner, and a separate dismissible bottom **Tutorials / `4UWH` Guided Example** strip.
+   - **Basic — Autopilot (3 Screens):** 7:5 Setup canvas with numbered cards (Receptor, Ligands drop zone + Paste SMILES, `Quick Screen` / `Balanced` / Redock-Gate-locked `Protocol-Validated` preset cards) + live **Auditable Run Summary**, centered 4-stage Run screen, and Results with toggleable `3Dmol.js` view.
+   - **Advanced — 8-Step Workbench:** Slim `42px` top header, horizontal 8-stage `StepperRail` with `Inspector` toggle, and a persistent context-aware **Right 3D (`3Dmol.js`) + 2D Inspector** (Receptor: 3D protein + sequence strip; Ligands/Prep: 3D conformer + 2D Kekulé; Pocket: 3D box/pocket + radial 2D pocket diagram; Results: labeled 3D PLIP + LigPlot-style 2D interaction diagram & 6-Dim Evidence).
+   - **Per-App Filterable Activity Log Drawer:** Collapsed `32px` bar with tonal count chips expanding into a `#0F1419` dark monospace console with independent tool source chips, severity toggles, live search, and `.log` export.
+   - **Structured Terminal Diagnostics:** `core/logging_setup.py` emits idempotent startup timing, runtime/WebEngine probe, and project lifecycle logs (controlled via `CARBONDOCK_LOG_LEVEL`).
+   - Pine-Emerald Light & Dark themes with bundled **IBM Plex Sans & Mono** fonts, dynamic `ThemedIconEngine`, 7-category **Global Default Settings** (`config.json`), and 3-tab **Environment Manager** (`Conda / Binaries`, `Python (pip)`, `Plugins`).
 
 2. **Trustworthy Docking, 8-Level Identity & 5-Layer Pose Audit**
    - Bond-order-preserving pose reconstruction across the PDBQT docking boundary (`.sdf` + `CONECT` `.pdb`) and relational **8-level molecular identity lineage** in `.cdock`.
@@ -33,13 +35,11 @@
    - Standalone **`P2Rank`** ML pocket predictor plugin (installable via **Environment → Plugins**, requires Java 11+).
    - Symmetry-corrected heavy-atom RMSD (optional **`spyrmsd`** with RDKit/Hungarian fallback), interactive Redock RMSD selection, and **PyMOL** alignment/box preview.
 
-6. **Native In-Process PLIP, SAR Charts & Organized Exports**
-   - Single-pose and **Batch PLIP (Top N Poses)** with race-free complex assembly, **SAR Charts & Analytics** (pure-Python SVG), and an **Export Options Dialog** offering:
-     - **4-sheet formatted `.xlsx` workbook** (`Docking Results`, `Ligand Properties`, `Interaction Fingerprint`, `Detailed Interactions`) with frozen headers, auto-fitted widths, and `Yes`/`No` booleans
-     - **Interactive standalone HTML report** (`.html`)
-     - **SVG IFP heatmap** (`.svg`)
-     - **Paper-only citations** (`.txt`)
-     - **Plain-text CSV tables** (`.csv`, optional/unchecked by default for R, Python, DataWarrior, KNIME)
+6. **Native In-Process PLIP, 3-Page Results (`Docking & Poses` / `SAR & MedChem` / `Exports & Reproducibility`)**
+   - Single-pose and **Batch PLIP (Top N Poses)** with race-free complex assembly, LigPlot-style 2D interaction diagram, and 3-page Step 8 workspace:
+     - **Docking & Poses:** Full-height single/consensus ranking table, pose inspector, PLIP table, and 6-Dimension Evidence Profile.
+     - **SAR & MedChem:** 2×2 HiDPI SVG charts (efficiency scatter, engine correlation, descriptor distributions, hotspots), scrollable **Residue IFP Matrix**, and **MedChem Developability** strip (`QED`, `Fsp³`, `MMFF94s Strain`, `PAINS / Brenk`).
+     - **Exports & Reproducibility:** Selectable campaign artifacts (**4-sheet `.xlsx`**, **Standalone Interactive `.html`**, **`.pml / .svg` figures**, **`.carbondock.zip` reproducibility bundle**, optional **`.csv`**), live **Methods paragraph**, and BibTeX citation copy.
 
 7. **Headless CLI Automation (`carbondock-cli`)**
    - 16 subcommands covering environment checks, tool installation, inspection, pocket detection, receptor/ligand preparation, batch workflows (`workflow.json`), PLIP/HTML exports, and `.carbondock.zip` verification.

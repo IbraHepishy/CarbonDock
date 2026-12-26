@@ -169,28 +169,40 @@ class ResultsTab(QWidget):
         top_bar = QHBoxLayout()
         top_bar.setSpacing(6)
         self.load_btn = QPushButton("Load...", self)
+        self.load_btn.setObjectName("results_btn_load")
         self.save_btn = QPushButton("Save", self)
+        self.save_btn.setObjectName("results_btn_save")
         self.export_btn = QPushButton("Export Series...", self)
+        self.export_btn.setObjectName("results_btn_export")
         self.export_btn.setToolTip("Export CSV, IFP Matrix, XLSX, SVG IFP Heatmap, HTML Report & Citations")
         self.export_btn.setProperty("variant", "primary")
         self.export_html_btn = QPushButton("HTML Report...", self)
+        self.export_html_btn.setObjectName("results_btn_export_html")
         self.export_html_btn.setToolTip("Export standalone interactive HTML report")
         self.repro_bundle_btn = QPushButton("Repro Bundle...", self)
+        self.repro_bundle_btn.setObjectName("results_btn_repro_bundle")
         self.repro_bundle_btn.setToolTip("Export verifiable .carbondock.zip reproducibility bundle (SHA-256 + Methods + BibTeX)")
         self.export_cit_btn = QPushButton("Citations...", self)
+        self.export_cit_btn.setObjectName("results_btn_citations")
         self.redock_rmsd_btn = QPushButton("Redock RMSD", self)
+        self.redock_rmsd_btn.setObjectName("results_btn_redock_rmsd")
         self.pymol_align_btn = QPushButton("Align Ref", self)
+        self.pymol_align_btn.setObjectName("results_btn_pymol_align")
         self.pymol_align_btn.setToolTip("Align docked poses onto co-crystallized reference in PyMOL")
         self.pymol_overlay_btn = QPushButton("Overlay Engines", self)
+        self.pymol_overlay_btn.setObjectName("results_btn_pymol_overlay")
         self.pymol_overlay_btn.setToolTip("Overlay top docked poses from all engines in PyMOL")
         self.pymol_btn = QPushButton("PyMOL", self)
+        self.pymol_btn.setObjectName("results_btn_pymol")
         self.pymol_btn.setToolTip("Open selected pose(s) in PyMOL")
         self.toggle_3d_btn = QPushButton("3D View", self)
+        self.toggle_3d_btn.setObjectName("results_btn_toggle_3d")
         self.toggle_3d_btn.setCheckable(True)
         self.toggle_3d_btn.setChecked(True)
         self.toggle_3d_btn.setToolTip("Show or hide the embedded 3Dmol.js viewer")
         self.toggle_3d_btn.hide()  # Always visible in Advanced Mode; shown in Basic Autopilot
         self.new_docking_btn = QPushButton("Reset", self)
+        self.new_docking_btn.setObjectName("results_btn_new_docking")
         self.new_docking_btn.setProperty("variant", "danger")
         self.new_docking_btn.hide()  # Global New / Reset lives in TopHeaderBar
 
@@ -217,6 +229,7 @@ class ResultsTab(QWidget):
         self.redock_gate_badge.hide()
         self.consensus_label = QLabel("Consensus Method:", self)
         self.consensus_method_combo = QComboBox(self)
+        self.consensus_method_combo.setObjectName("results_consensus_method")
         for key, label in CONSENSUS_METHODS:
             self.consensus_method_combo.addItem(label, key)
         idx_cm = self.consensus_method_combo.findData(self._config.consensus.method)
@@ -233,6 +246,7 @@ class ResultsTab(QWidget):
 
         # Inner Tabs: Main Workspace (Tables + Always-Visible 3D Viewer) & SAR Charts/Analytics
         self.inner_tabs = QTabWidget(self)
+        self.inner_tabs.setObjectName("results_inner_tabs")
         self.main_results_splitter = QSplitter(Qt.Orientation.Horizontal, self.inner_tabs)
         self.ranking_page = QWidget(self.main_results_splitter)
         rp_lay = QVBoxLayout(self.ranking_page)
@@ -244,6 +258,7 @@ class ResultsTab(QWidget):
         rank_layout = QHBoxLayout(rank_box)
         top_splitter = QSplitter(Qt.Orientation.Horizontal, rank_box)
         self.ranking_table = QTableWidget(0, 14, top_splitter)
+        self.ranking_table.setObjectName("results_table_ranking")
         self.ranking_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.ranking_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.ranking_table.setAlternatingRowColors(True)
@@ -266,6 +281,7 @@ class ResultsTab(QWidget):
         pose_top_bar = QHBoxLayout()
         self.pose_engine_label = QLabel("Pose Engine:", self.poses_box)
         self.pose_engine_combo = QComboBox(self.poses_box)
+        self.pose_engine_combo.setObjectName("results_pose_engine_combo")
         self.pose_engine_combo.setMinimumWidth(140)
         pose_top_bar.addWidget(self.pose_engine_label)
         pose_top_bar.addWidget(self.pose_engine_combo)
@@ -273,6 +289,7 @@ class ResultsTab(QWidget):
         poses_layout.addLayout(pose_top_bar)
 
         self.poses_table = QTableWidget(0, 13, self.poses_box)
+        self.poses_table.setObjectName("results_table_poses")
         self.poses_table.setHorizontalHeaderLabels(
             [
                 "Pose", "Affinity (kcal/mol)", "CNN Score", "CNN Aff", "CNN_VS", "Intramol",
@@ -290,6 +307,7 @@ class ResultsTab(QWidget):
         poses_layout.addWidget(self.poses_table)
 
         self.detail_tabs = QTabWidget(splitter)
+        self.detail_tabs.setObjectName("results_detail_tabs")
         plip_box = QWidget(self.detail_tabs)
         plip_layout = QVBoxLayout(plip_box)
         plip_layout.setContentsMargins(6, 6, 6, 6)
@@ -297,15 +315,19 @@ class ResultsTab(QWidget):
         plip_bar = QHBoxLayout()
         plip_bar.addWidget(QLabel("Filter:", plip_box))
         self.plip_filter = QComboBox(plip_box)
+        self.plip_filter.setObjectName("results_plip_filter")
         self.plip_filter.addItems(
             ["All", "hbond", "hydrophobic", "pi_stack", "pi_cation", "salt_bridge", "water_bridge", "halogen", "metal"]
         )
         self.plip_pose_btn = QPushButton("Run PLIP (Pose)", plip_box)
+        self.plip_pose_btn.setObjectName("results_btn_plip_pose")
         self.plip_pose_btn.setProperty("variant", "primary")
         self.plip_batch_spin = QSpinBox(plip_box)
+        self.plip_batch_spin.setObjectName("results_plip_batch_spin")
         self.plip_batch_spin.setRange(1, 50)
         self.plip_batch_spin.setValue(max(1, self._config.plip.top_n_poses))
         self.plip_batch_btn = QPushButton("Batch PLIP", plip_box)
+        self.plip_batch_btn.setObjectName("results_btn_plip_batch")
         plip_bar.addWidget(self.plip_filter)
         plip_bar.addStretch(1)
         plip_bar.addWidget(self.plip_pose_btn)
@@ -318,6 +340,7 @@ class ResultsTab(QWidget):
         plip_layout.addWidget(self.plip_summary_lbl)
 
         self.plip_table = QTableWidget(0, 6, plip_box)
+        self.plip_table.setObjectName("results_table_plip")
         self.plip_table.setHorizontalHeaderLabels(
             ["Type", "Residue", "Chain", "Distance (A)", "Angle (deg)", "Detail"]
         )
@@ -366,9 +389,13 @@ class ResultsTab(QWidget):
         self.settings_panel = CollapsibleSettingsPanel("Step 8 Settings — Results Analysis && PLIP", self)
         sf = QFormLayout()
         self.plip_xlsx_cb = QCheckBox("Generate styled Excel (.xlsx) reports", self.settings_panel.body_widget)
+        self.plip_xlsx_cb.setObjectName("results_chk_plip_xlsx")
         self.plip_xml_cb = QCheckBox("Save PLIP XML report", self.settings_panel.body_widget)
+        self.plip_xml_cb.setObjectName("results_chk_plip_xml")
         self.plip_pse_cb = QCheckBox("Generate PyMOL session (.pse)", self.settings_panel.body_widget)
+        self.plip_pse_cb.setObjectName("results_chk_plip_pse")
         self.rmsd_cutoff_spin = QDoubleSpinBox(self.settings_panel.body_widget)
+        self.rmsd_cutoff_spin.setObjectName("results_rmsd_cutoff_spin")
         self.rmsd_cutoff_spin.setRange(0.5, 5.0)
         self.rmsd_cutoff_spin.setSingleStep(0.25)
         sf.addRow(self.plip_xlsx_cb)

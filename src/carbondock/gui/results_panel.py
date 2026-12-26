@@ -42,6 +42,8 @@ from carbondock.analysis.pose_audit import format_audit_tooltip
 from carbondock.analysis.plip_export import export_series_csv, export_series_xlsx, series_export_prefix
 from carbondock.analysis.plip_models import PLIPReport, parse_plip_xml
 from carbondock.analysis.plip_service import _has_xlsxwriter
+from carbondock.analysis.pymol_bridge import generate_results_pml
+from carbondock.analysis.sar_charts import export_sar_chart_svg
 from carbondock.core.citations import export_citations_txt
 from carbondock.core.repro import export_reproducibility_bundle
 from carbondock.core.config import CarbonDockConfig
@@ -58,6 +60,7 @@ from carbondock.core.models import (
 )
 from carbondock.core.project_io import load_project, save_project
 from carbondock.gui.evidence_panel import EvidenceProfileWidget
+from carbondock.gui.exports_panel import ExportsReproPanel
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.molecule_2d_preview import LigandPreviewWidget
 from carbondock.gui.sar_panel import SARChartsPanel
@@ -352,8 +355,11 @@ class ResultsTab(QWidget):
         self.main_results_splitter.setStretchFactor(1, 2)
 
         self.sar_panel = SARChartsPanel(self.inner_tabs)
-        self.inner_tabs.addTab(self.main_results_splitter, "Ranking, Poses && 3D View")
-        self.inner_tabs.addTab(self.sar_panel, "SAR Charts && Analytics")
+        self.exports_panel = ExportsReproPanel(self.inner_tabs, config=self._config)
+        self.exports_panel.set_xlsx_available(_has_xlsxwriter())
+        self.inner_tabs.addTab(self.main_results_splitter, "Docking && Poses")
+        self.inner_tabs.addTab(self.sar_panel, "SAR && MedChem")
+        self.inner_tabs.addTab(self.exports_panel, "Exports && Reproducibility")
         root.addWidget(self.inner_tabs, 1)
 
         # Collapsible Step Settings
@@ -380,6 +386,11 @@ class ResultsTab(QWidget):
         self.repro_bundle_btn.clicked.connect(self._export_repro_bundle)
         self.export_cit_btn.clicked.connect(self._export_citations)
         self.sar_panel.export_html_requested.connect(self._export_html_report)
+        self.exports_panel.export_selected_requested.connect(self._export_selected_artifacts)
+        self.exports_panel.copy_bibtex_requested.connect(
+            lambda: self.log_message.emit("info", "Copied BibTeX citations to clipboard.")
+        )
+        self.exports_panel.save_citations_requested.connect(self._export_citations)
         self.redock_rmsd_btn.clicked.connect(self.compute_redock_rmsd_requested.emit)
         self.pymol_align_btn.clicked.connect(self._emit_open_pymol_redock)
         self.pymol_overlay_btn.clicked.connect(self._emit_open_pymol_consensus)
@@ -432,6 +443,7 @@ class ResultsTab(QWidget):
         self.viewer_3d.apply_theme(self._theme)
         self.evidence_panel.apply_theme(self._theme)
         self.sar_panel.apply_theme(self._theme)
+        self.exports_panel.apply_theme(self._theme)
         self.settings_panel.apply_theme(self._theme)
         if self._project is not None:
             sel_id = self._current_ligand.id if self._current_ligand else None
@@ -456,8 +468,9 @@ class ResultsTab(QWidget):
         self.viewer_3d.set_scene_mode("results")
 
     def set_3d_toggle_available(self, enabled: bool) -> None:
-        """Keep 3D always visible in Advanced Mode; show toggle button in Basic Autopilot."""
+        """Keep 3D always visible in Advanced Mode; show toggle & inline 2D preview in Basic Autopilot."""
         self.toggle_3d_btn.setVisible(bool(enabled))
+        self.preview_widget.setVisible(bool(enabled))
         if not enabled:
             self.set_3d_viewer_visible(True)
 
@@ -486,6 +499,8 @@ class ResultsTab(QWidget):
             self.viewer_3d.clear()
             self.evidence_panel.clear()
             self.plip_summary_lbl.setText("Select a pose to view or run PLIP analysis.")
+        self.exports_panel.set_xlsx_available(_has_xlsxwriter())
+        self.exports_panel.set_project(project, self._config)
         self.refresh_ranking()
 
     def set_consensus_method(self, method: str, rmsd_cutoff: float | None = None) -> None:
@@ -840,6 +855,7 @@ class ResultsTab(QWidget):
             self.ranking_table.selectRow(target_row)
             self._on_ligand_selected()
         self.sar_panel.set_data(self._project, list(self._reports_cache.values()))
+        self.exports_panel.set_project(self._project, self._config)
 
     @staticmethod
     def _fit_columns(
@@ -956,6 +972,7 @@ class ResultsTab(QWidget):
         if isinstance(lig, LigandItem):
             self._current_ligand = lig
             self.preview_widget.set_ligand(lig)
+            self.sar_panel.set_selected_ligand(lig)
             self._sync_pose_engine_combo(lig)
             self._populate_poses(self._current_ligand)
             self._update_viewer_and_evidence(lig)
@@ -1314,6 +1331,72 @@ class ResultsTab(QWidget):
                 reports.append(rep)
 
         return reports
+
+    def _export_selected_artifacts(self, selection: dict[str, bool]) -> None:
+        """Export the artifacts selected inside the Exports & Reproducibility sub-page."""
+        if self._project is None:
+            QMessageBox.warning(self, "No Project", "Open or run a docking project first.")
+            return
+        if not any(selection.values()):
+            QMessageBox.information(self, "Nothing Selected", "Select at least one artifact to export.")
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Select Export Directory", str(self._project.results_dir))
+        if not folder:
+            return
+        out_dir = Path(folder)
+        reports = self._collect_all_plip_reports()
+        prefix = series_export_prefix(self._project, reports)
+        has_xlsx = _has_xlsxwriter()
+        exported: list[str] = []
+        notes: list[str] = []
+
+        if selection.get("xlsx") and has_xlsx:
+            exported.append(str(export_series_xlsx(self._project, reports, out_dir / f"{prefix}_summary.xlsx")))
+        if selection.get("html"):
+            exported.append(
+                str(export_html_report(self._project, out_dir / f"{prefix}_report.html", reports=reports, theme=self._theme))
+            )
+        if selection.get("figures_pymol"):
+            sar_map = {
+                f"{prefix}_efficiency_scatter.svg": self.sar_panel.eff_card.svg_xml(),
+                f"{prefix}_engine_correlation.svg": self.sar_panel.corr_card.svg_xml(),
+                f"{prefix}_descriptor_dist.svg": self.sar_panel.dist_card.svg_xml(),
+                f"{prefix}_interaction_hotspots.svg": self.sar_panel.hotspot_card.svg_xml(),
+            }
+            for fname, xml in sar_map.items():
+                if xml:
+                    exported.append(str(export_sar_chart_svg(xml, out_dir / fname)))
+            if reports:
+                exported.append(str(export_ifp_heatmap_svg(reports, out_dir / f"{prefix}_ifp_heatmap.svg")))
+            else:
+                notes.append("SVG IFP heatmap skipped — run PLIP on at least one pose first.")
+            rec_cand = (
+                (self._project.target.prepared_pdb or self._project.target.source_path)
+                if self._project.target is not None
+                else None
+            )
+            top_poses: list[Path | str] = [
+                p_file
+                for lig in rank_ligands(self._project.ligands)[:5]
+                if lig.best_target_pose is not None
+                and (p_file := (lig.best_target_pose.sdf_path or lig.best_target_pose.pdb_path)) is not None
+                and Path(p_file).is_file()
+            ]
+            if rec_cand is not None and Path(rec_cand).is_file() and top_poses:
+                exported.append(str(generate_results_pml(rec_cand, top_poses, out_dir / f"{prefix}_results.pml")))
+        if selection.get("repro_bundle"):
+            exported.append(
+                str(export_reproducibility_bundle(self._project, out_dir / f"{prefix}.carbondock.zip", config=self._config))
+            )
+        if selection.get("csv_raw"):
+            summary_csv, ifp_csv = export_series_csv(self._project, reports, out_dir, prefix=prefix)
+            exported.extend([str(summary_csv), str(ifp_csv)])
+
+        msg = "Exported:\n" + "\n".join(f"- {p}" for p in exported) if exported else "No files were exported."
+        if notes:
+            msg += "\n" + "\n".join(f"Note: {n}" for n in notes)
+        self.log_message.emit("success", msg)
+        QMessageBox.information(self, "Export Complete", msg)
 
     def _export_series(self) -> None:
         if self._project is None:

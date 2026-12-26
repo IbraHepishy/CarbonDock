@@ -268,6 +268,10 @@ class LigandsStepWidget(QWidget):
         self.paste_smiles_btn.setChecked(opened)
         self.smiles_drawer.setVisible(opened)
 
+    def set_inline_preview_visible(self, visible: bool) -> None:
+        """Hide inline 2D preview when RightMolecularInspector owns 2D rendering."""
+        self.preview_widget.setVisible(bool(visible))
+
     def _existing_canonical_smiles(self) -> set[str]:
         if self._project is None:
             return set()

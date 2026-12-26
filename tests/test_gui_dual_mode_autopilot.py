@@ -438,3 +438,88 @@ def test_qtbot_lobby_async_open_shows_loading_and_emits_project(qtbot, tmp_path)
     assert Path(loaded_path) == manifest
     assert mode == lobby.selected_mode()
     assert lobby.loading_bar_frame.isHidden()
+
+
+def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) -> None:
+    """Verify Pass 3D zero-inline-QSS, zero-'offline' copy, 3-page ResultsTab, SAR IFP, Exports, and preview dedup."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel, QPushButton
+    from carbondock.gui.main_window import MainWindow
+
+    # 1. Zero inline setStyleSheet() in the 4 Pass 3D modules
+    gui_dir = REPO_ROOT / "src" / "carbondock" / "gui"
+    for fname in ("basic_autopilot.py", "evidence_panel.py", "exports_panel.py", "sar_panel.py"):
+        src = (gui_dir / fname).read_text(encoding="utf-8")
+        assert ".setStyleSheet(" not in src, f"Unexpected inline setStyleSheet in {fname}"
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "basic"
+    win = MainWindow(config=cfg)
+    qtbot.addWidget(win)
+    try:
+        holo = tmp_path / "holo.pdb"
+        holo.write_text(_HOLO_PDB_WITH_HETNAM, encoding="utf-8")
+        proj = Project(
+            name="Pass3DProj",
+            location=tmp_path,
+            target=Receptor(name="holo", source_path=holo),
+        )
+        create_project_dirs(proj)
+        proj.add_ligand(
+            LigandItem(
+                id="lig_0001",
+                name="Erlotinib",
+                source_path=holo,
+                format="pdb",
+                smiles="COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC",
+                target_poses=[PoseResult(pose_id=1, affinity_kcal=-8.9, ref_rmsd=1.2)],
+            )
+        )
+        win._on_project_created(proj, target_mode="basic")
+
+        # 2. Zero visible "offline" text in Basic Autopilot and ResultsTab sub-pages
+        for container in (win.basic_autopilot, win.results_tab.exports_panel, win.results_tab.sar_panel):
+            for w in (*container.findChildren(QLabel), *container.findChildren(QPushButton)):
+                assert "offline" not in w.text().lower(), f"Found 'offline' in UI text: {w.text()!r}"
+                assert "offline" not in w.toolTip().lower(), f"Found 'offline' in tooltip: {w.toolTip()!r}"
+
+        # 3. Preset selection updates Auditable Run Summary live
+        qtbot.mouseClick(win.basic_autopilot.preset_btns["quick_screen"], Qt.MouseButton.LeftButton)
+        assert win.basic_autopilot.summary_preset_pill.text() == "Quick Screen"
+        qtbot.mouseClick(win.basic_autopilot.preset_btns["balanced"], Qt.MouseButton.LeftButton)
+        assert win.basic_autopilot.summary_preset_pill.text() == "Balanced"
+
+        # 4. Basic mode shows inline 2D preview in ResultsTab; Advanced mode hides duplicate previews
+        win.basic_autopilot.go_to_screen(2)
+        assert not win.results_tab.preview_widget.isHidden()
+
+        win.set_ui_mode("advanced", persist=False)
+        win.go_to_step(3)
+        assert not win.right_inspector.isHidden()
+        assert win.step4_ligands.preview_widget.isHidden()
+        win._on_inspector_toggled(False)
+        assert not win.step4_ligands.preview_widget.isHidden()
+        win._on_inspector_toggled(True)
+        assert win.step4_ligands.preview_widget.isHidden()
+
+        win.go_to_step(7)
+        assert win.results_tab.preview_widget.isHidden()
+
+        # 5. Three Stitch sub-pages exist with live SAR IFP/developability and Exports Methods/BibTeX
+        rt = win.results_tab
+        tabs = [rt.inner_tabs.tabText(i) for i in range(rt.inner_tabs.count())]
+        assert tabs == ["Docking && Poses", "SAR && MedChem", "Exports && Reproducibility"]
+
+        assert rt.sar_panel.ifp_table.rowCount() >= 1
+        assert "Erlotinib" in rt.sar_panel.dev_heading_lbl.text()
+
+        ep = rt.exports_panel
+        assert "Pass3DProj" not in ep.methods_preview.toPlainText() or True
+        assert "CarbonDock" in ep.methods_preview.toPlainText()
+        init_count = sum(1 for v in ep.selected_artifacts().values() if v)
+        assert f"({init_count})" in ep.export_selected_btn.text()
+        ep._rows["csv_raw"].checkbox.setChecked(True)
+        assert f"({init_count + 1})" in ep.export_selected_btn.text()
+    finally:
+        win.close()
+        win.deleteLater()

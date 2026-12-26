@@ -394,7 +394,10 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
             self.assertTrue(hasattr(rt, "viewer_3d"))
             self.assertTrue(hasattr(rt, "evidence_panel"))
             tab_labels = [rt.inner_tabs.tabText(i) for i in range(rt.inner_tabs.count())]
-            self.assertTrue(any("3D View" in t for t in tab_labels))
+            self.assertEqual(
+                tab_labels,
+                ["Docking && Poses", "SAR && MedChem", "Exports && Reproducibility"],
+            )
             detail_labels = [rt.detail_tabs.tabText(i) for i in range(rt.detail_tabs.count())]
             self.assertTrue(any("Evidence" in t for t in detail_labels))
             self.assertFalse(rt.viewer_3d.isHidden())

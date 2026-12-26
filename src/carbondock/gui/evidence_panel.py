@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from carbondock.analysis.evidence import CompoundEvidenceProfile, EVIDENCE_DISCLAIMER, EvidenceDimension
-from carbondock.gui.theme import get_palette, normalize_theme, repolish
+from carbondock.gui.theme import normalize_theme, repolish
 
 
 _STATUS_META: dict[str, tuple[str, str]] = {
@@ -29,8 +29,9 @@ class _DimensionCard(QFrame):
 
     def __init__(self, dim: EvidenceDimension, theme: str = "light", parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setProperty("card", True)
         self._dim = dim
+        status_key = dim.status if dim.status in _STATUS_META else "not_available"
+        self.setProperty("evidence_card", status_key)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(4)
@@ -38,7 +39,7 @@ class _DimensionCard(QFrame):
         top = QHBoxLayout()
         top.setSpacing(6)
         self.title_lbl = QLabel(dim.title, self)
-        self.title_lbl.setStyleSheet("font-weight: 700; font-size: 9.5pt;")
+        self.title_lbl.setProperty("role", "dim_title")
 
         self.cat_pill = QLabel(dim.category, self)
         self.cat_pill.setProperty("pill", "info" if dim.category == "Structural" else "neutral")
@@ -54,14 +55,13 @@ class _DimensionCard(QFrame):
 
         self.summary_lbl = QLabel(dim.summary, self)
         self.summary_lbl.setWordWrap(True)
-        self.summary_lbl.setStyleSheet("font-size: 9pt;")
+        self.summary_lbl.setProperty("role", "dim_summary")
         lay.addWidget(self.summary_lbl)
 
         if dim.details:
             self.details_lbl = QLabel(" • ".join(dim.details), self)
             self.details_lbl.setWordWrap(True)
-            self.details_lbl.setProperty("role", "muted")
-            self.details_lbl.setStyleSheet("font-size: 8.2pt;")
+            self.details_lbl.setProperty("role", "dim_details")
             lay.addWidget(self.details_lbl)
         else:
             self.details_lbl = None
@@ -69,22 +69,10 @@ class _DimensionCard(QFrame):
         self.apply_theme(theme)
 
     def apply_theme(self, theme_name: str) -> None:
-        t = normalize_theme(theme_name)
-        p = get_palette(t)
-        border_col = p["border"]
-        bg_col = p["surface_bg"]
-        accent_map = {
-            "consistent": p["success"],
-            "review": p["warning"],
-            "failed": p["danger"],
-            "not_available": p["muted"],
-        }
-        accent = accent_map.get(self._dim.status, p["border"])
-        self.setStyleSheet(
-            f"QFrame {{ background-color: {bg_col}; border: 1px solid {border_col}; "
-            f"border-left: 3px solid {accent}; border-radius: 6px; }}"
-            f"QLabel {{ border: none; background: transparent; }}"
-        )
+        _ = normalize_theme(theme_name)
+        status_key = self._dim.status if self._dim.status in _STATUS_META else "not_available"
+        self.setProperty("evidence_card", status_key)
+        repolish(self)
         repolish(self.cat_pill)
         repolish(self.status_pill)
 
@@ -104,7 +92,7 @@ class EvidenceProfileWidget(QWidget):
 
         header = QHBoxLayout()
         self.heading_lbl = QLabel("Compound Evidence Profile", self)
-        self.heading_lbl.setStyleSheet("font-size: 10.5pt; font-weight: 800;")
+        self.heading_lbl.setProperty("role", "evidence_heading")
         self.headline_pill = QLabel("No Ligand", self)
         self.headline_pill.setProperty("pill", "neutral")
         header.addWidget(self.heading_lbl, 1)
@@ -138,8 +126,7 @@ class EvidenceProfileWidget(QWidget):
 
         self.disclaimer_lbl = QLabel(EVIDENCE_DISCLAIMER, self)
         self.disclaimer_lbl.setWordWrap(True)
-        self.disclaimer_lbl.setProperty("role", "muted")
-        self.disclaimer_lbl.setStyleSheet("font-size: 7.8pt; font-style: italic;")
+        self.disclaimer_lbl.setProperty("role", "disclaimer")
         root.addWidget(self.disclaimer_lbl)
 
     def _clear_cards(self) -> None:

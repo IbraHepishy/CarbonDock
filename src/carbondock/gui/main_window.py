@@ -467,6 +467,7 @@ class MainWindow(QMainWindow):
     def _on_inspector_toggled(self, visible: bool) -> None:
         self._inspector_user_override = bool(visible)
         self.right_inspector.setVisible(bool(visible))
+        self.step4_ligands.set_inline_preview_visible(not bool(visible))
         self.stepper_rail.apply_theme(self.config.ui.theme)
         if visible:
             self._refresh_right_inspector_for_step(self.step_stack.currentIndex())
@@ -624,6 +625,7 @@ class MainWindow(QMainWindow):
         default_show = clamped in {2, 3, 4, 5, 7}
         show_insp = self._inspector_user_override if self._inspector_user_override is not None else default_show
         self.right_inspector.setVisible(show_insp)
+        self.step4_ligands.set_inline_preview_visible(not show_insp)
         self.stepper_rail.inspector_toggle_btn.blockSignals(True)
         self.stepper_rail.inspector_toggle_btn.setChecked(show_insp)
         self.stepper_rail.inspector_toggle_btn.blockSignals(False)

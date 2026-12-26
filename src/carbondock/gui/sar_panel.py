@@ -1,4 +1,4 @@
-"""Interactive 2x2 HiDPI SVG SAR Charts & Analytics panel for Step 8."""
+"""Interactive 2x2 HiDPI SVG SAR Charts, IFP Heatmap & MedChem Developability panel for Step 8."""
 
 from __future__ import annotations
 
@@ -6,16 +6,21 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QByteArray, Qt, Signal
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +33,7 @@ except Exception:  # pragma: no cover
     QSvgRenderer = None  # type: ignore[assignment]
     _HAS_QT_SVG = False
 
+from carbondock.analysis.plip_export import build_interaction_fingerprint
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.analysis.sar_charts import (
     SCATTER_X_AXES,
@@ -39,9 +45,9 @@ from carbondock.analysis.sar_charts import (
     render_engine_correlation_svg,
     render_hotspot_bar_svg,
 )
-from carbondock.core.models import Project
+from carbondock.core.models import LigandItem, Project
 from carbondock.gui.icons import svg_icon
-from carbondock.gui.theme import get_palette, normalize_theme
+from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 
 def _render_svg_to_pixmap(svg_xml: str, target_w: int, target_h: int) -> QPixmap:
@@ -74,14 +80,14 @@ class _SvgCard(QFrame):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setProperty("card", True)
+        self.setProperty("surface", "card")
         self._svg_xml = ""
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         self.img_lbl = QLabel(self)
         self.img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.img_lbl.setMinimumSize(360, 220)
+        self.img_lbl.setMinimumSize(320, 195)
         self.img_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         lay.addWidget(self.img_lbl, 1)
 
@@ -101,7 +107,7 @@ class _SvgCard(QFrame):
             self.img_lbl.clear()
             return
         w = self.img_lbl.width() if self.img_lbl.width() >= 200 else 500
-        h = self.img_lbl.height() if self.img_lbl.height() >= 150 else 285
+        h = self.img_lbl.height() if self.img_lbl.height() >= 140 else 285
         pm = _render_svg_to_pixmap(self._svg_xml, w, h)
         if not pm.isNull():
             self.img_lbl.setPixmap(pm)
@@ -115,7 +121,7 @@ class _SvgCard(QFrame):
 
 
 class SARChartsPanel(QWidget):
-    """2x2 pure-Python SVG SAR chart dashboard integrated into Step 8 Results Analysis."""
+    """2x2 pure-Python SVG SAR chart dashboard + IFP heatmap + MedChem developability strip."""
 
     export_html_requested = Signal()
 
@@ -125,34 +131,46 @@ class SARChartsPanel(QWidget):
         self._project: Project | None = None
         self._reports: list[PLIPReport] = []
         self._records: list[dict[str, Any]] = []
+        self._selected_ligand: LigandItem | None = None
         self._theme = "light"
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(6, 6, 6, 6)
-        root.setSpacing(8)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.viewport().setObjectName("scroll_viewport")
+
+        body = QWidget(scroll)
+        body.setObjectName("scroll_body")
+        root = QVBoxLayout(body)
+        root.setContentsMargins(10, 8, 10, 10)
+        root.setSpacing(10)
 
         # Controls toolbar
         bar = QHBoxLayout()
         bar.setSpacing(6)
-        bar.addWidget(QLabel("X:", self))
-        self.x_combo = QComboBox(self)
+        bar.addWidget(QLabel("X:", body))
+        self.x_combo = QComboBox(body)
         self.x_combo.setMaximumWidth(145)
         for key, label in SCATTER_X_AXES:
             self.x_combo.addItem(label, key)
         bar.addWidget(self.x_combo)
 
-        bar.addWidget(QLabel("Y:", self))
-        self.y_combo = QComboBox(self)
+        bar.addWidget(QLabel("Y:", body))
+        self.y_combo = QComboBox(body)
         self.y_combo.setMaximumWidth(155)
         for key, label in SCATTER_Y_AXES:
             self.y_combo.addItem(label, key)
         bar.addWidget(self.y_combo)
 
-        self.eng_x_lbl = QLabel("Eng X:", self)
-        self.eng_x_combo = QComboBox(self)
+        self.eng_x_lbl = QLabel("Eng X:", body)
+        self.eng_x_combo = QComboBox(body)
         self.eng_x_combo.setMaximumWidth(135)
-        self.eng_y_lbl = QLabel("Y:", self)
-        self.eng_y_combo = QComboBox(self)
+        self.eng_y_lbl = QLabel("Y:", body)
+        self.eng_y_combo = QComboBox(body)
         self.eng_y_combo.setMaximumWidth(135)
         bar.addWidget(self.eng_x_lbl)
         bar.addWidget(self.eng_x_combo)
@@ -160,8 +178,8 @@ class SARChartsPanel(QWidget):
         bar.addWidget(self.eng_y_combo)
         bar.addStretch(1)
 
-        self.export_svg_btn = QPushButton("Save SVGs...", self)
-        self.export_html_btn = QPushButton("HTML Report...", self)
+        self.export_svg_btn = QPushButton("Save SVGs...", body)
+        self.export_html_btn = QPushButton("HTML Report...", body)
         self.export_html_btn.setProperty("variant", "primary")
         bar.addWidget(self.export_svg_btn)
         bar.addWidget(self.export_html_btn)
@@ -170,15 +188,74 @@ class SARChartsPanel(QWidget):
         # 2x2 SVG Grid
         grid = QGridLayout()
         grid.setSpacing(10)
-        self.eff_card = _SvgCard(self)
-        self.corr_card = _SvgCard(self)
-        self.dist_card = _SvgCard(self)
-        self.hotspot_card = _SvgCard(self)
+        self.eff_card = _SvgCard(body)
+        self.corr_card = _SvgCard(body)
+        self.dist_card = _SvgCard(body)
+        self.hotspot_card = _SvgCard(body)
         grid.addWidget(self.eff_card, 0, 0)
         grid.addWidget(self.corr_card, 0, 1)
         grid.addWidget(self.dist_card, 1, 0)
         grid.addWidget(self.hotspot_card, 1, 1)
-        root.addLayout(grid, 1)
+        root.addLayout(grid, 2)
+
+        # Card 3 — Residue Interaction Fingerprint (IFP) Heatmap Table
+        ifp_card = QFrame(body)
+        ifp_card.setProperty("surface", "card")
+        il = QVBoxLayout(ifp_card)
+        il.setContentsMargins(12, 10, 12, 10)
+        il.setSpacing(6)
+
+        ifp_hdr = QHBoxLayout()
+        ifp_title = QLabel("Residue Interaction Fingerprint (IFP) Matrix", ifp_card)
+        ifp_title.setProperty("role", "card_title")
+        self.ifp_pill = QLabel("PLIP Bit-Vector", ifp_card)
+        self.ifp_pill.setProperty("pill", "info")
+        ifp_hdr.addWidget(ifp_title, 1)
+        ifp_hdr.addWidget(self.ifp_pill)
+        il.addLayout(ifp_hdr)
+
+        self.ifp_table = QTableWidget(0, 1, ifp_card)
+        self.ifp_table.setObjectName("sar_ifp_table")
+        self.ifp_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.ifp_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.ifp_table.setAlternatingRowColors(True)
+        self.ifp_table.verticalHeader().setVisible(False)
+        self.ifp_table.setMinimumHeight(110)
+        self.ifp_table.setMaximumHeight(200)
+        il.addWidget(self.ifp_table)
+        root.addWidget(ifp_card)
+
+        # Card 4 — MedChem Developability Summary Strip
+        dev_card = QFrame(body)
+        dev_card.setProperty("surface", "card")
+        dl = QHBoxLayout(dev_card)
+        dl.setContentsMargins(14, 9, 14, 9)
+        dl.setSpacing(14)
+
+        self.dev_heading_lbl = QLabel("MedChem Developability:", dev_card)
+        self.dev_heading_lbl.setProperty("role", "title_md")
+        dl.addWidget(self.dev_heading_lbl)
+
+        def _metric_pair(caption: str) -> QLabel:
+            lbl = QLabel(caption, dev_card)
+            lbl.setProperty("role", "dev_metric_lbl")
+            val = QLabel("—", dev_card)
+            val.setProperty("role", "dev_metric_val")
+            dl.addWidget(lbl)
+            dl.addWidget(val)
+            return val
+
+        self.dev_qed_lbl = _metric_pair("QED:")
+        self.dev_fsp3_lbl = _metric_pair("Fsp³:")
+        self.dev_strain_lbl = _metric_pair("MMFF94s Strain:")
+        dl.addStretch(1)
+        self.dev_alerts_lbl = QLabel("PAINS / Brenk: —", dev_card)
+        self.dev_alerts_lbl.setProperty("pill", "neutral")
+        dl.addWidget(self.dev_alerts_lbl)
+        root.addWidget(dev_card)
+
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
 
         self.x_combo.currentIndexChanged.connect(self.refresh_charts)
         self.y_combo.currentIndexChanged.connect(self.refresh_charts)
@@ -199,11 +276,17 @@ class SARChartsPanel(QWidget):
         self.export_svg_btn.setIcon(svg_icon("export", color=p["text"], size=14, theme=self._theme))
         self.export_html_btn.setIcon(svg_icon("export", color=p["primary_text"], size=14, theme=self._theme))
         self.refresh_charts()
+        self._refresh_ifp_table()
+        self._refresh_developability_strip()
 
     def set_data(self, project: Project | None, reports: list[PLIPReport]) -> None:
         self._project = project
         self._reports = list(reports)
         self._records = extract_sar_records(project, self._reports) if project is not None else []
+        if self._selected_ligand is None and project is not None and project.ligands:
+            self._selected_ligand = project.ligands[0]
+        elif project is None:
+            self._selected_ligand = None
 
         engines: list[str] = []
         for r in self._records:
@@ -226,6 +309,12 @@ class SARChartsPanel(QWidget):
         self.eng_x_combo.blockSignals(False)
         self.eng_y_combo.blockSignals(False)
         self.refresh_charts()
+        self._refresh_ifp_table()
+        self._refresh_developability_strip()
+
+    def set_selected_ligand(self, ligand: LigandItem | None) -> None:
+        self._selected_ligand = ligand
+        self._refresh_developability_strip()
 
     def refresh_charts(self) -> None:
         x_key = str(self.x_combo.currentData() or "logp")
@@ -245,6 +334,100 @@ class SARChartsPanel(QWidget):
         self.hotspot_card.set_svg(
             render_hotspot_bar_svg(self._reports, theme=self._theme, width=560, height=320)
         )
+
+    def _refresh_ifp_table(self) -> None:
+        p = get_palette(self._theme)
+        if not self._reports:
+            self.ifp_table.clear()
+            self.ifp_table.setColumnCount(1)
+            self.ifp_table.setHorizontalHeaderLabels(["Residue Interaction Fingerprint"])
+            self.ifp_table.setRowCount(1)
+            empty = QTableWidgetItem("Run PLIP on docked poses to populate the residue IFP matrix.")
+            empty.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setForeground(QColor(p["muted"]))
+            self.ifp_table.setItem(0, 0, empty)
+            self.ifp_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            self.ifp_pill.setText("0 Reports")
+            return
+
+        feature_keys, rows = build_interaction_fingerprint(self._reports)
+        shown_keys = feature_keys[:12]
+        display_headers = [k.replace(":", "\n").replace("_", " ") for k in shown_keys]
+        headers = ["Compound (Pose)", *display_headers]
+        self.ifp_table.clear()
+        self.ifp_table.setColumnCount(len(headers))
+        self.ifp_table.setHorizontalHeaderLabels(headers)
+        self.ifp_table.setRowCount(len(rows))
+        self.ifp_pill.setText(f"{len(rows)} Report(s) · {len(feature_keys)} Contact(s)")
+
+        max_cnt = max(
+            (int(r.get(k, 0)) for r in rows for k in shown_keys),
+            default=1,
+        ) or 1
+        base_tint = QColor(p["primary"])
+        for r_idx, row in enumerate(rows):
+            name = str(row.get("ligand_name") or row.get("ligand_id") or f"Row {r_idx + 1}")
+            pose_id = row.get("pose_id")
+            label_item = QTableWidgetItem(f"{name} (#{pose_id})" if pose_id is not None else name)
+            self.ifp_table.setItem(r_idx, 0, label_item)
+            for c_idx, key in enumerate(shown_keys, start=1):
+                cnt = int(row.get(key, 0))
+                cell = QTableWidgetItem(str(cnt))
+                cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if cnt > 0:
+                    alpha = int(55 + 145 * min(1.0, cnt / max_cnt))
+                    bg = QColor(base_tint.red(), base_tint.green(), base_tint.blue(), alpha)
+                    cell.setBackground(bg)
+                    if alpha >= 150:
+                        cell.setForeground(QColor(p["primary_text"]))
+                else:
+                    cell.setForeground(QColor(p["muted"]))
+                self.ifp_table.setItem(r_idx, c_idx, cell)
+        hdr = self.ifp_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        for col in range(1, len(headers)):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+            self.ifp_table.setColumnWidth(col, 108)
+
+    def _refresh_developability_strip(self) -> None:
+        lig = self._selected_ligand
+        if lig is None:
+            self.dev_heading_lbl.setText("MedChem Developability:")
+            self.dev_qed_lbl.setText("—")
+            self.dev_fsp3_lbl.setText("—")
+            self.dev_strain_lbl.setText("—")
+            self.dev_alerts_lbl.setText("PAINS / Brenk: —")
+            self.dev_alerts_lbl.setProperty("pill", "neutral")
+            repolish(self.dev_alerts_lbl)
+            return
+
+        d = lig.descriptors
+        self.dev_heading_lbl.setText(f"MedChem Developability ({lig.name}):")
+        self.dev_qed_lbl.setText(f"{d.qed:.2f}" if d.qed is not None else "—")
+        self.dev_fsp3_lbl.setText(f"{d.fsp3:.2f}" if d.fsp3 is not None else "—")
+
+        best = lig.best_target_pose
+        strain_val = None
+        if best is not None and isinstance(best.audit, dict):
+            cs = best.audit.get("conformational_strain")
+            if isinstance(cs, dict):
+                strain_val = cs.get("strain_kcal")
+        if isinstance(strain_val, (int, float)):
+            self.dev_strain_lbl.setText(f"{strain_val:.1f} kcal/mol")
+            self.dev_strain_lbl.setProperty("role", "dev_metric_warn" if strain_val > 10.0 else "dev_metric_ok")
+        else:
+            self.dev_strain_lbl.setText("—")
+            self.dev_strain_lbl.setProperty("role", "dev_metric_val")
+        repolish(self.dev_strain_lbl)
+
+        n_alerts = len(d.pains_alerts) + len(d.brenk_alerts)
+        if n_alerts == 0:
+            self.dev_alerts_lbl.setText("PAINS / Brenk: 0 Alerts")
+            self.dev_alerts_lbl.setProperty("pill", "ok")
+        else:
+            self.dev_alerts_lbl.setText(f"PAINS: {len(d.pains_alerts)} · Brenk: {len(d.brenk_alerts)}")
+            self.dev_alerts_lbl.setProperty("pill", "warn")
+        repolish(self.dev_alerts_lbl)
 
     def _export_svgs(self) -> None:
         default_dir = str(self._project.results_dir) if self._project is not None else str(Path.home())

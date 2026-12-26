@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -18,6 +17,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
@@ -41,11 +41,57 @@ from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 
 _RUN_STAGES: tuple[str, ...] = (
-    "1. Prepare Receptor & Ligands",
-    "2. Resolve Binding Pocket (Co-Crystal / Auto-Pocket)",
-    "3. Docking & 5-Layer Pose Audit",
-    "4. Interactions & 6-Dim Evidence Profile",
+    "Prepare Receptor & Ligands",
+    "Resolve Binding Pocket (Co-Crystal / Auto-Pocket)",
+    "Docking & 5-Layer Pose Audit",
+    "Interactions & 6-Dim Evidence Profile",
 )
+
+
+def _make_step_circle(num: str, parent: QWidget) -> QLabel:
+    lbl = QLabel(num, parent)
+    lbl.setProperty("step_circle", True)
+    lbl.setFixedSize(22, 22)
+    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return lbl
+
+
+def _make_summary_row(key: str, val: str, parent: QWidget) -> tuple[QFrame, QLabel]:
+    row = QFrame(parent)
+    row.setProperty("summary_row", True)
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(0, 6, 0, 6)
+    lay.setSpacing(10)
+    k_lbl = QLabel(key, row)
+    k_lbl.setProperty("role", "summary_key")
+    v_lbl = QLabel(val, row)
+    v_lbl.setProperty("role", "summary_val")
+    v_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    v_lbl.setWordWrap(True)
+    lay.addWidget(k_lbl, 0)
+    lay.addWidget(v_lbl, 1)
+    return row, v_lbl
+
+
+class _PresetCardButton(QPushButton):
+    """Checkable preset card button whose sizeHint honors its internal layout."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setProperty("preset_card", True)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+    def sizeHint(self) -> QSize:
+        lay = self.layout()
+        if lay is not None:
+            hint = lay.sizeHint()
+            return QSize(max(160, hint.width()), max(92, hint.height()))
+        return QSize(180, 96)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(140, 88)
 
 
 class BasicAutopilotWidget(QWidget):
@@ -89,13 +135,14 @@ class BasicAutopilotWidget(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Top 3-screen step navigation bar
+        # Compact 40px 3-step bar matching Stitch Basic Autopilot chrome
         self.nav_bar = QFrame(self)
         self.nav_bar.setObjectName("basic_nav_bar")
-        self.nav_bar.setFixedHeight(46)
+        self.nav_bar.setProperty("basic_nav", True)
+        self.nav_bar.setFixedHeight(40)
         nav_lay = QHBoxLayout(self.nav_bar)
-        nav_lay.setContentsMargins(16, 6, 16, 6)
-        nav_lay.setSpacing(8)
+        nav_lay.setContentsMargins(16, 4, 16, 4)
+        nav_lay.setSpacing(6)
 
         self.nav_btns: list[QPushButton] = []
         for idx, (label, obj_name) in enumerate(
@@ -114,9 +161,10 @@ class BasicAutopilotWidget(QWidget):
             nav_lay.addWidget(btn)
 
         nav_lay.addStretch(1)
-        self.switch_adv_btn = QPushButton("Customize in Advanced →", self.nav_bar)
+        self.switch_adv_btn = QPushButton("Switch to Advanced", self.nav_bar)
         self.switch_adv_btn.setObjectName("basic_btn_switch_advanced")
-        self.switch_adv_btn.setProperty("variant", "ghost")
+        self.switch_adv_btn.setProperty("header_btn", "ghost")
+        self.switch_adv_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.switch_adv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.switch_adv_btn.clicked.connect(self.switch_to_advanced_requested.emit)
         nav_lay.addWidget(self.switch_adv_btn)
@@ -155,165 +203,218 @@ class BasicAutopilotWidget(QWidget):
 
         body = QWidget(scroll)
         body.setObjectName("scroll_body")
-        lay = QVBoxLayout(body)
-        lay.setContentsMargins(22, 16, 22, 16)
-        lay.setSpacing(12)
+        outer = QHBoxLayout(body)
+        outer.setContentsMargins(20, 16, 20, 16)
+        outer.setSpacing(14)
 
-        title = QLabel("Autopilot Setup", body)
-        title.setProperty("role", "page_title")
-        subtitle = QLabel(
-            "Load a receptor and ligands, pick a validated preset, and review the transparent Autopilot plan before running.",
-            body,
-        )
-        subtitle.setProperty("role", "muted")
-        subtitle.setWordWrap(True)
-        lay.addWidget(title)
-        lay.addWidget(subtitle)
+        # Left column (7): 3 numbered cards
+        left_col = QVBoxLayout()
+        left_col.setSpacing(12)
 
-        # Row 1: Receptor + Ligands side by side
-        io_row = QHBoxLayout()
-        io_row.setSpacing(12)
-
-        # Card 1: Receptor
-        rec_box = QGroupBox("Receptor Structure", body)
-        rec_box.setObjectName("basic_receptor_group")
-        rl = QVBoxLayout(rec_box)
+        # Card 1 — Target Receptor
+        rec_card = QFrame(body)
+        rec_card.setObjectName("basic_receptor_group")
+        rec_card.setProperty("surface", "card")
+        rl = QVBoxLayout(rec_card)
+        rl.setContentsMargins(16, 14, 16, 14)
         rl.setSpacing(8)
 
+        rec_hdr = QHBoxLayout()
+        rec_hdr.setSpacing(8)
+        rec_hdr.addWidget(_make_step_circle("1", rec_card))
+        rec_title = QLabel("Target Receptor", rec_card)
+        rec_title.setProperty("role", "card_title")
+        rec_hdr.addWidget(rec_title)
+        rec_hdr.addStretch(1)
+        self.receptor_state_pill = QLabel("Empty", rec_card)
+        self.receptor_state_pill.setProperty("pill", "neutral")
+        rec_hdr.addWidget(self.receptor_state_pill)
+        rl.addLayout(rec_hdr)
+
         rec_act = QHBoxLayout()
-        self.browse_rec_btn = QPushButton("Browse PDB / mmCIF…", rec_box)
+        rec_act.setSpacing(8)
+        self.browse_rec_btn = QPushButton("Load PDB / mmCIF", rec_card)
         self.browse_rec_btn.setObjectName("basic_btn_browse_receptor")
-        self.pdb_fetch_edit = QLineEdit(rec_box)
+        self.pdb_fetch_edit = QLineEdit(rec_card)
         self.pdb_fetch_edit.setObjectName("basic_pdb_fetch_edit")
-        self.pdb_fetch_edit.setPlaceholderText("PDB ID (e.g. 4UWH) or UniProt")
-        self.fetch_rec_btn = QPushButton("Fetch", rec_box)
+        self.pdb_fetch_edit.setPlaceholderText("PDB ID (e.g. 4UWH) or UniProt accession")
+        self.fetch_rec_btn = QPushButton("Fetch", rec_card)
         self.fetch_rec_btn.setObjectName("basic_btn_fetch_receptor")
         rec_act.addWidget(self.browse_rec_btn)
         rec_act.addWidget(self.pdb_fetch_edit, 1)
         rec_act.addWidget(self.fetch_rec_btn)
         rl.addLayout(rec_act)
 
-        self.receptor_status_lbl = QLabel("No receptor loaded yet.", rec_box)
+        self.receptor_status_lbl = QLabel("No receptor loaded yet.", rec_card)
         self.receptor_status_lbl.setObjectName("basic_receptor_status")
         self.receptor_status_lbl.setWordWrap(True)
         rl.addWidget(self.receptor_status_lbl)
 
-        self.pocket_summary_lbl = QLabel("", rec_box)
+        pocket_box = QFrame(rec_card)
+        pocket_box.setProperty("surface", "subtle")
+        pb_lay = QVBoxLayout(pocket_box)
+        pb_lay.setContentsMargins(10, 8, 10, 8)
+        pb_lay.setSpacing(6)
+
+        self.pocket_summary_lbl = QLabel("Default Pocket: Auto-Pocket fallback ready.", pocket_box)
         self.pocket_summary_lbl.setObjectName("basic_pocket_summary")
         self.pocket_summary_lbl.setWordWrap(True)
         self.pocket_summary_lbl.setProperty("role", "muted")
-        rl.addWidget(self.pocket_summary_lbl)
+        pb_lay.addWidget(self.pocket_summary_lbl)
 
-        self.ccd_status_lbl = QLabel("", rec_box)
+        self.ccd_status_lbl = QLabel("", pocket_box)
         self.ccd_status_lbl.setObjectName("basic_ccd_status_lbl")
         self.ccd_status_lbl.setProperty("pill", "info")
         self.ccd_status_lbl.setWordWrap(True)
         self.ccd_status_lbl.hide()
-        rl.addWidget(self.ccd_status_lbl)
+        pb_lay.addWidget(self.ccd_status_lbl)
 
         cc_row = QHBoxLayout()
-        self.cocrystal_lbl = QLabel("Co-Crystal Site:", rec_box)
-        self.cocrystal_combo = QComboBox(rec_box)
+        cc_row.setSpacing(8)
+        self.cocrystal_lbl = QLabel("Co-Crystal Site:", pocket_box)
+        self.cocrystal_combo = QComboBox(pocket_box)
         self.cocrystal_combo.setObjectName("basic_cocrystal_combo")
-        self.add_cocrystal_btn = QPushButton("Add Co-Crystal to Ligands", rec_box)
+        self.add_cocrystal_btn = QPushButton("Add Co-Crystal to Ligands", pocket_box)
         self.add_cocrystal_btn.setObjectName("basic_btn_add_cocrystal")
-        self.add_cocrystal_btn.setToolTip("Extract the selected co-crystal ligand and add it to your ligand list for Redock Gate validation")
+        self.add_cocrystal_btn.setToolTip(
+            "Extract the selected co-crystal ligand and add it to your ligand list for Redock Gate validation"
+        )
         cc_row.addWidget(self.cocrystal_lbl)
         cc_row.addWidget(self.cocrystal_combo, 1)
         cc_row.addWidget(self.add_cocrystal_btn)
-        rl.addLayout(cc_row)
+        pb_lay.addLayout(cc_row)
         self.cocrystal_lbl.hide()
         self.cocrystal_combo.hide()
         self.add_cocrystal_btn.hide()
 
-        self.redock_ref_cb = QCheckBox("Add selected co-crystal to ligands for Redock Gate", rec_box)
+        self.redock_ref_cb = QCheckBox("Add selected co-crystal to ligands for Redock Gate", pocket_box)
         self.redock_ref_cb.setObjectName("basic_chk_redock_ref")
         self.redock_ref_cb.setChecked(False)
         self.redock_ref_cb.hide()
-        rl.addWidget(self.redock_ref_cb)
-        rl.addStretch(1)
+        pb_lay.addWidget(self.redock_ref_cb)
+        rl.addWidget(pocket_box)
+        left_col.addWidget(rec_card)
 
-        # Card 2: Ligands
-        lig_box = QGroupBox("Ligands", body)
-        lig_box.setObjectName("basic_ligands_group")
-        ll = QVBoxLayout(lig_box)
+        # Card 2 — Add Ligands (5:7 inner split)
+        lig_card = QFrame(body)
+        lig_card.setObjectName("basic_ligands_group")
+        lig_card.setProperty("surface", "card")
+        ll = QVBoxLayout(lig_card)
+        ll.setContentsMargins(16, 14, 16, 14)
         ll.setSpacing(8)
 
-        lig_act = QHBoxLayout()
-        self.add_lig_btn = QPushButton("Add Ligand Files…", lig_box)
-        self.add_lig_btn.setObjectName("basic_btn_add_ligands")
-        self.paste_smiles_btn = QPushButton("Paste SMILES", lig_box)
-        self.paste_smiles_btn.setObjectName("basic_btn_paste_smiles")
-        self.paste_smiles_btn.setCheckable(True)
-        self.clear_lig_btn = QPushButton("Clear", lig_box)
+        lig_hdr = QHBoxLayout()
+        lig_hdr.setSpacing(8)
+        lig_hdr.addWidget(_make_step_circle("2", lig_card))
+        lig_title = QLabel("Add Ligands", lig_card)
+        lig_title.setProperty("role", "card_title")
+        lig_hdr.addWidget(lig_title)
+        lig_hdr.addStretch(1)
+        self.ligand_summary_lbl = QLabel("0 queued", lig_card)
+        self.ligand_summary_lbl.setObjectName("basic_ligand_summary_lbl")
+        self.ligand_summary_lbl.setProperty("pill", "neutral")
+        lig_hdr.addWidget(self.ligand_summary_lbl)
+        self.clear_lig_btn = QPushButton("Clear", lig_card)
         self.clear_lig_btn.setObjectName("basic_btn_clear_ligands")
         self.clear_lig_btn.setProperty("variant", "ghost")
-        lig_act.addWidget(self.add_lig_btn)
-        lig_act.addWidget(self.paste_smiles_btn)
-        lig_act.addStretch(1)
-        lig_act.addWidget(self.clear_lig_btn)
-        ll.addLayout(lig_act)
+        lig_hdr.addWidget(self.clear_lig_btn)
+        ll.addLayout(lig_hdr)
 
-        self.smiles_drawer = QWidget(lig_box)
+        lig_split = QHBoxLayout()
+        lig_split.setSpacing(10)
+
+        # Inner left (5): dashed drop/browse zone + Paste SMILES toggle
+        drop_col = QVBoxLayout()
+        drop_col.setSpacing(6)
+        self.add_lig_btn = QPushButton("Add .sdf, .mol2, .smi or .csv\nAuto-desalted at pH 7.4", lig_card)
+        self.add_lig_btn.setObjectName("basic_btn_add_ligands")
+        self.add_lig_btn.setProperty("drop_zone", True)
+        self.add_lig_btn.setMinimumHeight(76)
+        self.add_lig_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.paste_smiles_btn = QPushButton("Paste SMILES", lig_card)
+        self.paste_smiles_btn.setObjectName("basic_btn_paste_smiles")
+        self.paste_smiles_btn.setCheckable(True)
+        drop_col.addWidget(self.add_lig_btn, 1)
+        drop_col.addWidget(self.paste_smiles_btn)
+        lig_split.addLayout(drop_col, 5)
+
+        # Inner right (7): SMILES drawer + queued ligand list
+        queue_col = QVBoxLayout()
+        queue_col.setSpacing(6)
+        self.smiles_drawer = QWidget(lig_card)
         sd_lay = QVBoxLayout(self.smiles_drawer)
         sd_lay.setContentsMargins(0, 0, 0, 0)
         sd_lay.setSpacing(4)
         self.smiles_text = QTextEdit(self.smiles_drawer)
         self.smiles_text.setObjectName("basic_smiles_text")
+        self.smiles_text.setProperty("mono", True)
         self.smiles_text.setPlaceholderText("One per line: SMILES [Name]\nExample: CCO ethanol")
-        self.smiles_text.setMaximumHeight(82)
+        self.smiles_text.setMaximumHeight(68)
         self.import_smiles_btn = QPushButton("Add Pasted SMILES", self.smiles_drawer)
         self.import_smiles_btn.setObjectName("basic_btn_import_smiles")
         self.import_smiles_btn.setProperty("variant", "primary")
         sd_lay.addWidget(self.smiles_text)
         sd_lay.addWidget(self.import_smiles_btn, 0, Qt.AlignmentFlag.AlignRight)
         self.smiles_drawer.hide()
-        ll.addWidget(self.smiles_drawer)
+        queue_col.addWidget(self.smiles_drawer)
 
-        self.ligand_summary_lbl = QLabel("0 ligand(s) loaded.", lig_box)
-        self.ligand_summary_lbl.setObjectName("basic_ligand_summary_lbl")
-        ll.addWidget(self.ligand_summary_lbl)
-
-        self.ligand_list = QListWidget(lig_box)
+        self.ligand_list = QListWidget(lig_card)
         self.ligand_list.setObjectName("basic_ligand_list")
-        self.ligand_list.setMaximumHeight(92)
-        ll.addWidget(self.ligand_list)
+        self.ligand_list.setMinimumHeight(96)
+        self.ligand_list.setMaximumHeight(130)
+        queue_col.addWidget(self.ligand_list, 1)
+        lig_split.addLayout(queue_col, 7)
 
-        io_row.addWidget(rec_box, 1)
-        io_row.addWidget(lig_box, 1)
-        lay.addLayout(io_row)
+        ll.addLayout(lig_split)
+        left_col.addWidget(lig_card)
 
-        # Card 3: 3 Preset Cards
-        preset_box = QGroupBox("Autopilot Preset", body)
-        preset_box.setObjectName("basic_preset_group")
-        p_lay = QHBoxLayout(preset_box)
+        # Card 3 — Docking Preset
+        preset_card = QFrame(body)
+        preset_card.setObjectName("basic_preset_group")
+        preset_card.setProperty("surface", "card")
+        pc_lay = QVBoxLayout(preset_card)
+        pc_lay.setContentsMargins(16, 14, 16, 14)
+        pc_lay.setSpacing(10)
+
+        p_hdr = QHBoxLayout()
+        p_hdr.setSpacing(8)
+        p_hdr.addWidget(_make_step_circle("3", preset_card))
+        p_title = QLabel("Docking Preset", preset_card)
+        p_title.setProperty("role", "card_title")
+        p_hdr.addWidget(p_title)
+        p_hdr.addStretch(1)
+        p_hint = QLabel("No manual flags required", preset_card)
+        p_hint.setProperty("role", "muted")
+        p_hdr.addWidget(p_hint)
+        pc_lay.addLayout(p_hdr)
+
+        p_lay = QHBoxLayout()
         p_lay.setSpacing(10)
-
         self.preset_btns: dict[str, QPushButton] = {}
         self.preset_title_lbls: dict[str, QLabel] = {}
         self.preset_desc_lbls: dict[str, QLabel] = {}
         self.preset_badge_lbls: dict[str, QLabel] = {}
         for pid in ("quick_screen", "balanced", "protocol_validated"):
             meta = AUTOPILOT_PRESETS[pid]
-            btn = QPushButton(preset_box)
+            btn = _PresetCardButton(preset_card)
             btn.setObjectName(f"basic_preset_{pid}")
-            btn.setCheckable(True)
-            btn.setMinimumHeight(96)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             bl = QVBoxLayout(btn)
             bl.setContentsMargins(12, 10, 12, 10)
-            bl.setSpacing(3)
+            bl.setSpacing(4)
             hdr_r = QHBoxLayout()
+            hdr_r.setSpacing(6)
             t_lbl = QLabel(meta["title"], btn)
-            t_lbl.setStyleSheet("font-size: 10.5pt; font-weight: 700; background: transparent;")
+            t_lbl.setProperty("role", "preset_title")
+            t_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             badge = QLabel("", btn)
             badge.setProperty("pill", "neutral")
-            hdr_r.addWidget(t_lbl)
-            hdr_r.addStretch(1)
+            badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            hdr_r.addWidget(t_lbl, 1)
             hdr_r.addWidget(badge)
             d_lbl = QLabel(meta["subtitle"], btn)
+            d_lbl.setProperty("role", "preset_desc")
             d_lbl.setWordWrap(True)
-            d_lbl.setStyleSheet("font-size: 8.8pt; background: transparent;")
+            d_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             bl.addLayout(hdr_r)
             bl.addWidget(d_lbl)
             bl.addStretch(1)
@@ -323,32 +424,59 @@ class BasicAutopilotWidget(QWidget):
             self.preset_desc_lbls[pid] = d_lbl
             self.preset_badge_lbls[pid] = badge
             p_lay.addWidget(btn, 1)
-        lay.addWidget(preset_box)
+        pc_lay.addLayout(p_lay)
+        left_col.addWidget(preset_card)
+        left_col.addStretch(1)
 
-        # Card 4: Auditable Autopilot Plan
-        plan_box = QGroupBox("What CarbonDock Will Do Automatically", body)
-        plan_box.setObjectName("basic_plan_group")
-        pl = QVBoxLayout(plan_box)
-        self.plan_preview = QTextEdit(plan_box)
+        # Right column (5): Auditable Run Summary
+        summary_card = QFrame(body)
+        summary_card.setObjectName("basic_plan_group")
+        summary_card.setProperty("surface", "card")
+        sl = QVBoxLayout(summary_card)
+        sl.setContentsMargins(18, 16, 18, 16)
+        sl.setSpacing(8)
+
+        s_hdr = QHBoxLayout()
+        s_title = QLabel("Auditable Run Summary", summary_card)
+        s_title.setProperty("role", "card_title")
+        self.summary_preset_pill = QLabel("Balanced", summary_card)
+        self.summary_preset_pill.setProperty("pill", "info")
+        s_hdr.addWidget(s_title, 1)
+        s_hdr.addWidget(self.summary_preset_pill)
+        sl.addLayout(s_hdr)
+
+        r_rec, self.sum_receptor_lbl = _make_summary_row("Receptor", "Not loaded", summary_card)
+        r_poc, self.sum_pocket_lbl = _make_summary_row("Search Pocket", "Auto-Pocket fallback", summary_card)
+        r_lig, self.sum_ligands_lbl = _make_summary_row("Ligands", "0 queued", summary_card)
+        r_eng, self.sum_engines_lbl = _make_summary_row("Engines", "Vina + Smina", summary_card)
+        r_rule, self.sum_rule_lbl = _make_summary_row(
+            "Pose Agreement Rule",
+            "RMSD ≤ 2.0 Å = High Pose Agreement",
+            summary_card,
+        )
+        for row_w in (r_rec, r_poc, r_lig, r_eng, r_rule):
+            sl.addWidget(row_w)
+
+        plan_hdr = QLabel("Execution Plan Details", summary_card)
+        plan_hdr.setProperty("role", "summary_key")
+        sl.addWidget(plan_hdr)
+
+        self.plan_preview = QTextEdit(summary_card)
         self.plan_preview.setObjectName("basic_plan_preview")
+        self.plan_preview.setProperty("mono", True)
         self.plan_preview.setReadOnly(True)
-        self.plan_preview.setMinimumHeight(115)
-        self.plan_preview.setMaximumHeight(165)
-        pl.addWidget(self.plan_preview)
-        lay.addWidget(plan_box)
+        self.plan_preview.setMinimumHeight(140)
+        sl.addWidget(self.plan_preview, 1)
 
-        # CTA row
-        cta_row = QHBoxLayout()
-        cta_row.addStretch(1)
-        self.go_run_btn = QPushButton("Run Autopilot →", body)
+        self.go_run_btn = QPushButton("Run Docking", summary_card)
         self.go_run_btn.setObjectName("basic_btn_go_run")
         self.go_run_btn.setProperty("variant", "primary")
         self.go_run_btn.setMinimumHeight(40)
-        self.go_run_btn.setMinimumWidth(190)
         self.go_run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        cta_row.addWidget(self.go_run_btn)
-        lay.addLayout(cta_row)
-        lay.addStretch(1)
+        sl.addWidget(self.go_run_btn)
+
+        outer.addLayout(left_col, 7)
+        outer.addWidget(summary_card, 5)
 
         # Wire setup signals
         self.browse_rec_btn.clicked.connect(self._browse_receptor)
@@ -369,31 +497,46 @@ class BasicAutopilotWidget(QWidget):
     def _build_run_screen(self) -> QWidget:
         page = QWidget(self.screen_stack)
         page.setObjectName("basic_screen_run")
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(28, 22, 28, 20)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(28, 28, 28, 24)
+        outer.setSpacing(12)
+
+        center_row = QHBoxLayout()
+        center_row.addStretch(1)
+
+        card = QFrame(page)
+        card.setProperty("surface", "card")
+        card.setMaximumWidth(780)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(14)
 
-        title = QLabel("Running Autopilot Pipeline", page)
+        title = QLabel("Running Autopilot Pipeline", card)
         title.setProperty("role", "page_title")
         self.run_subtitle_lbl = QLabel(
-            "CarbonDock executes preparation, pocket resolution, docking, Pose Audit, and interaction profiling in one tracked run.",
-            page,
+            "CarbonDock executes preparation, pocket resolution, docking, 5-layer Pose Audit, and interaction profiling in one tracked run.",
+            card,
         )
         self.run_subtitle_lbl.setProperty("role", "muted")
         self.run_subtitle_lbl.setWordWrap(True)
         lay.addWidget(title)
         lay.addWidget(self.run_subtitle_lbl)
 
-        stage_box = QGroupBox("Pipeline Progress", page)
+        stage_box = QFrame(card)
+        stage_box.setProperty("surface", "subtle")
         sb_lay = QVBoxLayout(stage_box)
-        sb_lay.setSpacing(10)
+        sb_lay.setContentsMargins(14, 12, 14, 12)
+        sb_lay.setSpacing(8)
 
         self.stage_labels: list[QLabel] = []
         self.stage_badges: list[QLabel] = []
         for idx, text in enumerate(_RUN_STAGES):
             row = QHBoxLayout()
+            row.setSpacing(10)
+            row.addWidget(_make_step_circle(str(idx + 1), stage_box))
             lbl = QLabel(text, stage_box)
-            lbl.setStyleSheet("font-size: 10pt; font-weight: 600;")
+            lbl.setProperty("role", "stage_title")
             badge = QLabel("Pending", stage_box)
             badge.setObjectName(f"basic_stage_badge_{idx}")
             badge.setProperty("pill", "neutral")
@@ -413,28 +556,35 @@ class BasicAutopilotWidget(QWidget):
 
         self.run_status_lbl = QLabel("Ready to run.", stage_box)
         self.run_status_lbl.setObjectName("basic_run_status_lbl")
+        self.run_status_lbl.setProperty("role", "muted")
         self.run_status_lbl.setWordWrap(True)
         sb_lay.addWidget(self.run_status_lbl)
         lay.addWidget(stage_box)
 
         btn_row = QHBoxLayout()
-        self.run_autopilot_btn = QPushButton("Run Autopilot", page)
+        btn_row.setSpacing(8)
+        self.run_autopilot_btn = QPushButton("Run Autopilot", card)
         self.run_autopilot_btn.setObjectName("basic_btn_run_autopilot")
         self.run_autopilot_btn.setProperty("variant", "primary")
-        self.run_autopilot_btn.setMinimumHeight(38)
-        self.cancel_btn = QPushButton("Cancel", page)
+        self.run_autopilot_btn.setMinimumHeight(36)
+        self.cancel_btn = QPushButton("Cancel", card)
         self.cancel_btn.setObjectName("basic_btn_cancel")
         self.cancel_btn.setProperty("variant", "danger")
         self.cancel_btn.setEnabled(False)
-        self.view_results_btn = QPushButton("View Results && Evidence →", page)
+        self.view_results_btn = QPushButton("View Results && Evidence", card)
         self.view_results_btn.setObjectName("basic_btn_view_results")
+        self.view_results_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.view_results_btn.setEnabled(False)
         btn_row.addWidget(self.run_autopilot_btn)
         btn_row.addWidget(self.cancel_btn)
         btn_row.addStretch(1)
         btn_row.addWidget(self.view_results_btn)
         lay.addLayout(btn_row)
-        lay.addStretch(1)
+
+        center_row.addWidget(card, 1)
+        center_row.addStretch(1)
+        outer.addLayout(center_row)
+        outer.addStretch(1)
 
         self.run_autopilot_btn.clicked.connect(lambda: self.run_autopilot_requested.emit(self._selected_preset))
         self.cancel_btn.clicked.connect(self.cancel_requested.emit)
@@ -497,7 +647,9 @@ class BasicAutopilotWidget(QWidget):
 
         if project is None or project.target is None or not Path(project.target.source_path).is_file():
             self.receptor_status_lbl.setText("No receptor loaded yet.")
-            self.pocket_summary_lbl.setText("")
+            self.receptor_state_pill.setText("Empty")
+            self.receptor_state_pill.setProperty("pill", "neutral")
+            self.pocket_summary_lbl.setText("Default Pocket: Auto-Pocket fallback ready.")
             self.cocrystal_lbl.hide()
             self.cocrystal_combo.hide()
             self.add_cocrystal_btn.hide()
@@ -505,6 +657,8 @@ class BasicAutopilotWidget(QWidget):
             self._cached_target_key = None
             self._cached_chains = []
             self._cached_het_ligands = []
+            self.sum_receptor_lbl.setText("Not loaded")
+            self.sum_pocket_lbl.setText("Auto-Pocket fallback")
         else:
             src_path = Path(project.target.source_path)
             tkey = (str(src_path), tuple(project.target.selected_chains or ()))
@@ -523,10 +677,14 @@ class BasicAutopilotWidget(QWidget):
                     self._cached_het_ligands = []
                     self.receptor_status_lbl.setText(f"Loaded: {src_path.name} (warning: {exc})")
             self._het_ligands = list(self._cached_het_ligands)
+            chain_txt = ", ".join(self._cached_chains[:6]) or "—"
             if self._cached_target_key == tkey:
                 self.receptor_status_lbl.setText(
-                    f"Loaded: {src_path.name}  ({len(self._cached_chains)} chain(s): {', '.join(self._cached_chains[:6]) or '—'})"
+                    f"Loaded: {src_path.name}  ({len(self._cached_chains)} chain(s): {chain_txt})"
                 )
+            self.receptor_state_pill.setText(f"Loaded · {len(self._cached_chains)} ch")
+            self.receptor_state_pill.setProperty("pill", "ok")
+            self.sum_receptor_lbl.setText(f"{src_path.stem} (Chain {chain_txt}, pH {project.ph:.1f})")
 
             prev_sel = str(self.cocrystal_combo.currentData() or "").strip()
             self.cocrystal_combo.blockSignals(True)
@@ -552,6 +710,7 @@ class BasicAutopilotWidget(QWidget):
                 cname = self._cocrystal_names.get(chosen_h.res_name.strip().upper(), "")
                 disp = f"{chosen_h.selection} — {cname}" if cname else chosen_h.selection
                 self.pocket_summary_lbl.setText(f"Default Pocket: Centered on co-crystal ligand ({disp})")
+                self.sum_pocket_lbl.setText(f"{chosen_h.res_name} site ({disp})")
                 self.cocrystal_lbl.show()
                 self.cocrystal_combo.show()
                 self.add_cocrystal_btn.show()
@@ -560,21 +719,29 @@ class BasicAutopilotWidget(QWidget):
                 self.pocket_summary_lbl.setText(
                     "Default Pocket: No co-crystal ligand found — falling back to Auto-Pocket detection."
                 )
+                self.sum_pocket_lbl.setText("Auto-Pocket detection")
                 self.cocrystal_lbl.hide()
                 self.cocrystal_combo.hide()
                 self.add_cocrystal_btn.hide()
                 self.redock_ref_cb.hide()
+        repolish(self.receptor_state_pill)
 
         # Ligands summary
         self.ligand_list.clear()
         if project is None or not project.ligands:
-            self.ligand_summary_lbl.setText("0 ligand(s) loaded.")
+            self.ligand_summary_lbl.setText("0 queued")
+            self.ligand_summary_lbl.setProperty("pill", "neutral")
+            self.sum_ligands_lbl.setText("0 compounds")
         else:
-            self.ligand_summary_lbl.setText(f"{len(project.ligands)} ligand(s) ready in project.")
+            n_lig = len(project.ligands)
+            self.ligand_summary_lbl.setText(f"{n_lig} queued")
+            self.ligand_summary_lbl.setProperty("pill", "ok")
+            self.sum_ligands_lbl.setText(f"{n_lig} compound(s) (3D ETKDGv3)")
             for lig in project.ligands[:50]:
                 self.ligand_list.addItem(f"{lig.name}  ({lig.format.upper()})")
-            if len(project.ligands) > 50:
-                self.ligand_list.addItem(f"... and {len(project.ligands) - 50} more")
+            if n_lig > 50:
+                self.ligand_list.addItem(f"... and {n_lig - 50} more")
+        repolish(self.ligand_summary_lbl)
 
         # Results button enabled if any poses exist
         has_poses = bool(project and any(l.target_poses or l.engine_poses for l in project.ligands))
@@ -585,6 +752,9 @@ class BasicAutopilotWidget(QWidget):
         for pid, badge in self.preset_badge_lbls.items():
             unlocked, reason = is_preset_unlocked(pid, project, rmsd_cutoff=cutoff)
             btn = self.preset_btns[pid]
+            btn.blockSignals(True)
+            btn.setChecked(pid == self._selected_preset)
+            btn.blockSignals(False)
             if not unlocked:
                 badge.setText("Locked")
                 badge.setProperty("pill", "warn")
@@ -602,6 +772,11 @@ class BasicAutopilotWidget(QWidget):
                 badge.setProperty("pill", "neutral")
                 btn.setToolTip("Fast single-engine triage.")
             repolish(badge)
+            repolish(btn)
+
+        active_meta = AUTOPILOT_PRESETS.get(self._selected_preset, AUTOPILOT_PRESETS["balanced"])
+        self.summary_preset_pill.setText(active_meta["title"])
+        self.sum_rule_lbl.setText(f"RMSD ≤ {cutoff:.1f} Å = High Pose Agreement")
 
         if project is not None:
             plan = evaluate_autopilot_plan(
@@ -613,12 +788,13 @@ class BasicAutopilotWidget(QWidget):
                 allow_online_lookup=False,
             )
             self._last_plan = plan
+            eng_names = list(plan.engines) if plan.engines else ["Vina"]
+            self.sum_engines_lbl.setText(" + ".join(eng_names))
             self.plan_preview.setPlainText("\n".join(format_autopilot_summary(plan)))
         else:
             self._last_plan = None
+            self.sum_engines_lbl.setText("Vina (default)")
             self.plan_preview.setPlainText("Create or open a project to inspect the Autopilot execution plan.")
-
-        self._style_preset_cards()
 
     def set_run_stage(self, stage_idx: int, state: str, detail: str = "") -> None:
         if 0 <= stage_idx < len(self.stage_badges):
@@ -653,37 +829,21 @@ class BasicAutopilotWidget(QWidget):
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
-        self.nav_bar.setStyleSheet(
-            f"QFrame#basic_nav_bar {{ background: {p['surface_bg']}; border-bottom: 1px solid {p['border']}; }}"
-        )
         self.browse_rec_btn.setIcon(svg_icon("folder", color=p["muted"], size=14, theme=self._theme))
         self.fetch_rec_btn.setIcon(svg_icon("download", color=p["primary"], size=14, theme=self._theme))
-        self.add_lig_btn.setIcon(svg_icon("layers", color=p["primary"], size=14, theme=self._theme))
-        self.switch_adv_btn.setIcon(svg_icon("settings", color=p["muted"], size=14, theme=self._theme))
-        self._style_preset_cards()
+        self.add_lig_btn.setIcon(svg_icon("layers", color=p["primary"], size=16, theme=self._theme))
+        self.switch_adv_btn.setIcon(svg_icon("arrow-right", color=p["muted"], size=14, theme=self._theme))
+        self.go_run_btn.setIcon(svg_icon("play", color=p["primary_text"], size=14, theme=self._theme))
+        self.run_autopilot_btn.setIcon(svg_icon("play", color=p["primary_text"], size=14, theme=self._theme))
+        self.cancel_btn.setIcon(svg_icon("stop", color=p["danger"], size=14, theme=self._theme))
+        self.view_results_btn.setIcon(svg_icon("arrow-right", color=p["primary"], size=14, theme=self._theme))
+        repolish(self.nav_bar)
+        for btn in self.preset_btns.values():
+            repolish(btn)
 
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
-
-    def _style_preset_cards(self) -> None:
-        p = get_palette(self._theme)
-        for pid, btn in self.preset_btns.items():
-            active = pid == self._selected_preset
-            border_c = p["primary"] if active else p["border"]
-            bg_c = p["selection_bg"] if active else p["surface_bg"]
-            bw = "2px" if active else "1px"
-            btn.setStyleSheet(
-                f"QPushButton#basic_preset_{pid} {{ background: {bg_c}; border: {bw} solid {border_c}; "
-                f"border-radius: 8px; text-align: left; }}"
-                f"QPushButton#basic_preset_{pid}:hover {{ border: 2px solid {p['primary_hover']}; }}"
-            )
-            self.preset_title_lbls[pid].setStyleSheet(
-                f"font-size: 10.5pt; font-weight: 700; color: {p['text']}; background: transparent;"
-            )
-            self.preset_desc_lbls[pid].setStyleSheet(
-                f"font-size: 8.8pt; color: {p['muted']}; background: transparent;"
-            )
 
     def _select_preset(self, preset_id: str) -> None:
         if preset_id not in AUTOPILOT_PRESETS:
@@ -693,6 +853,7 @@ class BasicAutopilotWidget(QWidget):
             btn.blockSignals(True)
             btn.setChecked(pid == preset_id)
             btn.blockSignals(False)
+            repolish(btn)
         self.preset_changed.emit(preset_id)
         self.refresh_from_project(self._project)
 

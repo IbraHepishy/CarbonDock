@@ -1580,6 +1580,254 @@ QLabel[pill="source"] {{
     font-size: 7.8pt;
     font-weight: 600;
 }}
+
+/* Pass 3D — Basic Autopilot, Evidence Profile, SAR & Exports */
+QFrame[basic_nav="true"] {{
+    background-color: {p['surface_bg']};
+    border: none;
+    border-bottom: 1px solid {p['border']};
+}}
+
+QLabel[step_circle="true"] {{
+    background-color: {p['primary']};
+    color: {p['primary_text']};
+    border: none;
+    border-radius: 11px;
+    font-size: 8.5pt;
+    font-weight: 700;
+}}
+
+QFrame[drop_zone="true"] {{
+    background-color: {p['subtle_bg']};
+    border: 1.5px dashed {p['border']};
+    border-radius: 8px;
+}}
+
+QFrame[drop_zone="true"]:hover {{
+    border-color: {p['primary']};
+    background-color: {p['primary_tint']};
+}}
+
+QPushButton[drop_zone="true"] {{
+    background-color: {p['subtle_bg']};
+    color: {p['text']};
+    border: 1.5px dashed {p['border']};
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 8.8pt;
+    font-weight: 600;
+}}
+
+QPushButton[drop_zone="true"]:hover {{
+    border-color: {p['primary']};
+    background-color: {p['primary_tint']};
+    color: {p['selection_fg']};
+}}
+
+QFrame[summary_row="true"] {{
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid {p['border_soft']};
+}}
+
+QLabel[role="summary_key"] {{
+    color: {p['muted']};
+    font-size: 8.6pt;
+    font-weight: 500;
+}}
+
+QLabel[role="summary_val"] {{
+    color: {p['text']};
+    font-size: 8.8pt;
+    font-weight: 600;
+}}
+
+QPushButton[preset_card="true"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+    text-align: left;
+    padding: 0px;
+}}
+
+QPushButton[preset_card="true"]:hover {{
+    border: 1.5px solid {p['primary_hover']};
+    background-color: {p['subtle_bg']};
+}}
+
+QPushButton[preset_card="true"]:checked {{
+    background-color: {p['primary_tint']};
+    border: 2px solid {p['primary']};
+    border-radius: 8px;
+}}
+
+QLabel[role="preset_title"] {{
+    font-size: 10pt;
+    font-weight: 700;
+    color: {p['text']};
+    background-color: transparent;
+}}
+
+QLabel[role="preset_desc"] {{
+    font-size: 8.4pt;
+    color: {p['muted']};
+    background-color: transparent;
+}}
+
+QLabel[role="stage_title"] {{
+    font-size: 9.8pt;
+    font-weight: 600;
+    color: {p['text']};
+}}
+
+QFrame[evidence_card="consistent"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-left: 3px solid {p['success']};
+    border-radius: 6px;
+}}
+
+QFrame[evidence_card="review"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-left: 3px solid {p['warning']};
+    border-radius: 6px;
+}}
+
+QFrame[evidence_card="failed"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-left: 3px solid {p['danger']};
+    border-radius: 6px;
+}}
+
+QFrame[evidence_card="not_available"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-left: 3px solid {p['muted']};
+    border-radius: 6px;
+}}
+
+QFrame[evidence_card] QLabel {{
+    border: none;
+    background-color: transparent;
+}}
+
+QLabel[role="evidence_heading"] {{
+    font-size: 10.5pt;
+    font-weight: 700;
+    color: {p['text']};
+}}
+
+QLabel[role="dim_title"] {{
+    font-size: 9.3pt;
+    font-weight: 700;
+    color: {p['text']};
+}}
+
+QLabel[role="dim_summary"] {{
+    font-size: 8.8pt;
+    color: {p['text']};
+}}
+
+QLabel[role="dim_details"] {{
+    font-size: 8.1pt;
+    color: {p['muted']};
+}}
+
+QLabel[role="disclaimer"] {{
+    font-size: 7.8pt;
+    font-style: italic;
+    color: {p['muted']};
+}}
+
+QFrame[artifact_row="true"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 7px;
+}}
+
+QFrame[artifact_row="true"]:hover {{
+    border-color: {p['primary']};
+}}
+
+QFrame[artifact_row="selected"] {{
+    background-color: {p['primary_tint']};
+    border: 1.5px solid {p['primary']};
+    border-radius: 7px;
+}}
+
+QFrame[artifact_row] QLabel {{
+    border: none;
+    background-color: transparent;
+}}
+
+QLabel[role="artifact_title"] {{
+    font-size: 9.5pt;
+    font-weight: 600;
+    color: {p['text']};
+}}
+
+QLabel[role="artifact_desc"] {{
+    font-size: 8.3pt;
+    color: {p['muted']};
+}}
+
+QLabel[role="dev_metric_lbl"] {{
+    font-size: 8.3pt;
+    font-weight: 500;
+    color: {p['muted']};
+}}
+
+QLabel[role="dev_metric_val"] {{
+    font-size: 8.6pt;
+    font-weight: 700;
+    color: {p['text']};
+    font-family: "IBM Plex Mono", "JetBrains Mono", "Consolas", "Menlo", monospace;
+}}
+
+QLabel[role="dev_metric_ok"] {{
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: {p['success']};
+}}
+
+QLabel[role="dev_metric_warn"] {{
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: {p['warning']};
+}}
+
+QTableWidget#sar_ifp_table {{
+    background-color: {p['surface_bg']};
+    alternate-background-color: {p['table_alt']};
+    border: 1px solid {p['border']};
+    border-radius: 6px;
+    gridline-color: {p['border_soft']};
+    font-size: 8.3pt;
+}}
+
+QTableWidget#sar_ifp_table::item {{
+    padding: 3px 6px;
+}}
+
+QTextEdit#exports_methods_preview {{
+    background-color: {p['subtle_bg']};
+    color: {p['text']};
+    border: 1px solid {p['border']};
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 8.8pt;
+}}
+
+QTextEdit#basic_plan_preview {{
+    background-color: {p['subtle_bg']};
+    color: {p['text']};
+    border: 1px solid {p['border']};
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 8.2pt;
+}}
 """
 
 

@@ -206,7 +206,7 @@ class TestRunnerAndLogging(unittest.TestCase):
         # Reset back to INFO and verify lifecycle helpers
         configure_terminal_logging("INFO", stream=buf)
         log_startup_environment(
-            "1.2.0",
+            "1.3.0",
             mode="gui",
             fonts_loaded=["IBM Plex Sans", "IBM Plex Mono"],
             webengine_ok=False,
@@ -216,7 +216,7 @@ class TestRunnerAndLogging(unittest.TestCase):
         log_shutdown(0)
 
         out = buf.getvalue()
-        self.assertIn("CarbonDock v1.2.0 starting", out)
+        self.assertIn("CarbonDock v1.3.0 starting", out)
         self.assertIn("IBM Plex Mono, IBM Plex Sans", out)
         self.assertIn("fallback mode (offscreen mode)", out)
         self.assertIn("Project created (name=demo, id=proj-1", out)

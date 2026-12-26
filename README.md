@@ -1,16 +1,16 @@
 # CarbonDock
 
-**CarbonDock (`v1.2.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** local-first Medicinal Chemistry Docking & Analysis Workbench supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring a **Start Lobby + Dual UI** (**Basic Autopilot** 3-screen workflow & **Advanced** 8-step Workbench) styled in the Pine-Emerald Light/Dark design system (bundled **IBM Plex Sans & Mono** fonts, dynamic `ThemedIconEngine`, zero inline QSS), a shared `SelectionStore` and declarative `PARAMETER_REGISTRY`, persistent context-aware **3D (`3Dmol.js` v3.0.0) + 2D** molecular inspector across steps, **co-crystal default pocket with RCSB CCD chemical name lookup**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **6-Dimension Compound Evidence Profile**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP / optional ProLIF profiling with 3-page Results (`Docking & Poses`, `SAR & MedChem`, `Exports & Reproducibility`)**, **per-app filterable dark console Activity Log drawer**, and **verifiable `.carbondock.zip` reproducibility bundles**.
+**CarbonDock (`v1.3.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** local-first Medicinal Chemistry Docking & Analysis Workbench supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring a **Start Lobby + Dual UI** (**Basic Autopilot** 3-screen workflow & **Advanced** 8-step Workbench) styled in the Pine-Emerald Light/Dark design system (bundled **IBM Plex Sans & Mono** fonts, dynamic `ThemedIconEngine`, zero inline QSS), a shared `SelectionStore` and declarative `PARAMETER_REGISTRY`, persistent context-aware **3D (`3Dmol.js` v3.0.0) + 2D** molecular inspector across steps, **co-crystal default pocket with RCSB CCD chemical name lookup**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **6-Dimension Compound Evidence Profile**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP / optional ProLIF profiling with 3-page Results (`Docking & Poses`, `SAR & MedChem`, `Exports & Reproducibility`)**, **per-app filterable dark console Activity Log drawer**, and **verifiable `.carbondock.zip` reproducibility bundles**.
 
 ---
 
 ## Key Features
 
 1. **Start Lobby, Precision Dual-UI Workbench & Persistent 3D+2D Inspector**
-   - Launches into a clean **Start Lobby** with top **`Basic | Advanced`** mode cards (descriptions directly below), a 2-column New/Open + searchable/filterable **Recent Projects** table with async loading banner, and a separate dismissible bottom **Tutorials / `4UWH` Guided Example** strip.
-   - **Basic — Autopilot (3 Screens):** 7:5 Setup canvas with numbered cards (Receptor, Ligands drop zone + Paste SMILES, `Quick Screen` / `Balanced` / Redock-Gate-locked `Protocol-Validated` preset cards) + live **Auditable Run Summary**, centered 4-stage Run screen, and Results with toggleable `3Dmol.js` view.
-   - **Advanced — 8-Step Workbench:** Slim `42px` top header, horizontal 8-stage `StepperRail` with `Inspector` toggle, and a persistent context-aware **Right 3D (`3Dmol.js`) + 2D Inspector** (Receptor: 3D protein + sequence strip; Ligands/Prep: 3D conformer + 2D Kekulé; Pocket: 3D box/pocket + radial 2D pocket diagram; Results: labeled 3D PLIP + LigPlot-style 2D interaction diagram & 6-Dim Evidence).
-   - **Per-App Filterable Activity Log Drawer:** Collapsed `32px` bar with tonal count chips expanding into a `#0F1419` dark monospace console with independent tool source chips, severity toggles, live search, and `.log` export.
+   - Launches into a clean **Start Lobby** with a subtle chemical lattice backdrop, top **`Basic | Advanced`** mode icon cards (descriptions directly below), aligned **equal-height** New/Open + searchable **Recent Projects** cards (`CarbonDock_Projects` default), async loading overlay, and a separate dismissible bottom **Tutorials / `4UWH` Guided Example** strip.
+   - **Basic — Autopilot (3 Screens):** Visual 3-stage pipeline readiness banner, 7:5 Setup canvas with numbered cards (Receptor + metadata chips, Ligands drop zone + Paste SMILES + **live RDKit 2D thumbnail preview**, framed-icon `Quick Screen` / `Balanced` / Redock-Gate-locked `Protocol-Validated` preset cards) + readiness checklist & **Auditable Run Summary**, balanced 2-column Screen 2 pairing live 4-stage pipeline + elapsed timer with a read-only **Run Summary**, and Results with toggleable `3Dmol.js` view.
+   - **Advanced — 8-Step Workbench:** Slim `42px` top header with expandable `Tools` popover & rounded `Basic | Advanced` switch, responsive `46px` icon-enhanced **`StepperRail`** (checkmarks, chevrons, auto-compact `<1360px`), and a **closable, resizable, redistributable 3D (`3Dmol.js`) + 2D Inspector** (`Right`, `Left`, `Bottom` horizontal `3D | 2D`, `Float` window) with auto-extracted co-crystal framing in Step 6, residue-only **2D Pocket**, and organic LigPlot-style **2D Interactions** (transparent Kekulé center, hydrophobic eyelash arcs, capsule pills) + loopback `127.0.0.1` **Open 3D in Browser**.
+   - **Non-Blocking UX & Per-App Activity Log Drawer:** Lightweight `MolecularSpinnerWidget` + centered `LoadingOverlayWidget` with **Stop Animation** toggle & lazy step hydration, plus collapsed `32px` bar expanding into a `#0F1419` dark monospace console with tool source chips, severity toggles, live search, and `.log` export.
    - **Structured Terminal Diagnostics:** `core/logging_setup.py` emits idempotent startup timing, runtime/WebEngine probe, and project lifecycle logs (controlled via `CARBONDOCK_LOG_LEVEL`).
    - Pine-Emerald Light & Dark themes with bundled **IBM Plex Sans & Mono** fonts, dynamic `ThemedIconEngine`, 7-category **Global Default Settings** (`config.json`), and 3-tab **Environment Manager** (`Conda / Binaries`, `Python (pip)`, `Plugins`).
 
@@ -49,7 +49,7 @@
 ## Documentation & Guides
 - **[Desktop GUI User Guide](Doc/GUI_GUIDE.md)** — Complete step-by-step manual for all 8 guided steps, settings, Environment/Plugins, Pose Audit, exports, and troubleshooting.
 - **[CLI User Guide (`carbondock-cli`)](Doc/CLI_GUIDE.md)** — All 16 subcommands, `workflow.json` schemas, reproducibility bundles, and Gate 1.5 benchmarks.
-- **[Release Notes / Changelog](CHANGELOG.md)** — Detailed summary of what's new in `v1.2.0` and earlier releases.
+- **[Release Notes / Changelog](CHANGELOG.md)** — Detailed summary of what's new in `v1.3.0` and earlier releases.
 - **[CarbonDock Manual Index](Doc/README.md)**
 - **[Step-by-Step Tutorials (I–VI)](Doc/Tutorials/README.md)**
 
@@ -120,7 +120,7 @@ See **[Doc/GUI_GUIDE.md](Doc/GUI_GUIDE.md)** and **[Doc/CLI_GUIDE.md](Doc/CLI_GU
 ├── Doc/                  # GUI guide, CLI guide, manual, tutorials & sample data
 ├── environment.yml       # Cross-platform Conda environment (Win/Linux/macOS)
 ├── environment-linux-macos.yml
-└── pyproject.toml        # Package metadata (v1.2.0) and entry points
+└── pyproject.toml        # Package metadata (v1.3.0) and entry points
 ```
 
 ---

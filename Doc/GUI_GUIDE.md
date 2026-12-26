@@ -1,6 +1,6 @@
 # CarbonDock GUI User Guide
 
-A practical, step-by-step manual for running trustworthy single-engine and multi-engine consensus docking studies with the **CarbonDock** desktop application (`v1.2.0`).
+A practical, step-by-step manual for running trustworthy single-engine and multi-engine consensus docking studies with the **CarbonDock** desktop application (`v1.3.0`).
 
 ---
 
@@ -38,9 +38,9 @@ $env:PYTHONPATH="src"; python -m carbondock
 CarbonDock launches into a clean **Start Lobby** where you choose your project folder and preferred interface mode (your last-used mode is pre-selected):
 
 - **Basic — Autopilot (3-Screen Guided Workflow):** Designed for bench medicinal chemists:
-  1. **Setup & Preset:** Load a local PDB/mmCIF or fetch by RCSB PDB / UniProt ID, add ligand files or paste SMILES, review the default pocket (centered on the co-crystallized ligand with chemical name lookup, or Auto-Pocket fallback on apo targets), choose **`Quick Screen`**, **`Balanced`**, or Redock-Gate-locked **`Protocol-Validated`**, and inspect the auditable Autopilot plan.
-  2. **Run Autopilot:** Live 4-stage pipeline checklist (prep, pocket resolution, docking + 5-layer Pose Audit, PLIP + 6-Dimension Evidence Profile) with Cancel support.
-  3. **Results & Evidence:** Shares the full ranking, PLIP, 6-Dimension Evidence Profile, and exports view with a **toggleable** offline `3Dmol.js` panel (starts hidden; click **Show 3D View** to inspect poses in 3D).
+  1. **Setup & Preset:** Visual 3-stage pipeline readiness banner, load a local PDB/mmCIF or fetch by RCSB PDB / UniProt ID (with metadata chips), add ligand files or paste SMILES with a **live RDKit 2D thumbnail preview** (`MW / logP / QED`), review the default pocket (centered on the co-crystallized ligand with chemical name lookup, or Auto-Pocket fallback on apo targets), choose framed-icon **`Quick Screen`**, **`Balanced`**, or Redock-Gate-locked **`Protocol-Validated`**, and inspect the readiness pills + auditable Autopilot plan.
+  2. **Run Autopilot:** Balanced 2-column screen pairing the live 4-stage pipeline checklist (domain icons, active stage highlight, elapsed timer, Cancel support) with a mirrored read-only **Run Summary** card.
+  3. **Results & Evidence:** Shares the full ranking, PLIP, 6-Dimension Evidence Profile, and exports view with a **toggleable** `3Dmol.js` panel (starts hidden; click **Show 3D View** to inspect poses in 3D, or open interactively in your browser via loopback `127.0.0.1`).
 - **Advanced — 8-Step Workbench:** Full computational control with an **always-visible** offline `3Dmol.js` viewer in Step 8.
 - **Persistent Header Mode Switch:** Toggle **`Basic | Advanced`** or click **Lobby** anytime in the slim top header bar without losing project state.
 
@@ -54,12 +54,13 @@ CarbonDock launches into a clean **Start Lobby** where you choose your project f
   - **Light / Dark theme toggle** (Pine-Emerald palette, bundled IBM Plex Sans & Mono fonts, dynamic `ThemedIconEngine` SVGs)
   - **New / Reset** — resets cleanly back to the Start Lobby (asks before cancelling running jobs)
   - **About** — version, license, and citation copy
-- **Horizontal 8-Stage Stepper Rail (Advanced, `40px`):** Numbered/dot-status stages `1–8` (`pending`, `done`, `warning`, `error`, `running`) plus the **Inspector** toggle button.
-- **Persistent Context-Aware Right Molecular Inspector (Advanced):** Vertical split with `3Dmol.js` on top and a step-aware 2D panel on the bottom, synchronized via `SelectionStore`:
+- **Horizontal 8-Stage Icon Stepper Rail (Advanced, `46px`):** Domain SVG icons per stage (green checkmarks on completion, warning/error badges), active bottom emerald bar, chevron dividers, auto-compacting labels below `1360px`, plus the **Inspector** toggle button.
+- **Closable, Resizable & Redistributable 3D+2D Molecular Inspector (Advanced):** Stacks the shared `3Dmol.js` viewport and step-aware 2D panels, synchronized via `SelectionStore`. Independently close/restore 3D or 2D panels, or redistribute the inspector to **Right**, **Left**, **Bottom (horizontal `3D | 2D`)**, or a **Floating Window**:
   - **Step 3 (Receptor):** 3D protein only + 1-letter **Sequence Viewer** with pocket highlights and missing-residue gap markers.
   - **Steps 4–5 (Ligands / Prep):** 3D ligand conformer + **2D Kekulé depiction** (duplicate inline previews automatically hide when the inspector is open).
-  - **Step 6 (Pocket & Box):** 3D protein with wireframe box/pocket + radial **2D Pocket Diagram** (SVG exportable).
-  - **Step 8 (Results):** Labeled 3D PLIP interactions + **2D LigPlot-style Interaction Diagram** toggleable with the **6-Dimension Evidence Profile**.
+  - **Step 6 (Pocket & Box):** 3D protein with auto-extracted orange co-crystal ligand framed inside the cyan wireframe search box + **residue-only 2D Pocket Diagram** (real 2D ligand center, `Chain` + role class pills, zero distance/interaction clutter, SVG exportable).
+  - **Step 8 (Results):** Labeled 3D PLIP interactions + organic **2D Interaction Diagram** (transparent Kekulé center, LigPlot hydrophobic eyelash arcs, capsule pills) toggleable with the **6-Dimension Evidence Profile**.
+- **Loading Overlay & Animations Control:** Lightweight 30 FPS `MolecularSpinnerWidget` and centered `LoadingOverlayWidget` with an inline **Stop Animation** button (plus header toggle persisted in `config.json`) paired with lazy step hydration for smooth transitions.
 - **Per-Step Collapsible `Step Settings` Panel:** Every step exposes its relevant settings initialized from `config.json`, stored per-project inside the project manifest (`project.carbondock.json`) and SQLite database (`<project>.cdock`), with a one-click **Save as Default** button.
 - **Per-App Filterable Activity Log Bar & Drawer (`32px` collapsed):** Shows tonal `Info / Process / Warn / Error` count chips and expands into a dark monospace console (`#0F1419`) with independent per-tool source filters (`App`, `Vina`, `Smina`, `GNINA`, `AutoDock4`, `RDKit / Prep`, `PDB2PQR / PDBFixer`, `Pockets`, `PLIP / ProLIF`), severity toggles, live search, clear, and `.log` export. Terminal startup/lifecycle diagnostics are controlled via `CARBONDOCK_LOG_LEVEL`.
 

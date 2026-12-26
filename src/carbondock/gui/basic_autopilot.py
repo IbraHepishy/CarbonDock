@@ -229,15 +229,15 @@ class BasicAutopilotWidget(QWidget):
         body.installEventFilter(self)
 
         page_lay = QVBoxLayout(body)
-        page_lay.setContentsMargins(18, 12, 18, 14)
-        page_lay.setSpacing(12)
+        page_lay.setContentsMargins(18, 10, 18, 12)
+        page_lay.setSpacing(10)
 
         # Top graphical 3-stage pipeline readiness banner
         self.pipeline_banner = QFrame(body)
         self.pipeline_banner.setObjectName("basic_pipeline_banner")
         self.pipeline_banner.setProperty("autopilot_banner", True)
         bn_lay = QHBoxLayout(self.pipeline_banner)
-        bn_lay.setContentsMargins(16, 10, 16, 10)
+        bn_lay.setContentsMargins(14, 7, 14, 7)
         bn_lay.setSpacing(10)
         self._banner_badges: list[tuple[QFrame, QLabel, str]] = []
         self._banner_sub_lbls: list[QLabel] = []
@@ -447,8 +447,8 @@ class BasicAutopilotWidget(QWidget):
 
         self.ligand_list = QListWidget(lig_card)
         self.ligand_list.setObjectName("basic_ligand_list")
-        self.ligand_list.setMinimumHeight(88)
-        self.ligand_list.setMaximumHeight(128)
+        self.ligand_list.setMinimumHeight(80)
+        self.ligand_list.setMaximumHeight(110)
         queue_col.addWidget(self.ligand_list, 1)
         lig_split.addLayout(queue_col, 5)
 
@@ -601,7 +601,7 @@ class BasicAutopilotWidget(QWidget):
         self.plan_preview.setObjectName("basic_plan_preview")
         self.plan_preview.setProperty("mono", True)
         self.plan_preview.setReadOnly(True)
-        self.plan_preview.setMinimumHeight(140)
+        self.plan_preview.setMinimumHeight(110)
         sl.addWidget(self.plan_preview, 1)
 
         self.go_run_btn = QPushButton("Run Docking", summary_card)
@@ -632,27 +632,34 @@ class BasicAutopilotWidget(QWidget):
         return scroll
 
     def _build_run_screen(self) -> QWidget:
-        page = QWidget(self.screen_stack)
-        page.setObjectName("basic_screen_run")
+        scroll = QScrollArea(self.screen_stack)
+        scroll.setObjectName("basic_screen_run")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.viewport().setObjectName("scroll_viewport")
+
+        page = QWidget(scroll)
+        page.setObjectName("scroll_body")
         self._run_page = page
         self.run_backdrop = ChemistryBackdropWidget(page, object_name="basic_run_backdrop")
         self.run_backdrop.lower()
         page.installEventFilter(self)
 
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(28, 28, 28, 24)
+        outer.setContentsMargins(20, 16, 20, 16)
         outer.setSpacing(12)
 
-        center_row = QHBoxLayout()
-        center_row.addStretch(1)
+        cols_row = QHBoxLayout()
+        cols_row.setSpacing(14)
 
+        # Left column (7): Running Autopilot Pipeline
         card = QFrame(page)
+        card.setObjectName("basic_run_pipeline_card")
         card.setProperty("surface", "card")
-        card.setMaximumWidth(780)
-        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(24, 22, 24, 22)
-        lay.setSpacing(14)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(12)
 
         title_row = QHBoxLayout()
         title_row.setSpacing(10)
@@ -723,6 +730,7 @@ class BasicAutopilotWidget(QWidget):
         self.run_status_lbl.setWordWrap(True)
         sb_lay.addWidget(self.run_status_lbl)
         lay.addWidget(stage_box)
+        lay.addStretch(1)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
@@ -744,15 +752,70 @@ class BasicAutopilotWidget(QWidget):
         btn_row.addWidget(self.view_results_btn)
         lay.addLayout(btn_row)
 
-        center_row.addWidget(card, 1)
-        center_row.addStretch(1)
-        outer.addLayout(center_row)
+        # Right column (5): Organized Read-Only Run Summary (NO Run Docking button!)
+        self.run_summary_card = QFrame(page)
+        self.run_summary_card.setObjectName("basic_run_summary_card")
+        self.run_summary_card.setProperty("surface", "card")
+        self.run_summary_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        rsl = QVBoxLayout(self.run_summary_card)
+        rsl.setContentsMargins(18, 16, 18, 16)
+        rsl.setSpacing(8)
+
+        rs_hdr = QHBoxLayout()
+        rs_title = QLabel("Run Summary", self.run_summary_card)
+        rs_title.setProperty("role", "card_title")
+        self.run_summary_preset_pill = QLabel("Balanced", self.run_summary_card)
+        self.run_summary_preset_pill.setProperty("pill", "info")
+        rs_hdr.addWidget(rs_title, 1)
+        rs_hdr.addWidget(self.run_summary_preset_pill)
+        rsl.addLayout(rs_hdr)
+
+        r_ready_row = QHBoxLayout()
+        r_ready_row.setSpacing(6)
+        self.run_ready_rec_pill = QLabel("Receptor", self.run_summary_card)
+        self.run_ready_rec_pill.setProperty("pill", "readiness_pending")
+        self.run_ready_poc_pill = QLabel("Pocket", self.run_summary_card)
+        self.run_ready_poc_pill.setProperty("pill", "readiness_pending")
+        self.run_ready_lig_pill = QLabel("Ligands", self.run_summary_card)
+        self.run_ready_lig_pill.setProperty("pill", "readiness_pending")
+        for rp in (self.run_ready_rec_pill, self.run_ready_poc_pill, self.run_ready_lig_pill):
+            r_ready_row.addWidget(rp)
+        r_ready_row.addStretch(1)
+        rsl.addLayout(r_ready_row)
+
+        rr_rec, self.run_sum_receptor_lbl = _make_summary_row("Receptor", "Not loaded", self.run_summary_card)
+        rr_poc, self.run_sum_pocket_lbl = _make_summary_row("Search Pocket", "Auto-Pocket fallback", self.run_summary_card)
+        rr_lig, self.run_sum_ligands_lbl = _make_summary_row("Ligands", "0 queued", self.run_summary_card)
+        rr_eng, self.run_sum_engines_lbl = _make_summary_row("Engines", "Vina + Smina", self.run_summary_card)
+        rr_rule, self.run_sum_rule_lbl = _make_summary_row(
+            "Pose Agreement Rule",
+            "RMSD ≤ 2.0 Å = High Pose Agreement",
+            self.run_summary_card,
+        )
+        for row_w in (rr_rec, rr_poc, rr_lig, rr_eng, rr_rule):
+            rsl.addWidget(row_w)
+
+        r_plan_hdr = QLabel("Execution Plan Details", self.run_summary_card)
+        r_plan_hdr.setProperty("role", "summary_key")
+        rsl.addWidget(r_plan_hdr)
+
+        self.run_plan_preview = QTextEdit(self.run_summary_card)
+        self.run_plan_preview.setObjectName("basic_run_plan_preview")
+        self.run_plan_preview.setProperty("mono", True)
+        self.run_plan_preview.setReadOnly(True)
+        self.run_plan_preview.setMinimumHeight(130)
+        rsl.addWidget(self.run_plan_preview, 1)
+
+        cols_row.addWidget(card, 7)
+        cols_row.addWidget(self.run_summary_card, 5)
+        outer.addLayout(cols_row)
         outer.addStretch(1)
 
         self.run_autopilot_btn.clicked.connect(lambda: self.run_autopilot_requested.emit(self._selected_preset))
         self.cancel_btn.clicked.connect(self.cancel_requested.emit)
         self.view_results_btn.clicked.connect(lambda: self.go_to_screen(2))
-        return page
+        scroll.setWidget(page)
+        return scroll
 
     # ------------------------------------------------------------------
     # Public API
@@ -994,6 +1057,24 @@ class BasicAutopilotWidget(QWidget):
             self._last_plan = None
             self.sum_engines_lbl.setText("Vina (default)")
             self.plan_preview.setPlainText("Create or open a project to inspect the Autopilot execution plan.")
+
+        self._sync_run_summary_mirrors()
+
+    def _sync_run_summary_mirrors(self) -> None:
+        self.run_summary_preset_pill.setText(self.summary_preset_pill.text())
+        self.run_sum_receptor_lbl.setText(self.sum_receptor_lbl.text())
+        self.run_sum_pocket_lbl.setText(self.sum_pocket_lbl.text())
+        self.run_sum_ligands_lbl.setText(self.sum_ligands_lbl.text())
+        self.run_sum_engines_lbl.setText(self.sum_engines_lbl.text())
+        self.run_sum_rule_lbl.setText(self.sum_rule_lbl.text())
+        self.run_plan_preview.setPlainText(self.plan_preview.toPlainText())
+        for src, dst in (
+            (self.ready_rec_pill, self.run_ready_rec_pill),
+            (self.ready_poc_pill, self.run_ready_poc_pill),
+            (self.ready_lig_pill, self.run_ready_lig_pill),
+        ):
+            dst.setProperty("pill", src.property("pill"))
+            repolish(dst)
 
     def eventFilter(self, watched, event: QEvent) -> bool:  # type: ignore[override]
         if event.type() == QEvent.Type.Resize:

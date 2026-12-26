@@ -500,6 +500,33 @@ class RightMolecularInspector(QFrame):
             label = f"Pocket {pocket.pocket_id}"
 
         ref_p = Path(project.reference_ligand) if (project.reference_ligand and Path(project.reference_ligand).is_file()) else None
+        if ref_p is None:
+            het_sel = ""
+            if active_box is not None and active_box.selection and ":" in active_box.selection:
+                het_sel = active_box.selection.strip()
+            else:
+                het_ligs = info.classify_hetatms(project.target.selected_chains or None)["ligands"]
+                if not het_ligs and project.target.selected_chains:
+                    het_ligs = info.classify_hetatms()["ligands"]
+                if het_ligs:
+                    het_sel = het_ligs[0].selection
+            if het_sel:
+                import tempfile
+
+                safe_tag = het_sel.replace(":", "_").replace("/", "_")
+                try:
+                    preview_dir = project.receptors_dir
+                    preview_dir.mkdir(parents=True, exist_ok=True)
+                    cand_ref = preview_dir / f".pocket_preview_{safe_tag}.pdb"
+                except Exception:  # noqa: BLE001
+                    cand_ref = Path(tempfile.gettempdir()) / f"cd_pocket_het_{safe_tag}.pdb"
+                try:
+                    if not cand_ref.is_file() or cand_ref.stat().st_size == 0:
+                        info.extract_het_ligand(het_sel, cand_ref)
+                    if cand_ref.is_file() and cand_ref.stat().st_size > 0:
+                        ref_p = cand_ref
+                except Exception:  # noqa: BLE001
+                    ref_p = None
         box_for_2d = DockingBox(mode=active_box.mode, center=center, size=size, selection=active_box.selection) if (active_box and center) else None
         fallback_lig = project.ligands[0] if project.ligands else None
         self.pocket_diagram.set_pocket_context(

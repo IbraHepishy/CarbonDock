@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 from typing import Any
+from urllib.parse import urlparse
 import webbrowser
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -29,6 +33,49 @@ from carbondock.gui.theme import get_palette, normalize_theme
 _WEBENGINE_PROBED = False
 _WEBENGINE_CLS: Any = None
 _WEBENGINE_ERROR: str = ""
+
+_LOCAL_SERVER_LOCK = threading.Lock()
+_LOCAL_SERVER: ThreadingHTTPServer | None = None
+_LOCAL_SERVER_PORT = 0
+_LOCAL_HTML_BYTES = b""
+_LOCAL_HTML_SEQ = 0
+
+
+def _serve_3d_html(html_text: str) -> str:
+    """Serve standalone 3Dmol HTML over loopback 127.0.0.1 so Flatpak/Snap browsers load cleanly."""
+    global _LOCAL_SERVER, _LOCAL_SERVER_PORT, _LOCAL_HTML_BYTES, _LOCAL_HTML_SEQ
+    with _LOCAL_SERVER_LOCK:
+        _LOCAL_HTML_BYTES = html_text.encode("utf-8")
+        _LOCAL_HTML_SEQ += 1
+        seq = _LOCAL_HTML_SEQ
+        if _LOCAL_SERVER is None:
+
+            class _Handler(BaseHTTPRequestHandler):
+                def do_GET(self) -> None:  # noqa: N802
+                    path = urlparse(self.path).path
+                    if path in ("/", "/carbondock_3d_view.html"):
+                        with _LOCAL_SERVER_LOCK:
+                            body = _LOCAL_HTML_BYTES
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.write(body)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+                def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                    return
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+            _LOCAL_SERVER_PORT = int(server.server_address[1])
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            _LOCAL_SERVER = server
+        port = _LOCAL_SERVER_PORT
+    return f"http://127.0.0.1:{port}/carbondock_3d_view.html?v={seq}"
 
 
 def get_3dmol_js_path() -> Path:
@@ -85,15 +132,19 @@ def build_3dmol_html(
         script_tag = '<script src="3Dmol-min.js"></script>'
     bg = "#0F1419" if dark else "#F4F7FA"
     fg = "#E2E8F0" if dark else "#181C1E"
-    init_json = json.dumps(initial_payload) if initial_payload is not None else "null"
+    init_json = (
+        json.dumps(initial_payload).replace("</", "<\\/")
+        if initial_payload is not None
+        else "null"
+    )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <title>CarbonDock 3Dmol.js Viewer</title>
 <style>
-  html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {bg}; color: {fg}; font-family: system-ui, -apple-system, sans-serif; }}
-  #viewport {{ position: relative; width: 100%; height: 100%; }}
+  html, body {{ margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: {bg}; color: {fg}; font-family: system-ui, -apple-system, sans-serif; }}
+  #viewport {{ position: relative; width: 100vw; height: 100vh; }}
   #overlay {{
     position: absolute; top: 8px; left: 8px; z-index: 10;
     font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 5px;
@@ -225,6 +276,7 @@ def build_3dmol_html(
   }}
 
   function renderScene() {{
+    try {{
     const v = ensureViewer();
     if (!v) return;
     v.clear();
@@ -240,6 +292,7 @@ def build_3dmol_html(
 
     let recModel = null;
     let poseModel = null;
+    let refModel = null;
 
     if (mode !== 'ligand' && p.receptor && p.receptor.data) {{
       recModel = v.addModel(p.receptor.data, p.receptor.fmt || 'pdb');
@@ -278,12 +331,22 @@ def build_3dmol_html(
       if (state.showBox && p.box && p.box.center && p.box.size) {{
         drawSearchBox(v, p.box);
       }}
-      if (recModel && p.box && p.box.center) {{
-        const bc = p.box.center;
+      if (recModel) {{
+        // Always show non-water co-crystallized HETATM ligands inside the receptor
         v.addStyle(
-          {{model: recModel.getID(), within: {{distance: 6.0, sel: {{x: bc[0], y: bc[1], z: bc[2]}}}}}},
-          {{stick: {{radius: 0.10, colorscheme: 'grayCarbon'}}}}
+          {{model: recModel.getID(), hetflag: true, predicate: function(a) {{ return a.resn !== 'HOH' && a.resn !== 'WAT'; }}}},
+          {{stick: {{radius: 0.20, colorscheme: 'orangeCarbon'}}}}
         );
+        if (p.box && p.box.center && p.box.size) {{
+          const bc = p.box.center;
+          const hx = p.box.size[0] * 0.5, hy = p.box.size[1] * 0.5, hz = p.box.size[2] * 0.5;
+          v.addStyle(
+            {{model: recModel.getID(), hetflag: false, predicate: function(a) {{
+              return Math.abs(a.x - bc[0]) <= hx && Math.abs(a.y - bc[1]) <= hy && Math.abs(a.z - bc[2]) <= hz;
+            }}}},
+            {{stick: {{radius: 0.11, colorscheme: 'grayCarbon'}}}}
+          );
+        }}
       }}
     }}
 
@@ -332,8 +395,15 @@ def build_3dmol_html(
     }}
 
     if (state.showRef && p.ref && p.ref.data && mode !== 'ligand') {{
-      const refModel = v.addModel(p.ref.data, p.ref.fmt || 'pdb');
-      refModel.setStyle({{}}, {{stick: {{radius: 0.18, colorscheme: mode === 'pocket' ? 'orangeCarbon' : 'greenCarbon', opacity: 0.80}}}});
+      refModel = v.addModel(p.ref.data, p.ref.fmt || 'pdb');
+      if (mode === 'pocket') {{
+        refModel.setStyle({{}}, {{
+          stick: {{radius: 0.22, colorscheme: 'orangeCarbon'}},
+          sphere: {{scale: 0.20, colorscheme: 'orangeCarbon'}}
+        }});
+      }} else {{
+        refModel.setStyle({{}}, {{stick: {{radius: 0.18, colorscheme: 'greenCarbon', opacity: 0.80}}}});
+      }}
     }}
 
     if (mode === 'results' && state.showConsensus && p.consensus && p.consensus.length) {{
@@ -366,11 +436,17 @@ def build_3dmol_html(
         );
         v.zoomTo(hSel, 400);
       }}
+    }} else if (mode === 'pocket' && refModel) {{
+      v.zoomTo({{model: refModel.getID()}});
+      v.zoom(0.65);
     }} else if (mode === 'pocket' && recModel && p.box && p.box.center && p.box.size) {{
       const bc = p.box.center;
-      const r = Math.max(p.box.size[0], p.box.size[1], p.box.size[2]) * 0.75;
-      const boxSel = {{model: recModel.getID(), within: {{distance: r, sel: {{x: bc[0], y: bc[1], z: bc[2]}}}}}};
-      const nearAtoms = recModel.selectedAtoms({{within: {{distance: r, sel: {{x: bc[0], y: bc[1], z: bc[2]}}}}}});
+      const hx = p.box.size[0] * 0.5, hy = p.box.size[1] * 0.5, hz = p.box.size[2] * 0.5;
+      const boxPred = function(a) {{
+        return Math.abs(a.x - bc[0]) <= hx && Math.abs(a.y - bc[1]) <= hy && Math.abs(a.z - bc[2]) <= hz;
+      }};
+      const boxSel = {{model: recModel.getID(), predicate: boxPred}};
+      const nearAtoms = recModel.selectedAtoms({{predicate: boxPred}});
       if (nearAtoms && nearAtoms.length) {{
         v.zoomTo(boxSel);
       }} else {{
@@ -383,6 +459,10 @@ def build_3dmol_html(
     }}
 
     v.render();
+    }} catch (err) {{
+      const ov = document.getElementById('overlay');
+      if (ov) ov.textContent = '3Dmol render error: ' + err;
+    }}
   }}
 
   window.cdLoadScene = function(payload) {{
@@ -432,7 +512,17 @@ def build_3dmol_html(
     }}
   }});
 
-  document.addEventListener('DOMContentLoaded', renderScene);
+  function bootScene() {{
+    renderScene();
+    requestAnimationFrame(function() {{
+      if (viewer) {{ viewer.resize(); viewer.render(); }}
+    }});
+  }}
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', bootScene);
+  }} else {{
+    bootScene();
+  }}
 }})();
 </script>
 </body>
@@ -718,11 +808,21 @@ class Embedded3DViewerWidget(QWidget):
         self._run_js("window.cdResetView();")
 
     def open_in_browser(self) -> Path | None:
-        """Write a self-contained 3Dmol.js HTML scene and open it in the default browser."""
+        """Write standalone 3Dmol.js HTML and serve it over loopback 127.0.0.1 for reliable browser rendering."""
         html = build_3dmol_html(dark=(self._theme == "dark"), initial_payload=self._pending_payload)
         out_path = Path(tempfile.gettempdir()) / "carbondock_3d_view.html"
         out_path.write_text(html, encoding="utf-8")
-        webbrowser.open(out_path.as_uri())
+        try:
+            url = _serve_3d_html(html)
+        except OSError:
+            url = out_path.as_uri()
+        opened = False
+        try:
+            opened = bool(QDesktopServices.openUrl(QUrl(url)))
+        except Exception:  # noqa: BLE001
+            opened = False
+        if not opened:
+            webbrowser.open(url)
         return out_path
 
     def _save_png(self) -> None:

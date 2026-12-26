@@ -1069,6 +1069,19 @@ def test_qtbot_6_polish_tweaks_overlay_overflow_pocket_loading_stepper_basic(qtb
         assert win.basic_autopilot.ready_lig_pill.property("pill") == "readiness_ok"
         assert win.basic_autopilot.width() <= win.width()
 
+        # Screen 2 Run Summary card mirrors Screen 1 and contains zero buttons
+        from PySide6.QtWidgets import QPushButton
+
+        assert win.basic_autopilot.run_summary_card.findChildren(QPushButton) == []
+        assert win.basic_autopilot.run_sum_receptor_lbl.text() == win.basic_autopilot.sum_receptor_lbl.text()
+        assert win.basic_autopilot.run_sum_ligands_lbl.text() == win.basic_autopilot.sum_ligands_lbl.text()
+        assert win.basic_autopilot.run_plan_preview.toPlainText() == win.basic_autopilot.plan_preview.toPlainText()
+
+        # Start Lobby equal height check between left panel (Open/Create + Info) and Recent Projects
+        win.show_start_lobby()
+        qtbot.wait(25)
+        assert abs(win.start_lobby.left_panel.height() - win.start_lobby.open_card.height()) <= 4
+
         # Switch to Advanced Step 8 Consensus Results
         win.set_ui_mode("advanced", persist=False)
         win.go_to_step(7)
@@ -1089,14 +1102,20 @@ def test_qtbot_6_polish_tweaks_overlay_overflow_pocket_loading_stepper_basic(qtb
             r_pm = row.icon_lbl.pixmap()
             assert r_pm is not None and not r_pm.isNull()
 
-        # 3) Step 6 Pocket: 3Dmol gets receptor + box, 2D pocket has NO distances / interaction lines
+        # 3) Step 6 Pocket: auto-extracts co-crystal ref for 3Dmol + box, 2D pocket has NO distances / lines
         win.go_to_step(5)
         qtbot.wait(30)
         payload = win.results_tab.viewer_3d._pending_payload
         assert payload is not None
         assert payload["mode"] == "pocket"
         assert payload["receptor"] is not None
+        assert payload["ref"] is not None and "AQ4" in payload["ref"]["data"]
         assert payload["box"] is not None and len(payload["box"]["center"]) == 3 and len(payload["box"]["size"]) == 3
+
+        html_standalone = build_3dmol_html(dark=True, initial_payload={"title": "</script>"}, inline_js=True)
+        assert "document.readyState" in html_standalone
+        assert "predicate:" in html_standalone
+        assert "<\\/script>" in html_standalone
 
         pocket_svg = win.right_inspector.pocket_diagram.export_svg(tmp_path / "pocket_nodist.svg").read_text(encoding="utf-8")
         assert "<svg" in pocket_svg

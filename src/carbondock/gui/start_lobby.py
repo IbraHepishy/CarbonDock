@@ -258,27 +258,34 @@ class StartLobbyWidget(QWidget):
         lb_lay.addWidget(self.loading_progress)
         layout.addWidget(self.loading_bar_frame)
 
-        # 2. Balanced 5:7 Split filling the main canvas height
-        mid_row = QHBoxLayout()
-        mid_row.setSpacing(20)
-
-        # Left column (stretch=5): New/Open Project + Capabilities Strip
-        left_col = QVBoxLayout()
-        left_col.setSpacing(12)
-
+        # 2. Balanced 5:7 Split with matching top & bottom edges (equal height!)
+        sec2_hdr = QVBoxLayout()
+        sec2_hdr.setSpacing(2)
         sec2_h1 = QLabel("2. Open or Create Project", inner)
         sec2_h1.setProperty("role", "lobby_section_h1")
-        left_col.addWidget(sec2_h1)
-
+        sec2_hdr.addWidget(sec2_h1)
         sec2_sub = QLabel(
             "Select a recent docking campaign on the right, or initialize a new local project directory.",
             inner,
         )
         sec2_sub.setProperty("role", "muted")
         sec2_sub.setWordWrap(True)
-        left_col.addWidget(sec2_sub)
+        sec2_hdr.addWidget(sec2_sub)
+        layout.addLayout(sec2_hdr)
 
-        self.new_card = QFrame(inner)
+        mid_row = QHBoxLayout()
+        mid_row.setSpacing(20)
+
+        # Left column (stretch=5): New/Open Project + Capabilities Strip
+        self.left_panel = QWidget(inner)
+        self.left_panel.setObjectName("lobby_left_panel")
+        self.left_panel.setProperty("lobby_transparent", True)
+        self.left_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        left_col = QVBoxLayout(self.left_panel)
+        left_col.setContentsMargins(0, 0, 0, 0)
+        left_col.setSpacing(12)
+
+        self.new_card = QFrame(self.left_panel)
         self.new_card.setObjectName("lobby_new_card")
         self.new_card.setProperty("surface", "card")
         nc_lay = QVBoxLayout(self.new_card)
@@ -327,7 +334,7 @@ class StartLobbyWidget(QWidget):
         left_col.addWidget(self.new_card)
 
         # Compact 2x2 capability card to give balanced visual rhythm under New/Open
-        info_card = QFrame(inner)
+        info_card = QFrame(self.left_panel)
         info_card.setProperty("lobby_info_card", True)
         ig = QGridLayout(info_card)
         ig.setContentsMargins(16, 14, 16, 14)
@@ -361,13 +368,13 @@ class StartLobbyWidget(QWidget):
             cl.addLayout(tc, 1)
             ig.addWidget(cell_w, idx // 2, idx % 2)
         left_col.addWidget(info_card)
-        left_col.addStretch(1)
-        mid_row.addLayout(left_col, 5)
+        mid_row.addWidget(self.left_panel, 5)
 
         # Right column (stretch=7): Clean 4-column Recent Projects Table + Embedded Open CTA
         self.open_card = QFrame(inner)
         self.open_card.setObjectName("lobby_open_card")
         self.open_card.setProperty("surface", "card")
+        self.open_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         oc_lay = QVBoxLayout(self.open_card)
         oc_lay.setContentsMargins(0, 0, 0, 0)
         oc_lay.setSpacing(0)
@@ -404,7 +411,7 @@ class StartLobbyWidget(QWidget):
         self.recent_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.recent_table.setShowGrid(False)
         self.recent_table.setAlternatingRowColors(True)
-        self.recent_table.setMinimumHeight(240)
+        self.recent_table.setMinimumHeight(180)
         hh = self.recent_table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -445,7 +452,8 @@ class StartLobbyWidget(QWidget):
         oc_lay.addWidget(card_footer)
 
         mid_row.addWidget(self.open_card, 7)
-        layout.addLayout(mid_row, 1)
+        layout.addLayout(mid_row)
+        layout.addStretch(1)
 
         center_row.addWidget(inner, 6)
         center_row.addStretch(1)

@@ -112,7 +112,7 @@ class ActivityLogBar(QWidget):
     drawer_toggled = Signal(bool)
 
     BAR_HEIGHT = 32
-    DRAWER_MIN_HEIGHT = 240
+    DRAWER_MIN_HEIGHT = 110
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -241,6 +241,7 @@ class ActivityLogBar(QWidget):
         self.text_edit.setObjectName("log_text_edit")
         self.text_edit.setProperty("mono", True)
         self.text_edit.setReadOnly(True)
+        self.text_edit.setMinimumHeight(56)
         self.text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         d_lay.addWidget(self.text_edit, 1)
         root.addWidget(self.drawer, 1)

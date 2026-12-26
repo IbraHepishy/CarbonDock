@@ -83,7 +83,7 @@ def build_3dmol_html(
         script_tag = f"<script>\n{js_code}\n</script>"
     else:
         script_tag = '<script src="3Dmol-min.js"></script>'
-    bg = "#0F1419" if dark else "#FFFFFF"
+    bg = "#0F1419" if dark else "#F4F7FA"
     fg = "#E2E8F0" if dark else "#181C1E"
     init_json = json.dumps(initial_payload) if initial_payload is not None else "null"
     return f"""<!DOCTYPE html>
@@ -92,9 +92,15 @@ def build_3dmol_html(
 <meta charset="utf-8" />
 <title>CarbonDock 3Dmol.js Viewer</title>
 <style>
-  html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {bg}; color: {fg}; font-family: sans-serif; }}
+  html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: {bg}; color: {fg}; font-family: system-ui, -apple-system, sans-serif; }}
   #viewport {{ position: relative; width: 100%; height: 100%; }}
-  #overlay {{ position: absolute; top: 8px; left: 10px; z-index: 10; font-size: 12px; opacity: 0.88; pointer-events: none; }}
+  #overlay {{
+    position: absolute; top: 8px; left: 8px; z-index: 10;
+    font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 5px;
+    background: {'rgba(15, 20, 25, 0.72)' if dark else 'rgba(255, 255, 255, 0.80)'};
+    border: 1px solid {'rgba(45, 51, 57, 0.85)' if dark else 'rgba(201, 207, 214, 0.90)'};
+    pointer-events: none; max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
 </style>
 {script_tag}
 </head>
@@ -104,6 +110,7 @@ def build_3dmol_html(
 <script>
 (function() {{
   let viewer = null;
+  let resizeRaf = null;
   let state = {{
     cartoon: true,
     surface: false,
@@ -117,6 +124,10 @@ def build_3dmol_html(
     highlightRes: null
   }};
 
+  function bgHex() {{
+    return state.dark ? '#0F1419' : '#F4F7FA';
+  }}
+
   function ensureViewer() {{
     if (!window.$3Dmol) {{
       document.getElementById('overlay').textContent = '3Dmol.js failed to load from local bundle.';
@@ -124,8 +135,19 @@ def build_3dmol_html(
     }}
     if (!viewer) {{
       viewer = $3Dmol.createViewer(document.getElementById('viewport'), {{
-        backgroundColor: state.dark ? '#0F1419' : '#FFFFFF'
+        backgroundColor: bgHex(),
+        antialias: true,
+        cartoonQuality: 10
       }});
+      if (window.ResizeObserver) {{
+        const ro = new ResizeObserver(function() {{
+          if (resizeRaf) cancelAnimationFrame(resizeRaf);
+          resizeRaf = requestAnimationFrame(function() {{
+            if (viewer) {{ viewer.resize(); viewer.render(); }}
+          }});
+        }});
+        ro.observe(document.getElementById('viewport'));
+      }}
     }}
     return viewer;
   }}
@@ -206,7 +228,7 @@ def build_3dmol_html(
     const v = ensureViewer();
     if (!v) return;
     v.clear();
-    v.setBackgroundColor(state.dark ? '#0F1419' : '#FFFFFF');
+    v.setBackgroundColor(bgHex());
     const p = state.payload;
     if (!p) {{
       document.getElementById('overlay').textContent = 'Select a structure or pose to view in 3D';
@@ -222,7 +244,7 @@ def build_3dmol_html(
     if (mode !== 'ligand' && p.receptor && p.receptor.data) {{
       recModel = v.addModel(p.receptor.data, p.receptor.fmt || 'pdb');
       if (state.cartoon) {{
-        recModel.setStyle({{}}, {{cartoon: {{color: state.dark ? '#64748B' : '#94A3B8', opacity: 0.88}}}});
+        recModel.setStyle({{}}, {{cartoon: {{style: 'oval', thickness: 0.36, color: state.dark ? '#6E8898' : '#7B92A3', opacity: 0.84}}}});
       }} else {{
         recModel.setStyle({{}}, {{line: {{color: state.dark ? '#475569' : '#CBD5E1', opacity: 0.6}}}});
       }}
@@ -230,13 +252,16 @@ def build_3dmol_html(
         v.addStyle({{model: recModel.getID(), hetflag: true}}, {{stick: {{radius: 0.16, colorscheme: 'default'}}}});
       }}
       if (state.surface) {{
-        v.addSurface($3Dmol.SurfaceType.VDW, {{opacity: 0.28, color: state.dark ? '#334155' : '#E2E8F0'}}, {{model: recModel.getID()}});
+        v.addSurface($3Dmol.SurfaceType.VDW, {{opacity: 0.25, color: state.dark ? '#334155' : '#D5E0E8'}}, {{model: recModel.getID()}});
       }}
     }}
 
     if (mode !== 'receptor' && p.pose && p.pose.data) {{
       poseModel = v.addModel(p.pose.data, p.pose.fmt || 'sdf');
-      poseModel.setStyle({{}}, {{stick: {{radius: 0.24, colorscheme: mode === 'ligand' ? 'Jmol' : 'cyanCarbon'}}}});
+      poseModel.setStyle({{}}, {{
+        stick: {{radius: 0.24, colorscheme: mode === 'ligand' ? 'Jmol' : 'cyanCarbon'}},
+        sphere: {{scale: 0.22, colorscheme: mode === 'ligand' ? 'Jmol' : 'cyanCarbon'}}
+      }});
     }}
 
     if (mode === 'pocket') {{
@@ -265,7 +290,7 @@ def build_3dmol_html(
     if (mode === 'results' && recModel && state.pocketSticks && poseModel) {{
       v.addStyle(
         {{model: recModel.getID(), within: {{distance: 5.0, sel: {{model: poseModel.getID()}}}}}},
-        {{stick: {{radius: 0.12, colorscheme: 'grayCarbon'}}}}
+        {{stick: {{radius: 0.11, colorscheme: 'grayCarbon'}}}}
       );
     }}
 
@@ -308,7 +333,7 @@ def build_3dmol_html(
 
     if (state.showRef && p.ref && p.ref.data && mode !== 'ligand') {{
       const refModel = v.addModel(p.ref.data, p.ref.fmt || 'pdb');
-      refModel.setStyle({{}}, {{stick: {{radius: 0.19, colorscheme: mode === 'pocket' ? 'orangeCarbon' : 'greenCarbon', opacity: 0.90}}}});
+      refModel.setStyle({{}}, {{stick: {{radius: 0.18, colorscheme: mode === 'pocket' ? 'orangeCarbon' : 'greenCarbon', opacity: 0.80}}}});
     }}
 
     if (mode === 'results' && state.showConsensus && p.consensus && p.consensus.length) {{
@@ -374,8 +399,13 @@ def build_3dmol_html(
 
   window.cdSetTheme = function(isDark) {{
     state.dark = !!isDark;
-    document.body.style.background = state.dark ? '#0F1419' : '#FFFFFF';
+    document.body.style.background = bgHex();
     document.body.style.color = state.dark ? '#E2E8F0' : '#181C1E';
+    const ov = document.getElementById('overlay');
+    if (ov) {{
+      ov.style.background = state.dark ? 'rgba(15, 20, 25, 0.72)' : 'rgba(255, 255, 255, 0.80)';
+      ov.style.borderColor = state.dark ? 'rgba(45, 51, 57, 0.85)' : 'rgba(201, 207, 214, 0.90)';
+    }}
     renderScene();
   }};
 
@@ -448,23 +478,19 @@ class Embedded3DViewerWidget(QWidget):
         root.setContentsMargins(4, 4, 4, 4)
         root.setSpacing(6)
 
-        # Compact 2-row toolbar so every control stays legible inside the 440px+ right inspector
-        row_styles = QHBoxLayout()
-        row_styles.setSpacing(4)
-        self.cartoon_btn = self._toggle_btn("Cartoon", True)
-        self.cartoon_btn.setObjectName("viewer3d_btn_cartoon")
-        self.surface_btn = self._toggle_btn("Surface", False)
-        self.surface_btn.setObjectName("viewer3d_btn_surface")
-        self.pocket_btn = self._toggle_btn("Pocket", True)
-        self.pocket_btn.setObjectName("viewer3d_btn_pocket")
-        self.box_btn = self._toggle_btn("Box", True)
-        self.box_btn.setObjectName("viewer3d_btn_box")
-        self.plip_3d_btn = self._toggle_btn("PLIP 3D", True)
-        self.plip_3d_btn.setObjectName("viewer3d_btn_plip")
-        self.ref_btn = self._toggle_btn("Ref", True)
-        self.ref_btn.setObjectName("viewer3d_btn_ref")
-        self.consensus_btn = self._toggle_btn("Consensus", True)
-        self.consensus_btn.setObjectName("viewer3d_btn_consensus")
+        # Single compact icon-only toolbar row with rich tooltips (zero text wrapping)
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QSizePolicy
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(3)
+        self.cartoon_btn = self._icon_toggle("viewer3d_btn_cartoon", "Toggle protein ribbon cartoon", True)
+        self.surface_btn = self._icon_toggle("viewer3d_btn_surface", "Toggle molecular VDW surface", False)
+        self.pocket_btn = self._icon_toggle("viewer3d_btn_pocket", "Toggle binding-pocket residue sticks (5 Å)", True)
+        self.box_btn = self._icon_toggle("viewer3d_btn_box", "Toggle docking search box wireframe", True)
+        self.plip_3d_btn = self._icon_toggle("viewer3d_btn_plip", "Toggle 3D PLIP interaction cylinders & labels", True)
+        self.ref_btn = self._icon_toggle("viewer3d_btn_ref", "Toggle co-crystal reference ligand", True)
+        self.consensus_btn = self._icon_toggle("viewer3d_btn_consensus", "Toggle consensus engine pose overlay", True)
         for b in (
             self.cartoon_btn,
             self.surface_btn,
@@ -474,33 +500,27 @@ class Embedded3DViewerWidget(QWidget):
             self.ref_btn,
             self.consensus_btn,
         ):
-            b.setProperty("inspector_tab", True)
-            row_styles.addWidget(b)
-        row_styles.addStretch(1)
-        root.addLayout(row_styles)
+            toolbar.addWidget(b)
 
-        row_actions = QHBoxLayout()
-        row_actions.setSpacing(4)
-        self.reset_btn = QPushButton("Reset", self)
-        self.reset_btn.setObjectName("viewer3d_btn_reset")
-        self.reset_btn.setProperty("header_btn", "bordered")
-        self.browser_btn = QPushButton("Browser", self)
-        self.browser_btn.setObjectName("viewer3d_btn_browser")
-        self.browser_btn.setProperty("header_btn", "bordered")
-        self.browser_btn.setToolTip("Open interactive 3Dmol.js scene in web browser")
-        self.png_btn = QPushButton("Save PNG", self)
-        self.png_btn.setObjectName("viewer3d_btn_png")
-        self.png_btn.setProperty("header_btn", "bordered")
-        self.pymol_btn = QPushButton("PyMOL", self)
+        toolbar.addStretch(1)
+        sep = QFrame(self)
+        sep.setProperty("viewer3d_sep", True)
+        sep.setFixedHeight(18)
+        toolbar.addWidget(sep)
+
+        self.reset_btn = self._icon_action("viewer3d_btn_reset", "Reset 3D camera & highlight", QSize(28, 26))
+        self.browser_btn = self._icon_action("viewer3d_btn_browser", "Open interactive 3Dmol.js scene in web browser", QSize(28, 26))
+        self.png_btn = self._icon_action("viewer3d_btn_png", "Save 3D viewport snapshot as PNG", QSize(28, 26))
+        self.pymol_btn = QPushButton("", self)
         self.pymol_btn.setObjectName("viewer3d_btn_pymol")
         self.pymol_btn.setProperty("variant", "primary")
+        self.pymol_btn.setFixedSize(30, 26)
+        self.pymol_btn.setIconSize(QSize(15, 15))
+        self.pymol_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pymol_btn.setToolTip("Open scene in PyMOL")
-        row_actions.addWidget(self.reset_btn)
-        row_actions.addWidget(self.browser_btn)
-        row_actions.addWidget(self.png_btn)
-        row_actions.addStretch(1)
-        row_actions.addWidget(self.pymol_btn)
-        root.addLayout(row_actions)
+        for b in (self.reset_btn, self.browser_btn, self.png_btn, self.pymol_btn):
+            toolbar.addWidget(b)
+        root.addLayout(toolbar)
 
         self.web_view = None
         self.fallback_card: QFrame | None = None
@@ -529,29 +549,25 @@ class Embedded3DViewerWidget(QWidget):
             card = QFrame(self)
             card.setProperty("surface", "card")
             clay = QVBoxLayout(card)
-            clay.setContentsMargins(14, 10, 14, 10)
-            clay.setSpacing(6)
+            clay.setContentsMargins(12, 8, 12, 8)
+            clay.setSpacing(5)
             clay.addStretch(1)
             self.fallback_title = QLabel("3Dmol.js Interactive Viewer", card)
-            self.fallback_title.setProperty("role", "card_title")
+            self.fallback_title.setProperty("role", "step_title")
             self.fallback_title.setWordWrap(True)
+            self.fallback_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             self.fallback_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             is_offscreen = os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen"
             diag_err = webengine_init_err or (_WEBENGINE_ERROR if not is_offscreen else "")
             if is_offscreen:
-                msg = (
-                    "Headless display session — live WebGL viewport is paused.\n"
-                    "Click 'Open 3D in Browser' or 'Open in PyMOL' to inspect interactively."
-                )
+                msg = "Live WebGL paused in headless mode. Open in Browser or PyMOL."
             else:
-                msg = (
-                    "Embedded QtWebEngine viewport is unavailable in this Qt6 environment.\n"
-                    "Use 'Open 3D in Browser', launch PyMOL, or install matching qt6-webengine."
-                )
+                msg = "QtWebEngine unavailable — open in Browser, launch PyMOL, or install qt6-webengine."
             self.fallback_lbl = QLabel(msg, card)
             self.fallback_lbl.setWordWrap(True)
+            self.fallback_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             self.fallback_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.fallback_lbl.setProperty("role", "muted")
+            self.fallback_lbl.setProperty("role", "step_sub")
             clay.addWidget(self.fallback_title)
             clay.addWidget(self.fallback_lbl)
 
@@ -586,6 +602,16 @@ class Embedded3DViewerWidget(QWidget):
         self.plip_3d_btn.toggled.connect(lambda v: self._set_style("showPlip3D", v))
         self.ref_btn.toggled.connect(lambda v: self._set_style("showRef", v))
         self.consensus_btn.toggled.connect(lambda v: self._set_style("showConsensus", v))
+        for b in (
+            self.cartoon_btn,
+            self.surface_btn,
+            self.pocket_btn,
+            self.box_btn,
+            self.plip_3d_btn,
+            self.ref_btn,
+            self.consensus_btn,
+        ):
+            b.toggled.connect(lambda _v: self._refresh_toolbar_icons())
         self.reset_btn.clicked.connect(self._reset_view)
         self.browser_btn.clicked.connect(self.open_in_browser)
         self.png_btn.clicked.connect(self._save_png)
@@ -593,11 +619,50 @@ class Embedded3DViewerWidget(QWidget):
         self.set_scene_mode("results")
         self.apply_theme("light")
 
-    def _toggle_btn(self, label: str, checked: bool) -> QPushButton:
-        btn = QPushButton(label, self)
+    def _icon_toggle(self, obj_name: str, tooltip: str, checked: bool) -> QPushButton:
+        from PySide6.QtCore import QSize
+
+        btn = QPushButton("", self)
+        btn.setObjectName(obj_name)
+        btn.setProperty("viewer3d_icon", True)
         btn.setCheckable(True)
         btn.setChecked(checked)
+        btn.setFixedSize(28, 26)
+        btn.setIconSize(QSize(15, 15))
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setToolTip(tooltip)
         return btn
+
+    def _icon_action(self, obj_name: str, tooltip: str, size) -> QPushButton:
+        from PySide6.QtCore import QSize
+
+        btn = QPushButton("", self)
+        btn.setObjectName(obj_name)
+        btn.setProperty("viewer3d_icon", True)
+        btn.setFixedSize(size)
+        btn.setIconSize(QSize(14, 14))
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setToolTip(tooltip)
+        return btn
+
+    def _refresh_toolbar_icons(self) -> None:
+        p = get_palette(self._theme)
+        toggle_map = (
+            (self.cartoon_btn, "ribbon"),
+            (self.surface_btn, "surface"),
+            (self.pocket_btn, "target"),
+            (self.box_btn, "cube"),
+            (self.plip_3d_btn, "interactions"),
+            (self.ref_btn, "hexagon-ref"),
+            (self.consensus_btn, "layers"),
+        )
+        for btn, icon_name in toggle_map:
+            col = p["primary"] if btn.isChecked() else p["muted"]
+            btn.setIcon(svg_icon(icon_name, color=col, size=15, theme=self._theme))
+        self.reset_btn.setIcon(svg_icon("reset", color=p["text"], size=14, theme=self._theme))
+        self.browser_btn.setIcon(svg_icon("external-link", color=p["text"], size=14, theme=self._theme))
+        self.png_btn.setIcon(svg_icon("camera", color=p["text"], size=14, theme=self._theme))
+        self.pymol_btn.setIcon(svg_icon("eye", color=p["primary_text"], size=15, theme=self._theme))
 
     def set_scene_mode(self, mode: str) -> None:
         """Show only context-relevant 3D style controls for the active workflow step."""
@@ -723,8 +788,6 @@ class Embedded3DViewerWidget(QWidget):
 
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
-        p = get_palette(self._theme)
-        self.pymol_btn.setIcon(svg_icon("eye", color=p["primary_text"], size=14, theme=self._theme))
-        self.reset_btn.setIcon(svg_icon("reset", color=p["text"], size=14, theme=self._theme))
+        self._refresh_toolbar_icons()
         if self.web_view is not None and self._page_ready:
             self._run_js(f"window.cdSetTheme({'true' if self._theme == 'dark' else 'false'});")

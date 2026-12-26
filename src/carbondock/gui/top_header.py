@@ -1,9 +1,9 @@
-"""Slim 42px Stitch-aligned top application header bar for CarbonDock."""
+"""Slim 42px Stitch-aligned top application header bar with expandable local engines popover."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
 
 from carbondock import __version__
 from carbondock.gui.icons import svg_icon
@@ -11,7 +11,7 @@ from carbondock.gui.theme import get_palette, load_app_pixmap, normalize_theme, 
 
 
 class TopHeaderBar(QFrame):
-    """Slim 42px top instrument bar matching the approved Stitch mockups (zero inline QSS)."""
+    """Slim 42px top instrument bar with expandable local engines menu (zero inline QSS)."""
 
     settings_requested = Signal()
     environment_requested = Signal()
@@ -29,6 +29,7 @@ class TopHeaderBar(QFrame):
         self._theme = "light"
         self._ui_mode = "basic"
         self._in_lobby = True
+        self._tools_status: list[tuple[str, bool]] = []
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 4, 16, 4)
@@ -63,21 +64,21 @@ class TopHeaderBar(QFrame):
         brand_row.addWidget(self.version_pill)
         layout.addLayout(brand_row)
 
-        # Lobby-only quiet engine ready pill
+        # Expandable Local Engines & Tools Popover Pill (spares space in both Lobby & Workspace)
+        self.tools_btn = QPushButton("Local Tools", self)
+        self.tools_btn.setObjectName("header_btn_tools")
+        self.tools_btn.setProperty("header_tools", True)
+        self.tools_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tools_btn.setToolTip("Click to inspect available local docking engines & chemistry tools")
+        self.tools_menu = QMenu(self.tools_btn)
+        self.tools_menu.setObjectName("header_tools_menu")
+        self.tools_btn.setMenu(self.tools_menu)
+        layout.addWidget(self.tools_btn)
+
+        # Hidden backward-compatible alias for legacy checks
         self.ready_frame = QFrame(self)
-        self.ready_frame.setObjectName("header_ready_pill")
-        self.ready_frame.setProperty("pill_frame", "engine_ready")
-        rf_lay = QHBoxLayout(self.ready_frame)
-        rf_lay.setContentsMargins(9, 2, 10, 2)
-        rf_lay.setSpacing(6)
-        self.ready_dot = QLabel(self.ready_frame)
-        self.ready_dot.setFixedSize(8, 8)
-        self.ready_dot.setProperty("dot", "success")
-        rf_lay.addWidget(self.ready_dot)
+        self.ready_frame.hide()
         self.ready_lbl = QLabel("Local Engine Ready", self.ready_frame)
-        self.ready_lbl.setProperty("pill", "engine_ready")
-        rf_lay.addWidget(self.ready_lbl)
-        layout.addWidget(self.ready_frame)
 
         # Workspace-only divider + quiet mono project & engine chip
         self.ctx_divider = QLabel("|", self)
@@ -173,6 +174,34 @@ class TopHeaderBar(QFrame):
         self.set_ui_mode(mode, in_lobby=self._in_lobby)
         self.mode_changed.emit(mode)
 
+    def set_detected_tools(self, tools_status: list[tuple[str, bool]]) -> None:
+        """Populate the expandable local engines/tools dropdown menu in the top header."""
+        self._tools_status = list(tools_status)
+        ready_count = sum(1 for _name, ok in self._tools_status if ok)
+        total_count = len(self._tools_status)
+        if total_count == 0:
+            self.tools_btn.setText("Local Tools")
+        else:
+            self.tools_btn.setText(f"Tools ({ready_count}/{total_count})")
+        self._rebuild_tools_menu()
+
+    def _rebuild_tools_menu(self) -> None:
+        self.tools_menu.clear()
+        p = get_palette(self._theme)
+        check_ic = svg_icon("check", color=p["success"], size=13, theme=self._theme)
+        miss_ic = svg_icon("x", color=p["muted"], size=13, theme=self._theme)
+        for name, ok in self._tools_status:
+            label = f"{name}  —  {'Ready' if ok else 'Not installed'}"
+            act = self.tools_menu.addAction(check_ic if ok else miss_ic, label)
+            act.setEnabled(False)
+        if self._tools_status:
+            self.tools_menu.addSeparator()
+        manage_act = self.tools_menu.addAction(
+            svg_icon("puzzle", color=p["primary"], size=13, theme=self._theme),
+            "Manage Environment / Plugins…",
+        )
+        manage_act.triggered.connect(self.environment_requested.emit)
+
     def set_ui_mode(self, mode: str, *, in_lobby: bool = False) -> None:
         normalized = "advanced" if str(mode).lower() == "advanced" else "basic"
         self._ui_mode = normalized
@@ -186,7 +215,7 @@ class TopHeaderBar(QFrame):
         self.basic_mode_btn.blockSignals(False)
         self.advanced_mode_btn.blockSignals(False)
 
-        self.ready_frame.setVisible(self._in_lobby)
+        self.tools_btn.setVisible(True)
         self.lobby_btn.setVisible(not self._in_lobby)
         self.ctx_divider.setVisible(not self._in_lobby)
         self.project_pill.setVisible(not self._in_lobby)
@@ -212,6 +241,7 @@ class TopHeaderBar(QFrame):
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
         self.lobby_btn.setIcon(svg_icon("arrow-left", color=p["muted"], size=13, theme=self._theme))
+        self.tools_btn.setIcon(svg_icon("cpu", color=p["primary"], size=13, theme=self._theme))
         self.env_btn.setIcon(svg_icon("puzzle", color=p["muted"], size=14, theme=self._theme))
         self.settings_btn.setIcon(svg_icon("settings", color=p["muted"], size=14, theme=self._theme))
         if self._theme == "dark":
@@ -222,3 +252,4 @@ class TopHeaderBar(QFrame):
             self.theme_btn.setIcon(svg_icon("moon", color=p["primary"], size=14, theme=self._theme))
         self.reset_btn.setIcon(svg_icon("reset", color=p["muted"], size=14, theme=self._theme))
         self.about_btn.setIcon(svg_icon("info", color=p["muted"], size=14, theme=self._theme))
+        self._rebuild_tools_menu()

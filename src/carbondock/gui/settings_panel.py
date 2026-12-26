@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -25,16 +25,18 @@ from PySide6.QtWidgets import (
 )
 
 from carbondock.core.config import CarbonDockConfig, get_default_config_path
+from carbondock.gui.icons import svg_icon
+from carbondock.gui.theme import get_palette, normalize_theme
 
 
-_SETTINGS_CATEGORIES: tuple[str, ...] = (
-    "General & Project",
-    "Receptor Prep",
-    "Ligand Prep & Filters",
-    "Pocket & Search Box",
-    "Docking Engines",
-    "Consensus & Batch",
-    "PLIP Analysis",
+_SETTINGS_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("General & Project", "sliders"),
+    ("Receptor Prep", "protein"),
+    ("Ligand Prep & Filters", "flask"),
+    ("Pocket & Search Box", "target"),
+    ("Docking Engines", "cpu"),
+    ("Consensus & Batch", "layers"),
+    ("PLIP Analysis", "results"),
 )
 
 
@@ -47,32 +49,40 @@ class SettingsTab(QWidget):
         super().__init__(parent)
         self.setObjectName("settings_panel")
         self._config = config or CarbonDockConfig.load()
+        self._theme = normalize_theme(self._config.ui.theme)
 
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 6, 6, 6)
         outer.setSpacing(10)
 
         action_bar = QHBoxLayout()
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
         title_lbl = QLabel("Global Default Settings", self)
         title_lbl.setProperty("role", "page_title")
+        sub_lbl = QLabel("Saved to config.json — applied to new projects without altering existing ones.", self)
+        sub_lbl.setProperty("role", "muted")
+        title_col.addWidget(title_lbl)
+        title_col.addWidget(sub_lbl)
         self.save_btn = QPushButton("Save Configuration", self)
         self.save_btn.setObjectName("settings_btn_save")
         self.save_btn.setProperty("variant", "primary")
         self.reset_btn = QPushButton("Reset Defaults", self)
         self.reset_btn.setObjectName("settings_btn_reset")
-        action_bar.addWidget(title_lbl)
-        action_bar.addStretch(1)
+        action_bar.addLayout(title_col, 1)
         action_bar.addWidget(self.save_btn)
         action_bar.addWidget(self.reset_btn)
         outer.addLayout(action_bar)
 
         split = QHBoxLayout()
-        split.setSpacing(12)
+        split.setSpacing(14)
 
         self.category_list = QListWidget(self)
         self.category_list.setObjectName("settings_sidebar")
-        self.category_list.setFixedWidth(205)
+        self.category_list.setFixedWidth(220)
+        self.category_list.setIconSize(QSize(15, 15))
         self.category_list.setSpacing(2)
-        for label in _SETTINGS_CATEGORIES:
+        for label, _ic in _SETTINGS_CATEGORIES:
             self.category_list.addItem(label)
 
         self.pages_stack = QStackedWidget(self)
@@ -393,6 +403,7 @@ class SettingsTab(QWidget):
         self.category_list.setCurrentRow(0)
 
         self.apply_config(self._config)
+        self.apply_theme(self._theme)
         self.save_btn.clicked.connect(self._save_config)
         self.reset_btn.clicked.connect(self._reset_defaults)
 
@@ -548,6 +559,16 @@ class SettingsTab(QWidget):
         cfg.log.level = 1 if self.log_level.currentIndex() == 0 else 2
         cfg.ui.theme = str(self.theme_combo.currentData() or "light")
         return cfg
+
+    def apply_theme(self, theme_name: str) -> None:
+        self._theme = normalize_theme(theme_name)
+        p = get_palette(self._theme)
+        for idx, (_label, icon_name) in enumerate(_SETTINGS_CATEGORIES):
+            item = self.category_list.item(idx)
+            if item is not None:
+                item.setIcon(svg_icon(icon_name, color=p["primary"], size=15, theme=self._theme))
+        self.save_btn.setIcon(svg_icon("save", color=p["primary_text"], size=14, theme=self._theme))
+        self.reset_btn.setIcon(svg_icon("reset", color=p["muted"], size=14, theme=self._theme))
 
     def _browse_project_dir(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Select Default Project Folder", self.proj_dir_edit.text().strip() or "")

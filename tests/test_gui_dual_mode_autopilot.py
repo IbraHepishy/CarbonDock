@@ -523,3 +523,80 @@ def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) ->
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_qtbot_gui_tweaks_lobby_header_3d_log_env_settings(qtbot, tmp_path) -> None:
+    """Verify all 11 GUI tweaks: CarbonDock_Projects default, Recent Projects cleanup, header tools popover,
+    icon-only 3D toolbar, bounded Activity Log drawer, Environment search, and Settings sidebar icons."""
+    from PySide6.QtWidgets import QPushButton
+    from carbondock.gui.main_window import MainWindow
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "basic"
+    cfg.ui.recent_projects = [
+        str(tmp_path / "egfr_basic" / "project.carbondock.json"),
+    ]
+    win = MainWindow(config=cfg)
+    qtbot.addWidget(win)
+    try:
+        win.resize(1280, 720)
+        win.show()
+        qtbot.wait(20)
+
+        # 1. Lobby: CarbonDock_Projects default dir, chemistry backdrop, 4-col Recent table, no filter chips
+        lobby = win.start_lobby
+        assert lobby.backdrop is not None
+        assert lobby.recent_table.columnCount() == 4
+        assert lobby.findChild(object, "lobby_filter_all") is None
+        assert lobby.findChild(object, "lobby_filter_basic") is None
+        assert lobby.findChild(object, "lobby_filter_advanced") is None
+        assert lobby.open_card.isAncestorOf(lobby.open_recent_btn)
+        assert "Basic — Autopilot" in lobby.open_recent_btn.text()
+        assert lobby.basic_card.icon_box.property("mode_icon_box") == "active"
+        assert lobby.advanced_card.icon_box.property("mode_icon_box") == "inactive"
+        assert lobby._default_projects_dir().exists()
+
+        # 2. TopHeader: expandable tools popover visible in both Lobby & Advanced
+        assert not win.top_header.tools_btn.isHidden()
+        assert win.top_header.tools_menu is not None
+        assert len(win.top_header.tools_menu.actions()) >= 1
+
+        # 3. 3D viewer: single-row icon-only toolbar with tooltips
+        v3 = win.results_tab.viewer_3d
+        for btn in (
+            v3.cartoon_btn, v3.surface_btn, v3.pocket_btn, v3.box_btn,
+            v3.plip_3d_btn, v3.ref_btn, v3.consensus_btn,
+            v3.reset_btn, v3.browser_btn, v3.png_btn, v3.pymol_btn,
+        ):
+            assert isinstance(btn, QPushButton)
+            assert btn.text() == "", f"Expected icon-only button, got text {btn.text()!r}"
+            assert btn.toolTip().strip() != ""
+            assert not btn.icon().isNull()
+
+        # 4. Activity Log drawer stays strictly within 1280x720 window bounds on expand & collapse
+        init_h = win.height()
+        win.activity_log.set_expanded(True)
+        qtbot.wait(40)
+        assert win.height() == init_h
+        bottom_y = win.activity_log.mapTo(win, win.activity_log.bar.geometry().bottomLeft()).y()
+        assert bottom_y <= win.height() + 2
+        win.activity_log.set_expanded(False)
+        qtbot.wait(40)
+        assert win.height() == init_h
+        bottom_y2 = win.activity_log.mapTo(win, win.activity_log.bar.geometry().bottomLeft()).y()
+        assert bottom_y2 <= win.height() + 2
+
+        # 5. Environment search filter & Settings sidebar icons
+        env = win.env_tab
+        assert env.findChild(object, "env_search_edit") is not None
+        env.env_search_edit.setText("rdkit")
+        hidden_conda = sum(1 for r in range(env.conda_table.rowCount()) if env.conda_table.isRowHidden(r))
+        assert hidden_conda >= 1
+        env.env_search_edit.clear()
+
+        st = win.settings_tab
+        st.apply_theme("dark")
+        assert not st.category_list.item(0).icon().isNull()
+    finally:
+        win.close()
+        win.deleteLater()

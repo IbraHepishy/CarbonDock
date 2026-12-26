@@ -162,6 +162,10 @@ class MainWindow(QMainWindow):
 
         self.workspace_stack = QStackedWidget(self.main_splitter)
         self.workspace_stack.setObjectName("workspace_stack")
+        self.workspace_stack.setMinimumHeight(180)
+        from PySide6.QtWidgets import QSizePolicy
+
+        self.workspace_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
 
         # Page 0: Start Lobby
         self.start_lobby = StartLobbyWidget(self.config, self.workspace_stack)
@@ -298,24 +302,34 @@ class MainWindow(QMainWindow):
         self._update_detected_engines_footer()
 
     def _update_detected_engines_footer(self) -> None:
+        statuses: list[tuple[str, bool]] = []
         detected: list[str] = []
         for label, key in (
             ("AutoDock Vina", "vina"),
             ("Smina", "smina"),
             ("GNINA", "gnina"),
             ("AutoDock4", "autodock4"),
+            ("PyMOL", "pymol"),
         ):
+            found = False
             try:
-                if self.tools.resolve_tool(key) is not None:
-                    detected.append(label)
+                found = self.tools.resolve_tool(key) is not None
             except Exception:  # noqa: BLE001
-                pass
-        for label, mod in (("RDKit", "rdkit"), ("PLIP", "plip")):
+                found = False
+            statuses.append((label, found))
+            if found:
+                detected.append(label)
+        for label, mod in (("RDKit", "rdkit"), ("PLIP", "plip"), ("ProLIF", "prolif")):
+            found = False
             try:
                 __import__(mod)
-                detected.append(label)
+                found = True
             except Exception:  # noqa: BLE001
-                pass
+                found = False
+            statuses.append((label, found))
+            if found:
+                detected.append(label)
+        self.top_header.set_detected_tools(statuses)
         self.start_lobby.set_detected_engines(detected)
 
     def _install_component_interactive(self, component: str) -> None:
@@ -636,12 +650,23 @@ class MainWindow(QMainWindow):
             self.right_inspector.set_step_mode(clamped)
 
     def _on_log_drawer_toggled(self, expanded: bool) -> None:
-        total = max(480, self.main_splitter.height())
-        if expanded:
-            drawer_h = 280
-            self.main_splitter.setSizes([max(200, total - drawer_h), drawer_h])
-        else:
-            self.main_splitter.setSizes([total - ActivityLogBar.BAR_HEIGHT, ActivityLogBar.BAR_HEIGHT])
+        from PySide6.QtCore import QTimer
+
+        def _apply() -> None:
+            avail = self.main_splitter.height()
+            if avail <= 0:
+                avail = max(320, self.height() - self.top_header.height())
+            if expanded:
+                drawer_h = min(260, max(150, int(avail * 0.34)))
+                top_h = max(160, avail - drawer_h)
+                self.main_splitter.setSizes([top_h, drawer_h])
+            else:
+                self.main_splitter.setSizes(
+                    [max(160, avail - ActivityLogBar.BAR_HEIGHT), ActivityLogBar.BAR_HEIGHT]
+                )
+
+        _apply()
+        QTimer.singleShot(0, _apply)
 
     def _launch_guided_example(self) -> None:
         repo_root = Path(__file__).resolve().parents[3]
@@ -714,9 +739,10 @@ class MainWindow(QMainWindow):
     def _open_settings_dialog(self) -> None:
         dlg = QDialog(self)
         dlg.setWindowTitle("Global Default Settings (config.json)")
-        dlg.resize(680, 620)
+        dlg.resize(840, 640)
         lay = QVBoxLayout(dlg)
         self.settings_tab.apply_config(self.config)
+        self.settings_tab.apply_theme(self.config.ui.theme)
         self.settings_tab.setParent(dlg)
         self.settings_tab.show()
         lay.addWidget(self.settings_tab, 1)
@@ -733,7 +759,7 @@ class MainWindow(QMainWindow):
     def _open_environment_dialog(self) -> None:
         dlg = QDialog(self)
         dlg.setWindowTitle("Environment & Tool Diagnostics")
-        dlg.resize(860, 560)
+        dlg.resize(960, 620)
         lay = QVBoxLayout(dlg)
         self.env_tab.refresh()
         self.env_tab.setParent(dlg)
@@ -784,6 +810,8 @@ class MainWindow(QMainWindow):
             self._refresh_right_inspector_for_step(self.step_stack.currentIndex())
         if self._env_tab is not None:
             self._env_tab.apply_theme_icons(resolved)
+        if self._settings_tab is not None:
+            self._settings_tab.apply_theme(resolved)
 
     def _update_header_badges(self) -> None:
         self.top_header.set_project_info(self.project.name if self.project else None)

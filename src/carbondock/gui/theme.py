@@ -1850,6 +1850,104 @@ QLabel[mol_canvas="light"] {{
     border-radius: 8px;
     padding: 8px;
 }}
+
+/* GUI Tweaks — Lobby Backdrop, Mode Icon Badges, Header Tools & Icon-Only 3D Toolbar */
+QScrollArea[lobby_scroll="true"],
+QScrollArea[lobby_scroll="true"] > QWidget,
+QScrollArea[lobby_scroll="true"] > QWidget > QWidget,
+QWidget[lobby_transparent="true"] {{
+    background-color: transparent;
+    border: none;
+}}
+
+QFrame[mode_icon_box="active"] {{
+    background-color: {p['primary']};
+    border: 1px solid {p['primary']};
+    border-radius: 8px;
+}}
+
+QFrame[mode_icon_box="inactive"] {{
+    background-color: {p['surface_container']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+
+QFrame[lobby_info_card="true"] {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['border_soft']};
+    border-radius: 8px;
+}}
+
+QPushButton[header_tools="true"] {{
+    background-color: {p['surface_container']};
+    color: {p['text']};
+    border: 1px solid {p['border']};
+    border-radius: 10px;
+    padding: 2px 10px;
+    font-size: 8.2pt;
+    font-weight: 600;
+}}
+
+QPushButton[header_tools="true"]:hover {{
+    background-color: {p['primary_tint']};
+    border-color: {p['primary']};
+    color: {p['selection_fg']};
+}}
+
+QPushButton[header_tools="true"]::menu-indicator {{
+    image: none;
+    width: 0px;
+}}
+
+QPushButton[viewer3d_icon="true"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 5px;
+    padding: 3px;
+}}
+
+QPushButton[viewer3d_icon="true"]:hover {{
+    background-color: {p['surface_container']};
+    border-color: {p['primary']};
+}}
+
+QPushButton[viewer3d_icon="true"]:checked {{
+    background-color: {p['primary_tint']};
+    border: 1px solid {p['primary']};
+}}
+
+QFrame[viewer3d_sep="true"] {{
+    background-color: {p['border']};
+    border: none;
+    max-width: 1px;
+    min-width: 1px;
+}}
+
+QListWidget#settings_sidebar {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+    padding: 6px;
+    outline: 0;
+}}
+
+QListWidget#settings_sidebar::item {{
+    padding: 8px 10px;
+    margin: 2px 0px;
+    border-radius: 6px;
+    color: {p['text']};
+    font-weight: 500;
+}}
+
+QListWidget#settings_sidebar::item:hover:!selected {{
+    background-color: {p['subtle_bg']};
+}}
+
+QListWidget#settings_sidebar::item:selected {{
+    background-color: {p['primary_tint']};
+    color: {p['selection_fg']};
+    font-weight: 600;
+}}
 """
 
 

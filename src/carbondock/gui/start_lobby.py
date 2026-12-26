@@ -1,4 +1,4 @@
-"""Start Lobby: Stitch-aligned mode card buttons, 2-column launcher, Recent Projects table, async load."""
+"""Start Lobby: Chemistry backdrop, mode icon badges, balanced 2-column launcher, Recent Projects table."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from PySide6.QtCore import QSize, Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QButtonGroup,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -33,6 +33,7 @@ from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingMode, Project
 from carbondock.core.project_io import create_project_dirs, load_project, save_project
+from carbondock.gui.chemistry_backdrop import ChemistryBackdropWidget
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 from carbondock.gui.workers import FunctionWorker
@@ -44,7 +45,7 @@ _MODE_LABELS: dict[str, str] = {
 
 
 class _ModeCardButton(QPushButton):
-    """Clickable mode card button displaying icon, title, audience tag, and description below."""
+    """Clickable mode card button with a crisp framed icon badge, title, tag, and description."""
 
     def __init__(
         self,
@@ -62,18 +63,28 @@ class _ModeCardButton(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 12)
-        lay.setSpacing(6)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 13, 16, 13)
+        lay.setSpacing(14)
+
+        self.icon_box = QFrame(self)
+        self.icon_box.setProperty("mode_icon_box", "inactive")
+        self.icon_box.setFixedSize(38, 38)
+        self.icon_box.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        ib_lay = QHBoxLayout(self.icon_box)
+        ib_lay.setContentsMargins(0, 0, 0, 0)
+        self.icon_lbl = QLabel(self.icon_box)
+        self.icon_lbl.setFixedSize(20, 20)
+        self.icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.icon_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        ib_lay.addWidget(self.icon_lbl)
+        lay.addWidget(self.icon_box, 0, Qt.AlignmentFlag.AlignTop)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(4)
 
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
-        self.icon_lbl = QLabel(self)
-        self.icon_lbl.setFixedSize(18, 18)
-        self.icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        hdr.addWidget(self.icon_lbl)
-
         self.title_lbl = QLabel(title, self)
         self.title_lbl.setProperty("role", "mode_card_title")
         self.title_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -84,13 +95,15 @@ class _ModeCardButton(QPushButton):
         self.tag_lbl.setProperty("pill", "mode_tag")
         self.tag_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         hdr.addWidget(self.tag_lbl)
-        lay.addLayout(hdr)
+        text_col.addLayout(hdr)
 
         self.desc_lbl = QLabel(description, self)
         self.desc_lbl.setProperty("role", "mode_card_desc")
         self.desc_lbl.setWordWrap(True)
         self.desc_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        lay.addWidget(self.desc_lbl)
+        text_col.addWidget(self.desc_lbl)
+
+        lay.addLayout(text_col, 1)
 
         self.toggled.connect(self._refresh_visuals)
         self.apply_theme("light")
@@ -106,16 +119,19 @@ class _ModeCardButton(QPushButton):
         lay = self.layout()
         if lay is not None:
             mh = lay.minimumSize()
-            return QSize(max(240, mh.width()), max(84, mh.height()))
-        return QSize(240, 84)
+            return QSize(max(240, mh.width()), max(82, mh.height()))
+        return QSize(240, 82)
 
     def _refresh_visuals(self) -> None:
         checked = self.isChecked()
+        self.icon_box.setProperty("mode_icon_box", "active" if checked else "inactive")
         self.tag_lbl.setProperty("pill", "mode_tag_active" if checked else "mode_tag")
-        repolish(self.tag_lbl)
         p = get_palette(self._theme)
-        icon_col = p["primary"] if checked else p["muted"]
-        self.icon_lbl.setPixmap(svg_icon(self._icon_name, color=icon_col, size=17, theme=self._theme).pixmap(17, 17))
+        icon_col = p["primary_text"] if checked else p["primary"]
+        pm = svg_icon(self._icon_name, color=icon_col, size=19, theme=self._theme).pixmap(19, 19)
+        self.icon_lbl.setPixmap(pm)
+        repolish(self.icon_box)
+        repolish(self.tag_lbl)
         repolish(self)
 
     def apply_theme(self, theme_name: str) -> None:
@@ -124,7 +140,7 @@ class _ModeCardButton(QPushButton):
 
 
 class StartLobbyWidget(QWidget):
-    """Startup landing page matching the approved Stitch layout (zero inline QSS)."""
+    """Startup landing page with subtle chemistry backdrop and balanced 2-column launcher."""
 
     project_created = Signal(object, str)  # (Project, "basic" | "advanced")
     project_opened = Signal(object, str, str)  # (Project, path_str, "basic" | "advanced")
@@ -140,36 +156,43 @@ class StartLobbyWidget(QWidget):
         self._selected_mode = "advanced" if config.ui.ui_mode == "advanced" else "basic"
         self._recent_paths: list[str] = []
         self._recent_meta_cache: dict[tuple[str, int], dict[str, str]] = {}
-        self._recent_mode_filter = "all"
         self._active_workers: set[FunctionWorker] = set()
         self._cursor_overridden = False
         self._loading = False
         self._thread_pool = QThreadPool.globalInstance()
+        self._cap_icon_labels: list[tuple[QLabel, str]] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Scrollable main workspace body
-        scroll = QScrollArea(self)
+        # Chemistry lattice backdrop wrapping the transparent scrollable body
+        self.backdrop = ChemistryBackdropWidget(self)
+        bd_lay = QVBoxLayout(self.backdrop)
+        bd_lay.setContentsMargins(0, 0, 0, 0)
+        bd_lay.setSpacing(0)
+
+        scroll = QScrollArea(self.backdrop)
+        scroll.setProperty("lobby_scroll", True)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.viewport().setObjectName("scroll_viewport")
+        scroll.viewport().setProperty("lobby_transparent", True)
 
         container = QWidget(scroll)
-        container.setObjectName("scroll_body")
+        container.setProperty("lobby_transparent", True)
         center_row = QHBoxLayout(container)
-        center_row.setContentsMargins(28, 22, 28, 16)
+        center_row.setContentsMargins(32, 24, 32, 20)
         center_row.addStretch(1)
 
         inner = QWidget(container)
-        inner.setMaximumWidth(1160)
+        inner.setProperty("lobby_transparent", True)
+        inner.setMaximumWidth(1340)
         inner.setMinimumWidth(780)
         layout = QVBoxLayout(inner)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(20)
+        layout.setSpacing(18)
 
-        # 1. Top Prominent Section — Interface Mode Card Buttons (title + description below)
+        # 1. Top Prominent Section — Interface Mode Card Buttons
         mode_section = QVBoxLayout()
         mode_section.setSpacing(10)
 
@@ -179,7 +202,7 @@ class StartLobbyWidget(QWidget):
         mode_h1.setProperty("role", "lobby_section_h1")
         mode_hdr.addWidget(mode_h1)
         mode_sub = QLabel(
-            "Two interfaces over one shared local computational engine · Switchable anytime",
+            "Two interchangeable interfaces over one shared local computational engine · Switchable anytime",
             inner,
         )
         mode_sub.setProperty("role", "muted")
@@ -187,7 +210,7 @@ class StartLobbyWidget(QWidget):
         mode_section.addLayout(mode_hdr)
 
         cards_row = QHBoxLayout()
-        cards_row.setSpacing(14)
+        cards_row.setSpacing(16)
 
         self.basic_card = _ModeCardButton(
             "Basic — Autopilot",
@@ -231,11 +254,11 @@ class StartLobbyWidget(QWidget):
         lb_lay.addWidget(self.loading_progress)
         layout.addWidget(self.loading_bar_frame)
 
-        # 2. Middle 5:7 Split — Open or Create Project | Searchable Recent Projects Table
+        # 2. Balanced 5:7 Split filling the main canvas height
         mid_row = QHBoxLayout()
         mid_row.setSpacing(20)
 
-        # Left column (stretch=5): Section heading + Folder Card + Contextual Launch Button
+        # Left column (stretch=5): New/Open Project + Capabilities Strip
         left_col = QVBoxLayout()
         left_col.setSpacing(12)
 
@@ -255,7 +278,7 @@ class StartLobbyWidget(QWidget):
         self.new_card.setObjectName("lobby_new_card")
         self.new_card.setProperty("surface", "card")
         nc_lay = QVBoxLayout(self.new_card)
-        nc_lay.setContentsMargins(16, 14, 16, 14)
+        nc_lay.setContentsMargins(18, 16, 18, 16)
         nc_lay.setSpacing(10)
 
         nc_lay.addWidget(QLabel("Project Name:", self.new_card))
@@ -264,12 +287,9 @@ class StartLobbyWidget(QWidget):
         self.project_name_edit.setPlaceholderText("e.g. egfr_series")
         nc_lay.addWidget(self.project_name_edit)
 
-        ws_hdr = QHBoxLayout()
         ws_lbl = QLabel("Workspace Directory:", self.new_card)
         ws_lbl.setProperty("role", "muted")
-        ws_hdr.addWidget(ws_lbl)
-        ws_hdr.addStretch(1)
-        nc_lay.addLayout(ws_hdr)
+        nc_lay.addWidget(ws_lbl)
 
         loc_row = QHBoxLayout()
         loc_row.setSpacing(6)
@@ -289,12 +309,12 @@ class StartLobbyWidget(QWidget):
         self.create_btn = QPushButton("New Project Folder", self.new_card)
         self.create_btn.setObjectName("lobby_btn_new_project")
         self.create_btn.setProperty("variant", "primary")
-        self.create_btn.setMinimumHeight(34)
+        self.create_btn.setMinimumHeight(36)
         self.create_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.open_btn = QPushButton("Open Existing", self.new_card)
         self.open_btn.setObjectName("lobby_btn_open_project")
-        self.open_btn.setMinimumHeight(34)
+        self.open_btn.setMinimumHeight(36)
         self.open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         btn_row.addWidget(self.create_btn, 1)
@@ -302,18 +322,45 @@ class StartLobbyWidget(QWidget):
         nc_lay.addLayout(btn_row)
         left_col.addWidget(self.new_card)
 
-        self.open_recent_btn = QPushButton(f"Select a recent project to open in {_MODE_LABELS[self._selected_mode]}", inner)
-        self.open_recent_btn.setObjectName("lobby_btn_open_recent")
-        self.open_recent_btn.setProperty("variant", "primary")
-        self.open_recent_btn.setMinimumHeight(38)
-        self.open_recent_btn.setEnabled(False)
-        self.open_recent_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        left_col.addWidget(self.open_recent_btn)
-
+        # Compact 2x2 capability card to give balanced visual rhythm under New/Open
+        info_card = QFrame(inner)
+        info_card.setProperty("lobby_info_card", True)
+        ig = QGridLayout(info_card)
+        ig.setContentsMargins(16, 14, 16, 14)
+        ig.setHorizontalSpacing(14)
+        ig.setVerticalSpacing(12)
+        cap_specs = (
+            ("layers", "Multi-Engine Consensus", "Vina · Smina · GNINA · AD4"),
+            ("shield-check", "5-Layer Pose Audit", "InChIKey · Sterics · MMFF94s"),
+            ("save", "SQLite .cdock Store", "SHA-256 cache & lineage"),
+            ("interactions", "3Dmol.js + PLIP", "Interactive pose & 2D contacts"),
+        )
+        for idx, (icon_name, cap_title, cap_sub) in enumerate(cap_specs):
+            cell_w = QWidget(info_card)
+            cell_w.setProperty("lobby_transparent", True)
+            cl = QHBoxLayout(cell_w)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.setSpacing(9)
+            ic_lbl = QLabel(cell_w)
+            ic_lbl.setFixedSize(20, 20)
+            ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._cap_icon_labels.append((ic_lbl, icon_name))
+            tc = QVBoxLayout()
+            tc.setSpacing(1)
+            tl = QLabel(cap_title, cell_w)
+            tl.setProperty("role", "step_title")
+            sl = QLabel(cap_sub, cell_w)
+            sl.setProperty("role", "step_sub")
+            tc.addWidget(tl)
+            tc.addWidget(sl)
+            cl.addWidget(ic_lbl, 0, Qt.AlignmentFlag.AlignTop)
+            cl.addLayout(tc, 1)
+            ig.addWidget(cell_w, idx // 2, idx % 2)
+        left_col.addWidget(info_card)
         left_col.addStretch(1)
         mid_row.addLayout(left_col, 5)
 
-        # Right column (stretch=7): Searchable & Filterable Recent Projects Table
+        # Right column (stretch=7): Clean 4-column Recent Projects Table + Embedded Open CTA
         self.open_card = QFrame(inner)
         self.open_card.setObjectName("lobby_open_card")
         self.open_card.setProperty("surface", "card")
@@ -322,7 +369,7 @@ class StartLobbyWidget(QWidget):
         oc_lay.setSpacing(0)
 
         rc_hdr = QHBoxLayout()
-        rc_hdr.setContentsMargins(16, 12, 16, 10)
+        rc_hdr.setContentsMargins(18, 14, 18, 12)
         rc_hdr.setSpacing(8)
 
         open_title = QLabel("Recent Projects", self.open_card)
@@ -335,84 +382,72 @@ class StartLobbyWidget(QWidget):
         rc_hdr.addWidget(self.recent_count_lbl)
         rc_hdr.addStretch(1)
 
-        filter_box = QFrame(self.open_card)
-        filter_box.setProperty("filter_group", True)
-        fb_lay = QHBoxLayout(filter_box)
-        fb_lay.setContentsMargins(2, 2, 2, 2)
-        fb_lay.setSpacing(2)
-
-        self._filter_group = QButtonGroup(self)
-        self._filter_group.setExclusive(True)
-        self.filter_all_btn = QPushButton("All", filter_box)
-        self.filter_basic_btn = QPushButton("Basic", filter_box)
-        self.filter_adv_btn = QPushButton("Advanced", filter_box)
-        for key, btn in (
-            ("all", self.filter_all_btn),
-            ("basic", self.filter_basic_btn),
-            ("advanced", self.filter_adv_btn),
-        ):
-            btn.setObjectName(f"lobby_filter_{key}")
-            btn.setProperty("filter_chip", True)
-            btn.setCheckable(True)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._filter_group.addButton(btn)
-            fb_lay.addWidget(btn)
-        self.filter_all_btn.setChecked(True)
-        rc_hdr.addWidget(filter_box)
-
         self.recent_search_edit = QLineEdit(self.open_card)
         self.recent_search_edit.setObjectName("lobby_recent_search")
         self.recent_search_edit.setPlaceholderText("Search project or PDB…")
         self.recent_search_edit.setClearButtonEnabled(True)
-        self.recent_search_edit.setMinimumWidth(160)
-        self.recent_search_edit.setMaximumWidth(210)
+        self.recent_search_edit.setMinimumWidth(190)
+        self.recent_search_edit.setMaximumWidth(250)
         rc_hdr.addWidget(self.recent_search_edit)
         oc_lay.addLayout(rc_hdr)
 
-        self.recent_table = QTableWidget(0, 5, self.open_card)
+        self.recent_table = QTableWidget(0, 4, self.open_card)
         self.recent_table.setObjectName("lobby_recent_table")
-        self.recent_table.setHorizontalHeaderLabels(["Project Name", "Target PDB", "Last Mode", "Ligands", "Date"])
+        self.recent_table.setHorizontalHeaderLabels(["Project Name", "Target PDB", "Ligands", "Date"])
         self.recent_table.verticalHeader().setVisible(False)
         self.recent_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.recent_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.recent_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.recent_table.setShowGrid(False)
         self.recent_table.setAlternatingRowColors(True)
-        self.recent_table.setMinimumHeight(210)
+        self.recent_table.setMinimumHeight(240)
         hh = self.recent_table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         oc_lay.addWidget(self.recent_table, 1)
+
+        self.empty_recent_lbl = QLabel(
+            "No recent projects yet — create a new project folder or open an existing campaign.",
+            self.open_card,
+        )
+        self.empty_recent_lbl.setProperty("role", "muted")
+        self.empty_recent_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_recent_lbl.setWordWrap(True)
+        self.empty_recent_lbl.setContentsMargins(20, 10, 20, 10)
+        oc_lay.addWidget(self.empty_recent_lbl)
 
         card_footer = QFrame(self.open_card)
         card_footer.setProperty("card_footer", True)
         cf_lay = QHBoxLayout(card_footer)
-        cf_lay.setContentsMargins(16, 8, 16, 8)
+        cf_lay.setContentsMargins(16, 10, 16, 10)
         cf_lay.setSpacing(12)
-        self.engines_footer_lbl = QLabel(
-            "Engines: Vina · Smina · GNINA · AD4 · RDKit · PLIP",
+        hint_lbl = QLabel("Local Workspace · Double-click a row to open", card_footer)
+        hint_lbl.setProperty("role", "step_sub")
+        cf_lay.addWidget(hint_lbl, 1)
+
+        self.open_recent_btn = QPushButton(
+            f"Select a recent project to open in {_MODE_LABELS[self._selected_mode]}",
             card_footer,
         )
-        self.engines_footer_lbl.setProperty("role", "muted")
-        cf_lay.addWidget(self.engines_footer_lbl, 1)
-        ws_mode_lbl = QLabel("Local Workspace", card_footer)
-        ws_mode_lbl.setProperty("mono", True)
-        ws_mode_lbl.setProperty("role", "muted")
-        cf_lay.addWidget(ws_mode_lbl)
+        self.open_recent_btn.setObjectName("lobby_btn_open_recent")
+        self.open_recent_btn.setProperty("variant", "primary")
+        self.open_recent_btn.setMinimumHeight(34)
+        self.open_recent_btn.setEnabled(False)
+        self.open_recent_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cf_lay.addWidget(self.open_recent_btn)
         oc_lay.addWidget(card_footer)
 
         mid_row.addWidget(self.open_card, 7)
-        layout.addLayout(mid_row)
-        layout.addStretch(1)
+        layout.addLayout(mid_row, 1)
 
-        center_row.addWidget(inner, 4)
+        center_row.addWidget(inner, 6)
         center_row.addStretch(1)
         scroll.setWidget(container)
-        outer.addWidget(scroll, 1)
+        bd_lay.addWidget(scroll, 1)
+        outer.addWidget(self.backdrop, 1)
 
         # 3. Separate Dismissible Bottom Tutorials Strip
         self.tutorial_footer = QFrame(self)
@@ -473,9 +508,6 @@ class StartLobbyWidget(QWidget):
         self.open_btn.clicked.connect(self._open_project_dialog)
         self.open_recent_btn.clicked.connect(self._open_selected_recent)
         self.recent_search_edit.textChanged.connect(lambda _q: self._refresh_recent_table())
-        self.filter_all_btn.clicked.connect(lambda: self._set_mode_filter("all"))
-        self.filter_basic_btn.clicked.connect(lambda: self._set_mode_filter("basic"))
-        self.filter_adv_btn.clicked.connect(lambda: self._set_mode_filter("advanced"))
         self.recent_table.itemSelectionChanged.connect(self._update_launch_cta)
         self.recent_table.itemDoubleClicked.connect(lambda _item: self._open_selected_recent())
         self.guided_example_btn.clicked.connect(self.guided_example_requested.emit)
@@ -485,6 +517,15 @@ class StartLobbyWidget(QWidget):
         self.set_recent_projects(config.ui.recent_projects)
         self.set_selected_mode(self._selected_mode)
         self.apply_theme(self._theme)
+
+    def _default_projects_dir(self) -> Path:
+        raw = self.location_edit.text().strip() or self._config.project.default_directory or ""
+        target = Path(raw).expanduser() if raw else (Path.home() / "CarbonDock_Projects")
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            return target
+        except OSError:
+            return Path.home()
 
     def selected_mode(self) -> str:
         return self._selected_mode
@@ -505,20 +546,9 @@ class StartLobbyWidget(QWidget):
         self.set_selected_mode(mode)
         self.mode_preference_changed.emit(self._selected_mode)
 
-    def _set_mode_filter(self, filt: str) -> None:
-        self._recent_mode_filter = filt
-        self._refresh_recent_table()
-
     def set_detected_engines(self, names: list[str]) -> None:
-        short_map = {
-            "AutoDock Vina": "Vina",
-            "AutoDock4": "AD4",
-        }
-        compact = [short_map.get(n, n) for n in names]
-        if compact:
-            self.engines_footer_lbl.setText(f"Engines: {' · '.join(compact)}")
-        else:
-            self.engines_footer_lbl.setText("Engines: open Environment / Plugins to install")
+        """Backward-compatible no-op; engines now live in TopHeaderBar's expandable popover."""
+        _ = names
 
     def set_loading(self, busy: bool, message: str = "") -> None:
         """Toggle non-blocking loading banner and disable interactive launcher actions."""
@@ -550,7 +580,7 @@ class StartLobbyWidget(QWidget):
     def _read_recent_meta(self, path: Path) -> dict[str, str]:
         """Read lightweight metadata from a recent project JSON without loading heavy structures."""
         default_name = path.parent.name if path.name == "project.carbondock.json" else path.stem
-        fallback = {"name": default_name, "target": "—", "mode": "—", "ligands": "—", "date": "—"}
+        fallback = {"name": default_name, "target": "—", "ligands": "—", "date": "—"}
         try:
             st = path.stat()
         except OSError:
@@ -572,11 +602,6 @@ class StartLobbyWidget(QWidget):
                     ligs = raw.get("ligands")
                     if isinstance(ligs, list):
                         meta["ligands"] = str(len(ligs))
-                    ui_m = str(raw.get("ui_mode") or "").strip().lower()
-                    if ui_m in ("basic", "advanced"):
-                        meta["mode"] = ui_m.capitalize()
-                    else:
-                        meta["mode"] = "Advanced" if len(raw.get("selected_engines") or []) > 1 else "Basic"
             except Exception:  # noqa: BLE001
                 pass
         self._recent_meta_cache[key] = meta
@@ -596,8 +621,6 @@ class StartLobbyWidget(QWidget):
             hay = f"{meta['name']} {meta['target']} {p}".lower()
             if needle and needle not in hay:
                 continue
-            if self._recent_mode_filter != "all" and meta["mode"].lower() != self._recent_mode_filter:
-                continue
             row = self.recent_table.rowCount()
             self.recent_table.insertRow(row)
 
@@ -608,8 +631,6 @@ class StartLobbyWidget(QWidget):
             tgt_item = QTableWidgetItem(meta["target"])
             tgt_item.setToolTip(meta["target"])
 
-            mode_item = QTableWidgetItem(meta["mode"])
-
             lig_item = QTableWidgetItem(meta["ligands"])
             lig_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
@@ -618,13 +639,13 @@ class StartLobbyWidget(QWidget):
 
             self.recent_table.setItem(row, 0, name_item)
             self.recent_table.setItem(row, 1, tgt_item)
-            self.recent_table.setItem(row, 2, mode_item)
-            self.recent_table.setItem(row, 3, lig_item)
-            self.recent_table.setItem(row, 4, date_item)
-            self.recent_table.setRowHeight(row, 34)
+            self.recent_table.setItem(row, 2, lig_item)
+            self.recent_table.setItem(row, 3, date_item)
+            self.recent_table.setRowHeight(row, 36)
             visible += 1
 
         self.recent_count_lbl.setText(str(visible))
+        self.empty_recent_lbl.setVisible(visible == 0)
         if visible > 0 and self.recent_table.currentRow() < 0:
             self.recent_table.selectRow(0)
         self._update_launch_cta()
@@ -660,8 +681,11 @@ class StartLobbyWidget(QWidget):
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
+        self.backdrop.apply_theme(self._theme)
         self.basic_card.apply_theme(self._theme)
         self.advanced_card.apply_theme(self._theme)
+        for ic_lbl, ic_name in self._cap_icon_labels:
+            ic_lbl.setPixmap(svg_icon(ic_name, color=p["primary"], size=16, theme=self._theme).pixmap(16, 16))
         self.browse_dir_btn.setIcon(svg_icon("folder", color=p["muted"], size=13, theme=self._theme))
         self.create_btn.setIcon(svg_icon("folder-plus", color=p["primary_text"], size=14, theme=self._theme))
         self.open_btn.setIcon(svg_icon("folder", color=p["muted"], size=14, theme=self._theme))
@@ -670,7 +694,7 @@ class StartLobbyWidget(QWidget):
         self.dismiss_tutorial_btn.setIcon(svg_icon("x", color=p["muted"], size=13, theme=self._theme))
 
     def _browse_parent_dir(self) -> None:
-        start = self.location_edit.text().strip() or str(Path.home())
+        start = str(self._default_projects_dir())
         chosen = QFileDialog.getExistingDirectory(self, "Select Project Parent Folder", start)
         if chosen:
             self.location_edit.setText(chosen)
@@ -707,7 +731,7 @@ class StartLobbyWidget(QWidget):
             self.set_loading(False)
 
     def _open_project_dialog(self) -> None:
-        start = self.location_edit.text().strip() or str(Path.home())
+        start = str(self._default_projects_dir())
         chosen, _ = QFileDialog.getOpenFileName(
             self,
             "Open CarbonDock Project",

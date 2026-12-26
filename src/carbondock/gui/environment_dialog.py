@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -31,7 +32,7 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.installer import build_install_plan, install_component
 from carbondock.core.paths import ToolRegistry, check_python_dependencies, has_python_vina
 from carbondock.gui.icons import svg_icon
-from carbondock.gui.theme import get_palette, normalize_theme
+from carbondock.gui.theme import get_palette, normalize_theme, repolish
 from carbondock.gui.workers import FunctionWorker
 
 _OPTIONAL_TOOLS = frozenset({
@@ -151,16 +152,44 @@ class _EnvironmentTab(QWidget):
         self._config = config
         self._tools = tools
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(8)
+
+        # Compact header with readiness summary pills
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
+        hdr_title = QLabel("Environment & Plugins", self)
+        hdr_title.setProperty("role", "page_title")
+        hdr.addWidget(hdr_title)
+        hdr.addStretch(1)
+        self.summary_bins_pill = QLabel("Binaries: —", self)
+        self.summary_bins_pill.setProperty("pill", "neutral")
+        self.summary_py_pill = QLabel("Python: —", self)
+        self.summary_py_pill.setProperty("pill", "neutral")
+        self.summary_plugins_pill = QLabel("Plugins: —", self)
+        self.summary_plugins_pill.setProperty("pill", "neutral")
+        for pill in (self.summary_bins_pill, self.summary_py_pill, self.summary_plugins_pill):
+            hdr.addWidget(pill)
+        layout.addLayout(hdr)
 
         btn_row = QHBoxLayout()
-        self.refresh_btn = QPushButton("Refresh Environment Check", self)
+        self.env_search_edit = QLineEdit(self)
+        self.env_search_edit.setObjectName("env_search_edit")
+        self.env_search_edit.setPlaceholderText("Filter tools or packages…")
+        self.env_search_edit.setClearButtonEnabled(True)
+        self.env_search_edit.setMinimumWidth(190)
+        self.env_search_edit.setMaximumWidth(250)
+        self.refresh_btn = QPushButton("Refresh", self)
         self.refresh_btn.setObjectName("env_btn_refresh")
-        self.scan_btn = QPushButton("Scan Folder for Tools...", self)
+        self.refresh_btn.setToolTip("Refresh environment check")
+        self.scan_btn = QPushButton("Scan Folder…", self)
         self.scan_btn.setObjectName("env_btn_scan")
-        self.copy_cit_btn = QPushButton("Copy Selected Citation", self)
+        self.scan_btn.setToolTip("Scan a folder for docking and chemistry binaries")
+        self.copy_cit_btn = QPushButton("Copy Citation", self)
         self.copy_cit_btn.setObjectName("env_btn_copy_citation")
-        self.export_cit_btn = QPushButton("Export Available Citations...", self)
+        self.export_cit_btn = QPushButton("Export Citations…", self)
         self.export_cit_btn.setObjectName("env_btn_export_citations")
+        btn_row.addWidget(self.env_search_edit)
         btn_row.addWidget(self.refresh_btn)
         btn_row.addWidget(self.scan_btn)
         btn_row.addStretch(1)
@@ -182,6 +211,7 @@ class _EnvironmentTab(QWidget):
         layout.addLayout(btn_row)
         layout.addWidget(self.env_tabs, 1)
 
+        self.env_search_edit.textChanged.connect(self._apply_search_filter)
         self.refresh_btn.clicked.connect(self.refresh)
         self.scan_btn.clicked.connect(self._scan_folder)
         self.copy_cit_btn.clicked.connect(self._copy_selected_citation)
@@ -204,7 +234,16 @@ class _EnvironmentTab(QWidget):
         tbl.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         tbl.setAlternatingRowColors(True)
         tbl.verticalHeader().setVisible(False)
+        tbl.verticalHeader().setDefaultSectionSize(34)
         return tbl
+
+    def _apply_search_filter(self) -> None:
+        needle = self.env_search_edit.text().strip().lower()
+        for tbl in (self.conda_table, self.pip_table, self.plugins_table):
+            for r in range(tbl.rowCount()):
+                parts = [it.text() for c in (0, 1, 2) if (it := tbl.item(r, c)) is not None]
+                row_text = " ".join(parts).lower()
+                tbl.setRowHidden(r, bool(needle and needle not in row_text))
 
     def _set_button_icons(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
@@ -515,4 +554,16 @@ class _EnvironmentTab(QWidget):
         self._populate_table(self.conda_table, conda_rows, seen_cit_keys)
         self._populate_table(self.pip_table, pip_rows, seen_cit_keys)
         self._populate_table(self.plugins_table, plugin_rows, seen_cit_keys)
+        c_ok = sum(1 for r in conda_rows if r[4])
+        p_ok = sum(1 for r in pip_rows if r[4])
+        pl_ok = sum(1 for r in plugin_rows if r[4])
+        self.summary_bins_pill.setText(f"Binaries: {c_ok}/{len(conda_rows)}")
+        self.summary_bins_pill.setProperty("pill", "ok" if c_ok else "warn")
+        self.summary_py_pill.setText(f"Python: {p_ok}/{len(pip_rows)}")
+        self.summary_py_pill.setProperty("pill", "ok" if p_ok == len(pip_rows) else "warn")
+        self.summary_plugins_pill.setText(f"Plugins: {pl_ok}/{len(plugin_rows)}")
+        self.summary_plugins_pill.setProperty("pill", "info" if pl_ok else "neutral")
+        for pill in (self.summary_bins_pill, self.summary_py_pill, self.summary_plugins_pill):
+            repolish(pill)
+        self._apply_search_filter()
         self.tools_updated.emit()

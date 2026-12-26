@@ -77,9 +77,9 @@ from carbondock.gui.environment_dialog import (
     _EnvironmentTab,
     _InstallProgressDialog,
 )
-from carbondock.gui.results_tab import ResultsTab
+from carbondock.gui.results_panel import ResultsTab
 from carbondock.gui.selection_store import SelectionStore
-from carbondock.gui.settings_tab import SettingsTab
+from carbondock.gui.settings_panel import SettingsTab
 from carbondock.gui.start_lobby import StartLobbyWidget
 from carbondock.gui.stepper_rail import STEP_DEFINITIONS, StepperRail
 from carbondock.gui.steps import (
@@ -242,11 +242,9 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(central)
 
-        # Reusable Global Settings & Environment widgets (shown in clean dialogs)
-        self.settings_tab = SettingsTab(self.config, self)
-        self.settings_tab.hide()
-        self.env_tab = _EnvironmentTab(self.config, self.tools, self)
-        self.env_tab.hide()
+        # Lazy-initialized secondary dialogs (created on first open to keep startup fast)
+        self._settings_tab: SettingsTab | None = None
+        self._env_tab: _EnvironmentTab | None = None
 
         self._wire_signals()
         self._apply_ui_theme(self.config.ui.theme)
@@ -254,6 +252,26 @@ class MainWindow(QMainWindow):
         self.show_start_lobby()
         self._update_header_badges()
         self._update_step_statuses()
+
+    @property
+    def settings_tab(self) -> SettingsTab:
+        if self._settings_tab is None:
+            self._settings_tab = SettingsTab(self.config, self)
+            self._settings_tab.hide()
+            self._settings_tab.config_changed.connect(self._on_config_changed)
+        return self._settings_tab
+
+    @property
+    def env_tab(self) -> _EnvironmentTab:
+        if self._env_tab is None:
+            self._env_tab = _EnvironmentTab(self.config, self.tools, self)
+            self._env_tab.hide()
+            self._env_tab.tools_updated.connect(lambda: self.step2_engines.refresh_availability(self.tools))
+            self._env_tab.apply_theme_icons(normalize_theme(self.config.ui.theme))
+        return self._env_tab
+
+    def _install_component_interactive(self, component: str) -> None:
+        self.env_tab.install_component_interactive(component)
 
     def _wire_signals(self) -> None:
         # Top Header Bar
@@ -310,7 +328,7 @@ class MainWindow(QMainWindow):
         # Step 3
         self.step3_receptor.receptor_updated.connect(self._on_receptor_updated)
         self.step3_receptor.reference_ligand_set.connect(self._on_reference_ligand_set)
-        self.step3_receptor.install_component_requested.connect(self.env_tab.install_component_interactive)
+        self.step3_receptor.install_component_requested.connect(self._install_component_interactive)
         self.step3_receptor.config_default_saved.connect(self._on_config_changed)
         self.step3_receptor.log_message.connect(self.activity_log.append_log)
 
@@ -329,7 +347,7 @@ class MainWindow(QMainWindow):
         # Step 6
         self.step6_pocket.boxes_ready.connect(self._on_boxes_ready)
         self.step6_pocket.preview_box_requested.connect(self._preview_box_in_pymol)
-        self.step6_pocket.install_component_requested.connect(self.env_tab.install_component_interactive)
+        self.step6_pocket.install_component_requested.connect(self._install_component_interactive)
         self.step6_pocket.config_default_saved.connect(self._on_config_changed)
         self.step6_pocket.log_message.connect(self.activity_log.append_log)
 
@@ -349,13 +367,9 @@ class MainWindow(QMainWindow):
         self.results_tab.compute_redock_rmsd_requested.connect(self._compute_redock_rmsd)
         self.results_tab.open_pymol_redock_requested.connect(self._open_pymol_redock)
         self.results_tab.new_docking_requested.connect(self._reset_for_new_docking)
-        self.results_tab.install_component_requested.connect(self.env_tab.install_component_interactive)
+        self.results_tab.install_component_requested.connect(self._install_component_interactive)
         self.results_tab.config_default_saved.connect(self._on_config_changed)
         self.results_tab.log_message.connect(self.activity_log.append_log)
-
-        # Global config & env
-        self.settings_tab.config_changed.connect(self._on_config_changed)
-        self.env_tab.tools_updated.connect(lambda: self.step2_engines.refresh_availability(self.tools))
 
         # Worker signals
         self._batch_progress.connect(self._on_docking_progress)
@@ -514,7 +528,8 @@ class MainWindow(QMainWindow):
         next_theme = "light" if normalize_theme(self.config.ui.theme) == "dark" else "dark"
         self.config.ui.theme = next_theme
         self.config.save()
-        self.settings_tab.apply_config(self.config)
+        if self._settings_tab is not None:
+            self._settings_tab.apply_config(self.config)
         self._apply_ui_theme(next_theme)
 
     def _apply_ui_theme(self, theme_name: str) -> None:
@@ -532,7 +547,8 @@ class MainWindow(QMainWindow):
         self.step6_pocket.apply_theme(resolved)
         self.step7_run.apply_theme(resolved)
         self.results_tab.apply_theme(resolved)
-        self.env_tab.apply_theme_icons(resolved)
+        if self._env_tab is not None:
+            self._env_tab.apply_theme_icons(resolved)
 
     def _update_header_badges(self) -> None:
         self.top_header.set_project_info(self.project.name if self.project else None)
@@ -997,7 +1013,8 @@ class MainWindow(QMainWindow):
 
     def _on_config_changed(self, cfg: CarbonDockConfig) -> None:
         self.config = cfg
-        self.env_tab._config = cfg
+        if self._env_tab is not None:
+            self._env_tab._config = cfg
         self.step1_project.apply_config(cfg)
         self.step2_engines.apply_config(cfg)
         self.step3_receptor.apply_config(cfg)

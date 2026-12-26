@@ -1,6 +1,6 @@
 """PLIP interaction profiling, RMSD validation, analytics, and PyMOL visualization."""
 
-from carbondock.analysis.analytics import compute_residue_frequencies, export_ifp_heatmap_svg
+from carbondock.analysis.ifp_heatmap import compute_residue_frequencies, export_ifp_heatmap_svg
 from carbondock.analysis.complex_builder import build_complex_pdb
 from carbondock.analysis.plip_export import (
     build_interaction_fingerprint,

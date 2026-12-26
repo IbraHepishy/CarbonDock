@@ -141,7 +141,7 @@ class ReceptorStepWidget(QWidget):
         hb_lay = QHBoxLayout(self.health_banner)
         hb_lay.setContentsMargins(12, 8, 12, 8)
         self.health_icon_lbl = QLabel("✓", self.health_banner)
-        self.health_icon_lbl.setStyleSheet("font-weight: 800; font-size: 11pt;")
+        self.health_icon_lbl.setProperty("role", "health_icon")
         self.health_text_lbl = QLabel("Load a Target receptor to inspect chains, cofactors, metals, waters, and structural health.", self.health_banner)
         self.health_text_lbl.setWordWrap(True)
         self.repair_btn = QPushButton("Repair Missing Atoms (PDBFixer)...", self.health_banner)

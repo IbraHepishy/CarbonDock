@@ -31,5 +31,5 @@ Heavy ML, GPU, or QM packages stay optional—never mandatory in `pyproject.toml
 
 ## Verification
 ```bash
-QT_QPA_PLATFORM=offscreen pytest tests/test_paths.py tests/test_citations.py tests/test_tool_discovery_and_vina_api.py -v
+QT_QPA_PLATFORM=offscreen pytest tests/test_config_paths_installer.py tests/test_models_storage_cache.py -v
 ```

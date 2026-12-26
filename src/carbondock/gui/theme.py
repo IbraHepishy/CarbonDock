@@ -1020,6 +1020,32 @@ QLabel[role="kpi_value"] {{
     color: {p['text']};
 }}
 
+QCheckBox[role="engine_title"] {{
+    font-size: 10.5pt;
+    font-weight: 700;
+}}
+
+QLabel[role="health_icon"] {{
+    font-weight: 800;
+    font-size: 11pt;
+}}
+
+QLabel[role="kpi_label"] {{
+    font-size: 8.2pt;
+    font-weight: 600;
+    color: {p['muted']};
+}}
+
+QLabel[status="ok"] {{
+    color: {p['success']};
+    font-weight: 600;
+}}
+
+QLabel[status="err"] {{
+    color: {p['danger']};
+    font-weight: 600;
+}}
+
 /* Pass 3 Precision Instrument Semantic Surfaces & Controls */
 QFrame[surface="card"] {{
     background-color: {p['surface_bg']};
@@ -1099,20 +1125,27 @@ def repolish(widget: QWidget) -> None:
     widget.update()
 
 
-def apply_theme(target: QApplication | QWidget, theme_name: str | None) -> str:
+def apply_theme(target: QApplication | QWidget, theme_name: str | None, *, force: bool = False) -> str:
     """Apply CarbonDock QPalette and QSS stylesheet to the QApplication (or target widget)."""
     resolved = normalize_theme(theme_name)
     register_bundled_fonts()
+    app = QApplication.instance()
+    active_target = target if isinstance(target, QApplication) else app
+    if (
+        not force
+        and active_target is not None
+        and active_target.property("_carbondock_theme") == resolved
+        and bool(active_target.styleSheet())
+    ):
+        return resolved
     pal = build_qpalette(resolved)
     qss = build_stylesheet(resolved)
-    app = QApplication.instance()
-    if isinstance(target, QApplication):
-        target.setPalette(pal)
-        target.setStyleSheet(qss)
-    elif app is not None:
-        app.setPalette(pal)
-        app.setStyleSheet(qss)
+    if active_target is not None:
+        active_target.setPalette(pal)
+        active_target.setStyleSheet(qss)
+        active_target.setProperty("_carbondock_theme", resolved)
     else:
         target.setPalette(pal)
         target.setStyleSheet(qss)
+        target.setProperty("_carbondock_theme", resolved)
     return resolved

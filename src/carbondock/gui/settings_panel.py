@@ -45,7 +45,7 @@ class SettingsTab(QWidget):
 
     def __init__(self, config: CarbonDockConfig | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("settings_tab")
+        self.setObjectName("settings_panel")
         self._config = config or CarbonDockConfig.load()
 
         outer = QVBoxLayout(self)
@@ -562,3 +562,7 @@ class SettingsTab(QWidget):
         cfg.tool_paths = dict(self._config.tool_paths)
         self.apply_config(cfg)
         self.config_changed.emit(cfg)
+
+
+SettingsPanel = SettingsTab
+__all__ = ["SettingsPanel", "SettingsTab"]

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from carbondock.analysis.analytics import export_ifp_heatmap_svg
+from carbondock.analysis.ifp_heatmap import export_ifp_heatmap_svg
 from carbondock.analysis.html_report import export_html_report
 from carbondock.analysis.plip_export import series_export_prefix
 from carbondock.analysis.plip_service import _has_xlsxwriter

@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from carbondock.analysis.analytics import compute_residue_frequencies
+from carbondock.analysis.ifp_heatmap import compute_residue_frequencies
 from carbondock.analysis.consensus import compute_consensus_ranking, compute_efficiency_indices
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.core.models import DockingProgram, LigandStatus, Project, rank_ligands

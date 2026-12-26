@@ -7,8 +7,8 @@
 ## Key Features
 
 1. **Start Lobby & Dual-UI Workbench (Basic Autopilot + Advanced 8-Step)**
-   - Launches into a clean **Start Lobby** to create/open a project folder and pick **Basic — Autopilot** (3-screen bench-chemist workflow with `Quick Screen`, `Balanced`, and Redock-Gate-locked `Protocol-Validated` presets, auditable plan preview, and toggleable `3Dmol.js` view) or **Advanced — 8-Step Workbench** (collapsible left stepper rail, per-step settings, consensus controls, and always-visible offline `3Dmol.js` viewer).
-   - Persistent **`Basic | Advanced`** switcher and **Lobby** button in the slim top header bar keep one live project, engine, `PARAMETER_REGISTRY`, and `ResultsTab` synchronized across both modes.
+   - Launches into a clean **Start Lobby** to create/open a project folder and pick **Basic — Autopilot** (3-screen bench-chemist workflow with `Quick Screen`, `Balanced`, and Redock-Gate-locked `Protocol-Validated` presets, auditable plan preview, and toggleable `3Dmol.js` view) or **Advanced — 8-Step Workbench** (collapsible left stepper rail, per-step settings, consensus controls, and always-visible `3Dmol.js` viewer).
+   - Persistent **`Basic | Advanced`** switcher and **Lobby** button in the slim top header bar keep one live project, engine, `PARAMETER_REGISTRY`, and `ResultsPanel` synchronized across both modes.
    - Default binding pocket is centered automatically on the **co-crystallized ligand** (resolving readable chemical names from local PDB `HETNAM`/`HETSYN` and optional background RCSB CCD REST lookup when online), falling back to **Auto-Pocket** (`pyKVFinder` + `fpocket` consensus / built-in) on apo structures.
    - Minimized 32 px bottom activity log bar with expandable drawer, Light/Dark themes, 7-category **Global Default Settings** (`config.json`), and 3-tab **Environment Manager** (`Conda / Binaries`, `Python (pip)`, `Plugins`).
 
@@ -36,7 +36,7 @@
 6. **Native In-Process PLIP, SAR Charts & Organized Exports**
    - Single-pose and **Batch PLIP (Top N Poses)** with race-free complex assembly, **SAR Charts & Analytics** (pure-Python SVG), and an **Export Options Dialog** offering:
      - **4-sheet formatted `.xlsx` workbook** (`Docking Results`, `Ligand Properties`, `Interaction Fingerprint`, `Detailed Interactions`) with frozen headers, auto-fitted widths, and `Yes`/`No` booleans
-     - **Interactive offline HTML report** (`.html`)
+     - **Interactive standalone HTML report** (`.html`)
      - **SVG IFP heatmap** (`.svg`)
      - **Paper-only citations** (`.txt`)
      - **Plain-text CSV tables** (`.csv`, optional/unchecked by default for R, Python, DataWarrior, KNIME)
@@ -112,10 +112,11 @@ See **[Doc/GUI_GUIDE.md](Doc/GUI_GUIDE.md)** and **[Doc/CLI_GUIDE.md](Doc/CLI_GU
 ## Repository Structure
 ```text
 ├── src/carbondock/       # Cross-platform CarbonDock source package
-├── tests/                # pytest unit, integration, and offscreen GUI suite
+├── tests/                # 16 domain pytest modules (unit, integration, and offscreen GUI)
 ├── benchmarks/           # Gate 1.5 redocking & Pose Audit benchmark runner
 ├── packaging/            # Conda constructor recipe & optional PyInstaller helper
 ├── .github/workflows/    # Cross-platform CI & native installer release workflows
+├── docs/                 # DESIGN.md, ADRs & Antigravity multi-agent setup guide
 ├── Doc/                  # GUI guide, CLI guide, manual, tutorials & sample data
 ├── environment.yml       # Cross-platform Conda environment (Win/Linux/macOS)
 ├── environment-linux-macos.yml

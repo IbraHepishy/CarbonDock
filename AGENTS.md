@@ -18,17 +18,18 @@ src/carbondock/
   chemistry/  pose_reconstruct, ligand_ingest, ligand_prep, receptor_prep,
               structure, structure_io, pdb_fetch, pocket_backends, pockets,
               binding_site, filters
-  engines/    base, vina_engine, smina_engine, ad4_engine, zinc_pseudo, result_parser
+  engines/    base, vina_engine, smina_engine, gnina_engine, ad4_engine, zinc_pseudo, result_parser
   analysis/   pose_audit, evidence, consensus, rmsd, complex_builder, plip_service,
-              prolif_service, plip_export, plip_models, analytics, sar_charts,
+              prolif_service, plip_export, plip_models, ifp_heatmap, sar_charts,
               html_report, pymol_bridge
   gui/        main_window, start_lobby, basic_autopilot, top_header, stepper_rail,
-              steps/step1..7*.py, results_tab, viewer_3d, evidence_panel, sar_panel,
-              mol_preview, settings_tab, step_settings, activity_log, about_dialog,
-              environment_dialog, theme, workers, icons
-  data/       3Dmol-min.js (BSD-3-Clause), AD4Zn.dat, icons & SVG assets
+              steps/step1..7*.py + medchem_filter_dialog, results_panel, viewer_3d,
+              evidence_panel, sar_panel, molecule_2d_preview, settings_panel,
+              step_settings, activity_log, about_dialog, environment_dialog,
+              selection_store, theme, workers, icons
+  data/       3Dmol-min.js (BSD-3-Clause), AD4Zn.dat, fonts/ (IBM Plex), icons & SVG assets
   cli.py      Headless CLI entry point (carbondock-cli)
-tests/        25 pytest modules (144+ passing tests; offscreen Qt compatible)
+tests/        16 domain pytest modules (150 passing tests; offscreen Qt compatible)
 benchmarks/   run_redock_benchmark.py (separate from unit tests)
 Doc/          User guides (GUI_GUIDE.md, CLI_GUIDE.md), tutorials, LICENCES/
 docs/         DESIGN.md, ADRs (docs/adr/), and Antigravity setup (docs/antigravity-setup.md)

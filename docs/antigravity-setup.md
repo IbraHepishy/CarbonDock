@@ -98,18 +98,20 @@ After enabling `mempalace`, ingest the summary below under wing **`carbondock`**
 
 ROOM: architecture-decisions
 - Product Identity: CarbonDock — Local-First, GPLv3 Medicinal Chemistry Docking & Analysis Workbench (do NOT use the phrase "Pre-MD").
-- Live Release: v1.1.0 (tag v1.1.0, installers built for Linux x86_64 .sh, Windows x86_64 .exe, macOS ARM64 .pkg on macos-15).
+- Live Release: v1.2.0 (tag v1.2.0, installers built for Linux x86_64 .sh, Windows x86_64 .exe, macOS ARM64 .pkg on macos-15).
 - Completed Phases:
   * Phase 0 (commit b5c2a64): Bond-order-preserving pose reconstruction (chemistry/pose_reconstruct.py + CONECT in complex_builder.py), 8-level identity model, typed score separation, High Pose Agreement relabeling, dead legacy GUI files removed, pytest migration (994d821).
   * Phase 1A (commit 50de3b5): Core reliability — project_db.py (<project>.cdock SQLite 3), cache.py (SHA-256 DockingCache), repro.py (.carbondock.zip bundles), Gemmi mmCIF + AlphaFold v6, consensus pockets (pyKVFinder + fpocket ONLY; P2Rank standalone), Dimorphite-DL, Environment Conda/pip/Plugins tabs.
   * Phase 1B (commit eacb383): 5-layer Pose Audit (pose_audit.py, refreshed prepared InChIKey + heavy-atom-tethered MMFF94s strain baseline), optional spyrmsd, opt-in PDBFixer, pocket-proximity health warnings, 4-sheet XLSX export.
-  * Phase 2A (commit cc2c1e8): Declarative PARAMETER_REGISTRY (core/params.py), Autopilot Decision Engine (core/autopilot.py: quick_screen, balanced, Redock-Gate-locked protocol_validated), optional ProLIF (analysis/prolif_service.py), 6-Dimension Compound Evidence Profile (analysis/evidence.py, gui/evidence_panel.py), offline bundled 3Dmol.js v3.0.0 (data/3Dmol-min.js, gui/viewer_3d.py), qt6-webengine bundled in Conda/constructor specs, Change_History.md removed.
-- Test Status: 124 pytest tests passing (QT_QPA_PLATFORM=offscreen). 3-OS CI pinned to ubuntu-latest, windows-latest, macos-15.
+  * Phase 2A (commit cc2c1e8): Declarative PARAMETER_REGISTRY (core/params.py), Autopilot Decision Engine (core/autopilot.py: quick_screen, balanced, Redock-Gate-locked protocol_validated), optional ProLIF (analysis/prolif_service.py), 6-Dimension Compound Evidence Profile (analysis/evidence.py, gui/evidence_panel.py), bundled 3Dmol.js v3.0.0 (data/3Dmol-min.js, gui/viewer_3d.py), qt6-webengine bundled in Conda/constructor specs, Change_History.md removed.
+  * Phase 2B & Unified Pipeline (v1.2.0, commits up to 36ab311): Start Lobby + Basic 3-screen Autopilot GUI, single core/pipeline.py driving GUI/CLI/benchmarks, StructureInfo.from_cache(), 5 SQLite indexes, macOS/Windows CI fixes.
+  * Pass 3A Foundation & Domain Refactor (commit be6735c + current refactor): docs/DESIGN.md Pine-Emerald tokens, bundled IBM Plex Sans/Mono fonts, core/logging_setup.py, ThemedIconEngine, SelectionStore, lazy MainWindow dialogs, zero inline QSS in gui/steps/, expressive module names (ifp_heatmap.py, gnina_engine.py, results_panel.py, molecule_2d_preview.py, settings_panel.py, medchem_filter_dialog.py), and 16 domain pytest modules.
+- Test Status: 150 pytest tests passing across 16 domain modules (QT_QPA_PLATFORM=offscreen). 3-OS CI pinned to ubuntu-latest, windows-latest, macos-15.
 - Upcoming Roadmap (require user plan approval before implementing each new phase):
-  * Phase 2B: Start Lobby (pick New/Open folder + Basic vs Advanced mode) + Basic 3-screen Autopilot GUI + toggleable 3Dmol.js viewer in Autopilot.
-  * Phase 3: Offline ADMET plugin (admet-ai isolated IPC + applicability domain + alerts).
-  * Phase 4: Experimental SAR/QSAR (R-group decomposition, MMPs, activity cliffs, Pareto MPO, scaffold-split QSAR).
-  * Phase 5: Benchmarks (run_redock_benchmark.py) & v2.0.0 publication package.
+  * Pass 3B–3E: Lobby/Header/Stepper/Multi-App Activity Log, RightMolecularInspector (3D+2D), Basic polish & 3-page Results Analysis, objectName audit & Light/Dark screenshots.
+  * Offline ADMET plugin (admet-ai isolated IPC + applicability domain + alerts).
+  * Experimental SAR/QSAR (R-group decomposition, MMPs, activity cliffs, Pareto MPO, scaffold-split QSAR).
+  * Publication benchmarks (run_redock_benchmark.py) & v2.0.0 release package.
 
 ROOM: chemistry-integrity
 - PDBQT drops bond orders/H; always map docked coordinates back onto prepared RDKit SDF (pose_reconstruct.py) and emit CONECT records (complex_builder.py).

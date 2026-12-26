@@ -1,3 +1,5 @@
+"""Tests for pocket detection backends (builtin, pyKVFinder, fpocket, P2Rank) and consensus merging."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -8,7 +10,6 @@ import tempfile
 import types
 import unittest
 from unittest.mock import patch
-
 from carbondock.chemistry.binding_site import compute_series_box
 from carbondock.chemistry.pockets import (
     PocketInfo,
@@ -21,9 +22,30 @@ from carbondock.chemistry.pockets import (
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.cli import main as cli_main
 from carbondock.core.models import BoxMode, DockingBox, LigandDescriptors, LigandItem
+import contextlib
+import io
+import json
+import logging
+import os
+import urllib.error
+from carbondock.chemistry.pdb_fetch import (
+    fetch_alphafold_from_ebi,
+    is_uniprot_id,
+    normalize_uniprot_id,
+)
+from carbondock.chemistry.pockets import (
+    PocketInfo,
+    detect_and_rank_pockets,
+    detect_pockets_consensus,
+    merge_consensus_pockets,
+    parse_p2rank_output,
+)
+from carbondock.core.citations import get_citation
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.installer import build_install_plan, install_component
+from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
 
 def _write_hollow_sphere_pdb(path: Path) -> None:
     """Create a synthetic spherical protein shell around (0, 0, 0) with a central cavity."""
@@ -49,7 +71,6 @@ def _write_hollow_sphere_pdb(path: Path) -> None:
             res_seq += 1
     lines.append("END\n")
     path.write_text("".join(lines), encoding="utf-8")
-
 
 class PocketDetectionTests(unittest.TestCase):
     def test_builtin_pocket_detector_finds_central_cavity(self) -> None:
@@ -232,6 +253,162 @@ class PocketDetectionTests(unittest.TestCase):
             self.assertGreaterEqual(len(fallback), 1)
             self.assertIn(fallback[0].backend, {"fpocket", "builtin"})
 
+    def test_consensus_pockets_only_uses_pykvfinder_and_fpocket(self) -> None:
+        kv1 = PocketInfo(
+            pocket_id="KAA",
+            rank=1,
+            backend="pyKVFinder",
+            center=(10.0, 10.0, 10.0),
+            dimensions=(12.0, 10.0, 10.0),
+            volume=450.0,
+            area=320.0,
+            avg_depth=9.2,
+            max_depth=14.1,
+            hydropathy=0.35,
+            residues=["A:ASP:112", "A:HIS:204", "A:PHE:210"],
+        )
+        kv_only = PocketInfo(
+            pocket_id="KAB",
+            rank=2,
+            backend="pyKVFinder",
+            center=(40.0, 40.0, 40.0),
+            dimensions=(8.0, 8.0, 8.0),
+            volume=180.0,
+            residues=["A:LEU:300"],
+        )
+        fp1 = PocketInfo(
+            pocket_id="pocket1",
+            rank=1,
+            backend="fpocket",
+            center=(11.5, 9.8, 10.4),
+            dimensions=(13.0, 11.0, 9.0),
+            volume=510.0,
+            druggability_score=0.84,
+            residues=["A:ASP:112", "A:TYR:215"],
+        )
+        fp_only = PocketInfo(
+            pocket_id="pocket2",
+            rank=2,
+            backend="fpocket",
+            center=(-25.0, 5.0, 0.0),
+            dimensions=(10.0, 10.0, 10.0),
+            volume=260.0,
+            druggability_score=0.61,
+            residues=["A:VAL:50"],
+        )
+
+        merged = merge_consensus_pockets([kv1, kv_only], [fp1, fp_only])
+        self.assertEqual(len(merged), 3)
+        top = merged[0]
+        # Agreed 2/2 pocket ranked first, taking best of both detectors
+        self.assertEqual(top.agreement_count, 2)
+        self.assertEqual(top.agreement_total, 2)
+        self.assertEqual(top.backend, "consensus (pyKVFinder+fpocket)")
+        self.assertAlmostEqual(top.volume, 450.0)
+        self.assertAlmostEqual(top.avg_depth, 9.2)
+        self.assertAlmostEqual(top.druggability_score, 0.84)
+        self.assertEqual(set(top.residues), {"A:ASP:112", "A:HIS:204", "A:PHE:210", "A:TYR:215"})
+        self.assertEqual(merged[1].agreement_count, 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb = Path(tmp) / "fake.pdb"
+            pdb.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C  \nEND\n", encoding="utf-8")
+            with patch("carbondock.chemistry.pockets.has_pykvfinder", return_value=True), \
+                 patch("carbondock.chemistry.pockets.detect_pockets_pykvfinder", return_value=[kv1]), \
+                 patch("carbondock.chemistry.pockets.detect_pockets_fpocket", return_value=[fp1]), \
+                 patch("carbondock.chemistry.pockets.detect_pockets_p2rank", side_effect=AssertionError("P2Rank must NOT run in consensus")), \
+                 patch.object(ToolRegistry, "find_executable", return_value=Path("/usr/bin/fpocket")):
+                res = detect_pockets_consensus(pdb)
+                self.assertEqual(res[0].agreement_count, 2)
+                self.assertEqual(res[0].source_backends, ["pyKVFinder", "fpocket"])
+
+    def test_p2rank_parser_and_standalone_backend(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdb = root / "rec.pdb"
+            pdb.write_text(
+                "ATOM      1  CA  ASP A 112       1.000   2.000   3.000  1.00 20.00           C  \n"
+                "ATOM      2  CA  HIS A 204       3.000   4.000   5.000  1.00 20.00           C  \nEND\n",
+                encoding="utf-8",
+            )
+            pred_csv = root / "rec.pdb_predictions.csv"
+            pred_csv.write_text(
+                "name, rank, score, probability, sas_points, surf_atoms, center_x, center_y, center_z, residue_ids\n"
+                "pocket1, 1, 14.2, 0.87, 92, 34, 2.0, 3.0, 4.0, A_112 A_204\n",
+                encoding="utf-8",
+            )
+            pockets = parse_p2rank_output(pred_csv, pdb_path=pdb)
+            self.assertEqual(len(pockets), 1)
+            self.assertEqual(pockets[0].backend, "p2rank")
+            self.assertAlmostEqual(pockets[0].druggability_score, 0.87)
+            self.assertEqual(pockets[0].residues, ["A:ASP:112", "A:HIS:204"])
+
+            with patch("carbondock.chemistry.pockets.detect_pockets_p2rank", return_value=pockets):
+                ranked = detect_and_rank_pockets(pdb, backend="p2rank")
+            self.assertEqual(ranked[0].backend, "p2rank")
+
+    def test_pykvfinder_heavy_atom_strip_and_noise_filter(self) -> None:
+        from carbondock.chemistry.pockets import (
+            _PyKVFinderDictNoiseFilter,
+            _write_heavy_atom_pdb_for_pykvfinder,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            in_pdb = root / "with_h.pdb"
+            in_pdb.write_text(
+                "ATOM      1  N   GLY A   1       0.000   0.000   0.000  1.00 20.00           N  \n"
+                "ATOM      2  H2  GLY A   1       0.500   0.000   0.000  1.00 20.00           H  \n"
+                "ATOM      3  H3  GLY A   1       0.000   0.500   0.000  1.00 20.00           H  \n"
+                "ATOM      4  CA  GLY A   1       1.400   0.000   0.000  1.00 20.00           C  \n"
+                "ATOM      5  OXT PRO A  10       3.000   0.000   0.000  1.00 20.00           O  \n"
+                "END\n",
+                encoding="utf-8",
+            )
+            out_pdb = root / "heavy.pdb"
+            _write_heavy_atom_pdb_for_pykvfinder(in_pdb, out_pdb)
+            text = out_pdb.read_text(encoding="utf-8")
+            self.assertIn(" CA ", text)
+            self.assertNotIn(" H2 ", text)
+            self.assertNotIn(" H3 ", text)
+            self.assertNotIn("OXT", text)
+
+        flt = _PyKVFinderDictNoiseFilter()
+        rec_spam = logging.LogRecord("root", logging.WARNING, "", 0, "Atom H2 of residue GLY not found in dictionary.", (), None)
+        rec_gen = logging.LogRecord("root", logging.WARNING, "", 0, "Using generic atom H radius: 0.91 Å.", (), None)
+        rec_real = logging.LogRecord("root", logging.WARNING, "", 0, "Important pocket warning", (), None)
+        self.assertFalse(flt.filter(rec_spam))
+        self.assertFalse(flt.filter(rec_gen))
+        self.assertTrue(flt.filter(rec_real))
+
+    def test_auto_pocket_uses_consensus_when_both_available(self) -> None:
+        pk = PocketInfo(
+            pocket_id="KAA+pocket1",
+            rank=1,
+            backend="consensus (pyKVFinder+fpocket)",
+            center=(1.0, 2.0, 3.0),
+            dimensions=(10.0, 10.0, 10.0),
+            volume=400.0,
+            agreement_count=2,
+            agreement_total=2,
+            source_backends=["pyKVFinder", "fpocket"],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb = Path(tmp) / "p.pdb"
+            pdb.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C  \nEND\n", encoding="utf-8")
+            with patch("carbondock.chemistry.pockets.has_pykvfinder", return_value=True), \
+                 patch.object(ToolRegistry, "find_executable", return_value=Path("/usr/bin/fpocket")), \
+                 patch("carbondock.chemistry.pockets.detect_pockets_consensus", return_value=[pk]) as m_cons:
+                res = detect_and_rank_pockets(pdb, backend="auto")
+            m_cons.assert_called_once()
+            self.assertEqual(res[0].backend, "consensus (pyKVFinder+fpocket)")
+
+            with patch("carbondock.chemistry.pockets.has_pykvfinder", return_value=True), \
+                 patch.object(ToolRegistry, "find_executable", return_value=None), \
+                 patch("carbondock.chemistry.pockets.detect_pockets_consensus", side_effect=AssertionError("Should not run consensus with only 1 detector")), \
+                 patch("carbondock.chemistry.pockets.detect_pockets_pykvfinder", return_value=[pk]) as m_kv:
+                detect_and_rank_pockets(pdb, backend="auto")
+            m_kv.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

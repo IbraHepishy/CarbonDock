@@ -1,0 +1,569 @@
+"""GUI foundation tests: theme tokens, IBM Plex fonts, ThemedIconEngine, SelectionStore, 3Dmol.js bundle, and worker safety."""
+
+from __future__ import annotations
+
+import ast
+import io
+import logging
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtWidgets import QApplication
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.logging_setup import (
+    configure_terminal_logging,
+    log_project_event,
+    log_shutdown,
+    log_startup_environment,
+)
+from carbondock.gui.icons import _KEEP_COLOR, ThemedIconEngine, themed_icon
+from carbondock.gui.selection_store import SelectionStore
+from carbondock.gui.theme import (
+    PALETTES,
+    apply_theme,
+    build_stylesheet,
+    get_palette,
+    register_bundled_fonts,
+)
+from carbondock.gui.viewer_3d import build_3dmol_html
+import importlib.util
+import subprocess
+import json
+import tempfile
+import urllib.error
+from carbondock.chemistry import pdb_fetch
+from carbondock.chemistry.pdb_fetch import (
+    extract_pdb_hetnam,
+    fetch_ccd_ligand_name,
+    resolve_cocrystal_name,
+)
+from carbondock.core.autopilot import evaluate_autopilot_plan, format_autopilot_summary
+from carbondock.core.models import (
+    BoxMode,
+    LigandItem,
+    PoseResult,
+    Project,
+    Receptor,
+)
+from carbondock.core.project_io import create_project_dirs
+from carbondock.analysis.evidence import build_compound_evidence
+from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+from carbondock.analysis.prolif_service import (
+    PROLIF_TO_CANONICAL_KIND,
+    build_report_from_prolif_records,
+    reconcile_interactions,
+)
+from carbondock.core.autopilot import (
+    evaluate_autopilot_plan,
+    format_autopilot_summary,
+    is_preset_unlocked,
+)
+from carbondock.core.citations import get_citation
+from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan
+from carbondock.core.models import (
+    DockingProgram,
+    LigandDescriptors,
+    LigandItem,
+    LigandStatus,
+    PoseResult,
+    Project,
+    Receptor,
+)
+from carbondock.core.params import (
+    PARAMETER_REGISTRY,
+    ParameterTracker,
+    validate_parameter_value,
+)
+from carbondock.core.paths import ToolRegistry
+from carbondock.core.project_io import load_project, save_project
+from carbondock.core.repro import generate_methods_paragraph
+import sqlite3
+import threading
+from carbondock.chemistry import filters
+from carbondock.chemistry.structure import StructureInfo
+from carbondock.core.models import DockingBox, LigandItem, Receptor
+from carbondock.core.project_db import init_project_db
+from carbondock.engines.ad4_engine import AD4Engine
+from carbondock.engines.base import DockingJob
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+FONTS_DIR = REPO_ROOT / "src" / "carbondock" / "data" / "fonts"
+
+def _ensure_qapp() -> QApplication:
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv[:1])
+    return app  # type: ignore[return-value]
+
+GUI_DIR = REPO_ROOT / "src" / "carbondock" / "gui"
+
+def _atom_line(rec: str, serial: int, name: str, res: str, ch: str, seq: int, x: float, y: float, z: float, elem: str) -> str:
+    return (
+        f"{rec:<6}{serial:>5d}  {name:<3} {res:>3} {ch}{seq:>4d}    "
+        f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00 20.00          {elem:>2}  \n"
+    )
+
+class TestGuiThemeAndFoundation(unittest.TestCase):
+    def test_bundled_ibm_plex_fonts_and_metadata(self) -> None:
+        expected = [
+            "IBMPlexSans-Regular.ttf",
+            "IBMPlexSans-Medium.ttf",
+            "IBMPlexSans-SemiBold.ttf",
+            "IBMPlexSans-Bold.ttf",
+            "IBMPlexMono-Regular.ttf",
+            "IBMPlexMono-Medium.ttf",
+        ]
+        for fname in expected:
+            fpath = FONTS_DIR / fname
+            self.assertTrue(fpath.is_file(), f"Missing font file: {fpath}")
+            data = fpath.read_bytes()
+            self.assertGreater(len(data), 20_000, f"Font unexpectedly small: {fname}")
+            self.assertIn(data[:4], (b"\x00\x01\x00\x00", b"OTTO"), f"Invalid TTF/OTF magic: {fname}")
+
+        pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"data/fonts/*"', pyproject_txt)
+
+        lic_txt = (REPO_ROOT / "Doc" / "LICENCES" / "README.txt").read_text(encoding="utf-8")
+        self.assertIn("IBM Plex Sans", lic_txt)
+        self.assertIn("IBM Plex Mono", lic_txt)
+        self.assertIn("SIL Open Font License 1.1", lic_txt)
+
+    def test_theme_pine_emerald_tokens_fonts_and_qss_selectors(self) -> None:
+        light = get_palette("light")
+        dark = get_palette("dark")
+        self.assertEqual(light["primary"], "#167E73")
+        self.assertEqual(light["primary_deep"], "#154D47")
+        self.assertEqual(light["window_bg"], "#F1F4F7")
+        self.assertEqual(dark["primary"], "#26B8A8")
+        self.assertEqual(dark["window_bg"], "#111315")
+        self.assertEqual(dark["surface_bg"], "#16191C")
+        self.assertEqual(dark["viewport_bg"], "#0F1419")
+
+        for mode in ("light", "dark"):
+            for legacy_key in ("hero_start", "hero_end", "hero_text", "hero_muted", "hero_pill_bg", "hero_pill_fg"):
+                self.assertIn(legacy_key, PALETTES[mode])
+
+        qss = build_stylesheet("light")
+        self.assertIn('"IBM Plex Sans"', qss)
+        self.assertIn('"IBM Plex Mono"', qss)
+        for sel in (
+            '[mono="true"]',
+            '[role="mono"]',
+            '[surface="card"]',
+            '[surface="subtle"]',
+            '[surface="footer_strip"]',
+            '[mode_segment="true"]',
+            '[log_chip="true"]',
+            '[inspector_header="true"]',
+        ):
+            self.assertIn(sel, qss, f"Missing semantic selector: {sel}")
+
+        app = _ensure_qapp()
+        families = register_bundled_fonts()
+        self.assertTrue(any("IBM Plex Sans" in f for f in families), f"Loaded fonts: {families}")
+        self.assertTrue(any("IBM Plex Mono" in f for f in families), f"Loaded fonts: {families}")
+        self.assertEqual(register_bundled_fonts(), families)
+        self.assertEqual(apply_theme(app, "dark"), "dark")
+        self.assertEqual(apply_theme(app, "light"), "light")
+
+    def test_themed_icon_engine_and_keep_color_bypass(self) -> None:
+        _ensure_qapp()
+        self.assertIn("carbondock_icon.png", _KEEP_COLOR)
+        self.assertIn("carbondock_icon.ico", _KEEP_COLOR)
+        self.assertIn("pymol.svg", _KEEP_COLOR)
+
+        ico = themed_icon("vina", color_role=QPalette.ColorRole.ButtonText)
+        self.assertIsInstance(ico, QIcon)
+        pm_norm = ico.pixmap(QSize(24, 24), QIcon.Mode.Normal, QIcon.State.Off)
+        pm_dis = ico.pixmap(QSize(24, 24), QIcon.Mode.Disabled, QIcon.State.Off)
+        self.assertFalse(pm_norm.isNull())
+        self.assertFalse(pm_dis.isNull())
+
+        eng = ThemedIconEngine("home")
+        cloned = eng.clone()
+        self.assertIsInstance(cloned, ThemedIconEngine)
+
+        brand_path = REPO_ROOT / "src" / "carbondock" / "data" / "carbondock_icon.png"
+        brand_eng = ThemedIconEngine(asset_path=brand_path)
+        self.assertTrue(brand_eng._keep_original_color())
+        brand_pm = brand_eng.pixmap(QSize(32, 32), QIcon.Mode.Normal, QIcon.State.Off)
+        self.assertFalse(brand_pm.isNull())
+
+        # Disabled alpha check: max alpha of disabled icon pixmap should be <= normal max alpha
+        img_n = pm_norm.toImage()
+        img_d = pm_dis.toImage()
+        max_n = max(QColor(img_n.pixelColor(x, y)).alpha() for x in range(img_n.width()) for y in range(img_n.height()))
+        max_d = max(QColor(img_d.pixelColor(x, y)).alpha() for x in range(img_d.width()) for y in range(img_d.height()))
+        self.assertGreater(max_n, 150)
+        self.assertLess(max_d, max_n)
+
+    def test_selection_store_idempotent_signals_and_main_window_attr(self) -> None:
+        store = SelectionStore()
+        events: list[tuple] = []
+        store.ligand_changed.connect(lambda lid: events.append(("lig", lid)))
+        store.pose_changed.connect(lambda lid, pid: events.append(("pose", lid, pid)))
+        store.residue_changed.connect(lambda ch, resi, resn: events.append(("res", ch, resi, resn)))
+        store.chain_changed.connect(lambda ch: events.append(("chain", ch)))
+        store.pocket_changed.connect(lambda pk: events.append(("pocket", pk)))
+        store.step_changed.connect(lambda st: events.append(("step", st)))
+        store.cleared.connect(lambda: events.append(("cleared",)))
+
+        store.set_ligand("LIG_1")
+        store.set_ligand("LIG_1")
+        store.set_pose("LIG_1", 2)
+        store.set_pose("LIG_1", 2)
+        store.set_pose("LIG_2", 1)
+        store.set_residue("A", 855, "MET")
+        store.set_residue("A", 855, "MET")
+        store.set_chain("A")
+        store.set_chain("A")
+        store.set_pocket(1)
+        store.set_pocket(1)
+        store.set_step(5)
+        store.set_step(5)
+        store.clear()
+        store.clear()
+
+        self.assertEqual(
+            events,
+            [
+                ("lig", "LIG_1"),
+                ("pose", "LIG_1", 2),
+                ("lig", "LIG_2"),
+                ("pose", "LIG_2", 1),
+                ("res", "A", 855, "MET"),
+                ("chain", "A"),
+                ("pocket", 1),
+                ("step", 5),
+                ("cleared",),
+            ],
+        )
+
+    def test_no_visible_offline_ui_labels_and_dark_viewport_stage(self) -> None:
+        html_dark = build_3dmol_html(dark=True, inline_js=False)
+        self.assertIn("#0F1419", html_dark)
+        self.assertNotIn("#0F172A", html_dark)
+
+        for rel in ("viewer_3d.py", "results_panel.py", "start_lobby.py"):
+            fpath = REPO_ROOT / "src" / "carbondock" / "gui" / rel
+            tree = ast.parse(fpath.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    fn_name = ""
+                    if isinstance(node.func, ast.Name):
+                        fn_name = node.func.id
+                    elif isinstance(node.func, ast.Attribute):
+                        fn_name = node.func.attr
+                    if fn_name in {"QLabel", "QPushButton", "setText", "setToolTip", "setWindowTitle"}:
+                        for arg in node.args:
+                            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                                self.assertNotIn(
+                                    "offline",
+                                    arg.value.lower(),
+                                    f"Visible 'offline' text in {rel}:{node.lineno}: {arg.value!r}",
+                                )
+
+    def test_all_gui_modules_compile_without_legacy_qt_or_chdir(self) -> None:
+        gui_files = sorted(GUI_DIR.rglob("*.py"))
+        self.assertGreaterEqual(len(gui_files), 15)
+        for py_file in gui_files:
+            source = py_file.read_text(encoding="utf-8")
+            ast.parse(source, filename=str(py_file))
+            compile(source, str(py_file), "exec")
+            self.assertNotIn("PyQt4", source, f"Legacy PyQt4 reference in {py_file}")
+            self.assertNotIn("QString", source, f"Legacy QString reference in {py_file}")
+            self.assertNotIn("os.chdir", source, f"Unsafe os.chdir in {py_file}")
+
+    def test_entry_point_handles_missing_or_present_pyside6(self) -> None:
+        has_pyside6 = importlib.util.find_spec("PySide6") is not None
+        if not has_pyside6:
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(REPO_ROOT / "src")
+            proc = subprocess.run(
+                [sys.executable, "-m", "carbondock"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("PySide6 is not installed", proc.stderr)
+
+    def test_icon_assets_and_ui_config_roundtrip(self) -> None:
+        from carbondock.core.config import CarbonDockConfig
+
+        icon_png = REPO_ROOT / "src" / "carbondock" / "data" / "carbondock_icon.png"
+        icon_ico = REPO_ROOT / "src" / "carbondock" / "data" / "carbondock_icon.ico"
+        self.assertTrue(icon_png.is_file())
+        self.assertTrue(icon_ico.is_file())
+
+        # Config dict without "ui" defaults cleanly
+        default_cfg = CarbonDockConfig.from_dict({})
+        self.assertEqual(default_cfg.ui.theme, "light")
+        self.assertEqual(default_cfg.ui.recent_projects, [])
+
+        default_cfg.ui.theme = "dark"
+        default_cfg.add_recent_project("/tmp/proj_a/project.carbondock.json")
+        default_cfg.add_recent_project("/tmp/proj_b/project.carbondock.json")
+        default_cfg.add_recent_project("/tmp/proj_a/project.carbondock.json")
+        restored = CarbonDockConfig.from_dict(default_cfg.to_dict())
+        self.assertEqual(restored.ui.theme, "dark")
+        self.assertEqual(len(restored.ui.recent_projects), 2)
+        self.assertTrue(Path(restored.ui.recent_projects[0]).as_posix().endswith("proj_a/project.carbondock.json"))
+
+    def test_pyinstaller_includes_platform_icons(self) -> None:
+        import importlib.util as ilu
+
+        spec = ilu.spec_from_file_location("build_pyinstaller", REPO_ROOT / "packaging" / "build_pyinstaller.py")
+        assert spec and spec.loader
+        mod = ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        win_cmd = " ".join(mod.build_pyinstaller_command(platform_tag="win", repo_root=REPO_ROOT))
+        linux_cmd = " ".join(mod.build_pyinstaller_command(platform_tag="linux", repo_root=REPO_ROOT))
+        self.assertIn("carbondock_icon.ico", win_cmd)
+        self.assertIn("carbondock_icon.png", win_cmd)
+        self.assertIn("--icon=", win_cmd)
+        self.assertIn("carbondock_icon.png", linux_cmd)
+
+    def test_molecule_2d_preview_perceives_aromatic_bonds_from_pdb(self) -> None:
+        from carbondock.core.models import LigandItem
+        from carbondock.gui.molecule_2d_preview import _load_rdkit_mol, _render_mol_png
+
+        lig_pdb = REPO_ROOT / "Doc" / "Tutorials" / "I_Simple_Docking" / "2.Box_Hetero" / "2.1.re-Docking" / "ligand.pdb"
+        if not lig_pdb.is_file():
+            self.skipTest("Tutorial ligand.pdb not present")
+
+        lig = LigandItem(id="lig_0001", name="4uwh_ligand", source_path=lig_pdb, format="pdb")
+        mol = _load_rdkit_mol(lig)
+        self.assertIsNotNone(mol)
+        self.assertTrue(any(a.GetIsAromatic() for a in mol.GetAtoms()), f"Expected aromatic atoms in {lig_pdb.name}")
+        png_light = _render_mol_png(mol, 400, 300, dark=False)
+        png_dark = _render_mol_png(mol, 400, 300, dark=True)
+        self.assertTrue(png_light and png_light.startswith(b"\x89PNG"))
+        self.assertTrue(png_dark and png_dark.startswith(b"\x89PNG"))
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from carbondock.gui.molecule_2d_preview import _LigandImageDialog
+        from carbondock.gui.theme import build_qpalette, build_stylesheet
+
+        _app = QApplication.instance() or QApplication([])
+        dark_pal = build_qpalette("dark")
+        self.assertNotEqual(dark_pal.window().color().name(), "#ffffff")
+        dark_qss = build_stylesheet("dark")
+        self.assertIn("QTreeView", dark_qss)
+        self.assertIn("QListView", dark_qss)
+        self.assertIn("QFileDialog QToolButton", dark_qss)
+
+        dlg = _LigandImageDialog(mol, "lig_0001 — test", "MW 400.0 • LogP 2.50", dark=True)
+        try:
+            self.assertFalse(dlg.img_label.pixmap().isNull())
+        finally:
+            dlg.close()
+
+    def test_table_sort_keys_and_ki_to_molar(self) -> None:
+        from carbondock.gui.table_utils import ki_to_molar, make_sort_key
+
+        self.assertIsNone(ki_to_molar(None, "nM"))
+        self.assertLess(ki_to_molar(50.0, "nM"), ki_to_molar(1.0, "uM"))
+        self.assertLess(ki_to_molar(500.0, "uM"), ki_to_molar(1.0, "mM"))
+        self.assertLess(ki_to_molar(500.0, "mM"), ki_to_molar(1.0, "M"))
+
+        affinities = [
+            make_sort_key(-7.2, "-7.20"),
+            make_sort_key(-11.68, "-11.68"),
+            make_sort_key(None, "-"),
+            make_sort_key(-9.5, "-9.50"),
+        ]
+        self.assertEqual(
+            [k[1] if k[0] == 0 else None for k in sorted(affinities)],
+            [-11.68, -9.5, -7.2, None],
+        )
+
+        residues = [
+            make_sort_key((1044, "ASP"), "ASP1044"),
+            make_sort_key((868, "GLU"), "GLU868"),
+            make_sort_key((919, "CYS"), "CYS919"),
+        ]
+        self.assertEqual([int(k[1]) for k in sorted(residues)], [868, 919, 1044])
+
+        mixed = [
+            make_sort_key(None, "-"),
+            make_sort_key(10, "10"),
+            make_sort_key("alpha", "alpha"),
+            make_sort_key(2, "2"),
+        ]
+        sorted_mixed = sorted(mixed)
+        self.assertEqual(sorted_mixed[0], (0, 2.0, ""))
+        self.assertEqual(sorted_mixed[1], (0, 10.0, ""))
+        self.assertEqual(sorted_mixed[2], (1, 0.0, "alpha"))
+        self.assertEqual(sorted_mixed[3], (2, 0.0, ""))
+
+    def test_ui_config_mode_roundtrip_and_default(self) -> None:
+        cfg_default = CarbonDockConfig.from_dict({})
+        self.assertEqual(cfg_default.ui.ui_mode, "basic")
+
+        cfg = CarbonDockConfig()
+        cfg.ui.ui_mode = "advanced"
+        loaded = CarbonDockConfig.from_dict(cfg.to_dict())
+        self.assertEqual(loaded.ui.ui_mode, "advanced")
+
+    def test_3dmol_offline_bundle_and_step8_viewer_evidence_wiring(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from carbondock.gui.main_window import _EnvironmentTab
+        from carbondock.gui.results_panel import ResultsTab
+        from carbondock.gui.viewer_3d import build_3dmol_html, get_3dmol_js_path
+
+        js_path = get_3dmol_js_path()
+        self.assertTrue(js_path.is_file())
+        self.assertGreater(js_path.stat().st_size, 100_000)
+        js_txt = js_path.read_text(encoding="utf-8")
+        self.assertIn("$3Dmol", js_txt)
+
+        html = build_3dmol_html(dark=True)
+        self.assertIn("cdLoadScene", html)
+        self.assertIn("cdHighlightInteraction", html)
+        self.assertNotIn("https://3dmol.org", html)
+        self.assertNotIn("cdnjs.cloudflare.com", html)
+
+        # Embedded QWebEngineView HTML stays compact using external local 3Dmol-min.js
+        html_ext = build_3dmol_html(dark=False, inline_js=False)
+        self.assertIn('<script src="3Dmol-min.js"></script>', html_ext)
+        self.assertLess(len(html_ext), 20_000)
+
+        _app = QApplication.instance() or QApplication([])
+        cfg = CarbonDockConfig()
+        rt = ResultsTab(config=cfg)
+        env = _EnvironmentTab(cfg, ToolRegistry.from_config(cfg))
+        try:
+            self.assertTrue(hasattr(rt, "viewer_3d"))
+            self.assertTrue(hasattr(rt, "evidence_panel"))
+            tab_labels = [rt.inner_tabs.tabText(i) for i in range(rt.inner_tabs.count())]
+            self.assertTrue(any("3D View" in t for t in tab_labels))
+            detail_labels = [rt.detail_tabs.tabText(i) for i in range(rt.detail_tabs.count())]
+            self.assertTrue(any("Evidence" in t for t in detail_labels))
+            self.assertFalse(rt.viewer_3d.isHidden())
+            self.assertTrue(rt.toggle_3d_btn.isHidden())
+            # Autopilot toggle hook shows/hides 3D viewer cleanly
+            rt.set_3d_toggle_available(True)
+            self.assertFalse(rt.toggle_3d_btn.isHidden())
+            rt.set_3d_viewer_visible(False)
+            self.assertTrue(rt.viewer_3d.isHidden())
+            rt.set_3d_toggle_available(False)
+            self.assertFalse(rt.viewer_3d.isHidden())
+            self.assertNotIn("High-Confidence", rt.settings_panel.body_widget.findChildren(object).__repr__())
+
+            plugin_names = [
+                env.plugins_table.item(r, 1).text()
+                for r in range(env.plugins_table.rowCount())
+                if env.plugins_table.item(r, 1) is not None
+            ]
+            self.assertIn("prolif", plugin_names)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                rec = root / "rec.pdb"
+                rec.write_text(_atom_line("ATOM", 1, "CA", "ALA", "A", 1, 0.0, 0.0, 0.0, "C") + "END\n", encoding="utf-8")
+                pose_p = root / "pose1.pdb"
+                pose_p.write_text(_atom_line("HETATM", 1, "C1", "LIG", "Z", 1, 1.0, 0.0, 0.0, "C") + "END\n", encoding="utf-8")
+                proj = Project(
+                    name="ViewerWire",
+                    location=root,
+                    selected_engines=[DockingProgram.VINA],
+                    target=Receptor(name="rec", source_path=rec),
+                )
+                proj.add_ligand(
+                    LigandItem(
+                        id="lig_0001",
+                        name="LigA",
+                        source_path=pose_p,
+                        format="pdb",
+                        status=LigandStatus.COMPLETED,
+                        descriptors=LigandDescriptors(mw=300.0, logp=2.0, qed=0.7),
+                        target_poses=[PoseResult(pose_id=1, affinity_kcal=-8.4, pdb_path=pose_p, bond_order_preserved=True)],
+                    )
+                )
+                rt.set_project(proj)
+                self.assertIn("LigA", rt.evidence_panel.heading_lbl.text())
+                self.assertEqual(len(rt.evidence_panel._cards), 6)
+                self.assertIn("LigA", rt.viewer_3d._last_title)
+
+                rt.apply_theme("dark")
+                self.assertEqual(rt.viewer_3d._theme, "dark")
+                self.assertEqual(rt.evidence_panel._theme, "dark")
+        finally:
+            rt.close()
+            env.close()
+
+    def test_webengine_abi_import_error_falls_back_cleanly(self) -> None:
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        import carbondock.gui.viewer_3d as v3d
+
+        _app = QApplication.instance() or QApplication([])
+        orig_probed, orig_cls, orig_err = v3d._WEBENGINE_PROBED, v3d._WEBENGINE_CLS, v3d._WEBENGINE_ERROR
+        try:
+            v3d._WEBENGINE_PROBED = False
+            v3d._WEBENGINE_CLS = None
+            v3d._WEBENGINE_ERROR = ""
+            with patch.dict("os.environ", {"QT_QPA_PLATFORM": "xcb"}), \
+                 patch("builtins.__import__", side_effect=ImportError("/lib/x86_64-linux-gnu/libQt6Positioning.so.6: undefined symbol")):
+                self.assertFalse(v3d.has_webengine())
+            self.assertIn("libQt6Positioning", v3d.get_webengine_error())
+
+            # Widget initializes cleanly onto fallback card without raising
+            w = v3d.Embedded3DViewerWidget()
+            try:
+                self.assertIsNone(w.web_view)
+                self.assertIsNotNone(w.fallback_card)
+                self.assertTrue(hasattr(w, "browser_btn"))
+            finally:
+                w.close()
+        finally:
+            v3d._WEBENGINE_PROBED, v3d._WEBENGINE_CLS, v3d._WEBENGINE_ERROR = orig_probed, orig_cls, orig_err
+
+        # build_3dmol_html embeds initial_payload cleanly for offline browser viewing
+        html = v3d.build_3dmol_html(dark=False, initial_payload={"title": "TestScene", "pose": {"data": "END", "fmt": "pdb"}})
+        self.assertIn('"TestScene"', html)
+        self.assertNotIn("https://3dmol.org", html)
+
+        # Installer plan for PySide6-WebEngine is supported (conda qt6-webengine in Conda, else pip)
+        we_plan = build_install_plan("PySide6-WebEngine")
+        self.assertTrue(we_plan.supported)
+        self.assertIn("PySide6-WebEngine", INSTALLABLE_KEYS)
+
+    def test_main_window_worker_tasks_have_no_widget_accesses(self) -> None:
+        mw_path = Path(__file__).resolve().parent.parent / "src" / "carbondock" / "gui" / "main_window.py"
+        src = mw_path.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        forbidden = (
+            "self.step1_project",
+            "self.step2_engines",
+            "self.step3_receptor",
+            "self.step4_ligands",
+            "self.step5_prep",
+            "self.step6_pocket",
+            "self.step7_run",
+            "self.results_tab",
+            "self.basic_autopilot",
+            "self.start_lobby",
+            "self.top_header",
+            "self._build_engine_for",
+        )
+        checked = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name in {"_dock_task", "_autopilot_task", "_prep_task"}:
+                checked.append(node.name)
+                seg = ast.get_source_segment(src, node) or ""
+                for token in forbidden:
+                    self.assertNotIn(token, seg, f"Forbidden GUI access '{token}' inside {node.name}")
+        self.assertEqual(sorted(checked), ["_autopilot_task", "_dock_task", "_prep_task"])
+
+if __name__ == "__main__":
+    unittest.main()

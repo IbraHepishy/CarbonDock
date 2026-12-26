@@ -1,7 +1,10 @@
+"""Tests for ligand ingestion, standardization, protonation backends, filters, and descriptors."""
+
+from __future__ import annotations
+
 from pathlib import Path
 import tempfile
 import unittest
-
 from carbondock.chemistry.filters import (
     FilterCriteria,
     _normalize_mol2_text,
@@ -17,7 +20,41 @@ from carbondock.chemistry.structure import (
 )
 from carbondock.core.models import LigandDescriptors, LigandStatus, Project
 from carbondock.core.paths import ToolRegistry
-
+import contextlib
+import importlib.util
+import io
+import json
+import logging
+import os
+import sys
+from unittest.mock import patch
+import urllib.error
+from carbondock.chemistry.pdb_fetch import (
+    fetch_alphafold_from_ebi,
+    is_uniprot_id,
+    normalize_uniprot_id,
+)
+from carbondock.chemistry.pockets import (
+    PocketInfo,
+    detect_and_rank_pockets,
+    detect_pockets_consensus,
+    merge_consensus_pockets,
+    parse_p2rank_output,
+)
+from carbondock.chemistry.structure import StructureInfo
+from carbondock.cli import main as cli_main
+from carbondock.core.citations import get_citation
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.installer import build_install_plan, install_component
+from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
+import ast
+import sqlite3
+import threading
+from carbondock.chemistry import filters
+from carbondock.core.models import DockingBox, LigandItem, Receptor
+from carbondock.core.project_db import init_project_db
+from carbondock.engines.ad4_engine import AD4Engine
+from carbondock.engines.base import DockingJob
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,7 +83,6 @@ NO_CHARGES
 @<TRIPOS>BOND
      1     1     2    1
 """
-
 
 class TestLigandPrep(unittest.TestCase):
     def test_evaluate_filter(self) -> None:
@@ -450,6 +486,123 @@ SMALL
             )
             self.assertEqual(len(items_on), 4)
 
+    def test_ligand_prep_records_meeko_and_fallback_backend(self) -> None:
+        from carbondock.chemistry.ligand_prep import prepare_ligand
+        from carbondock.core.models import LigandItem, LigandStatus, Project
+        from carbondock.core.runner import TaskResult
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "asp.smi"
+            src.write_text("CC(=O)Oc1ccccc1C(=O)O\tasp\n", encoding="utf-8")
+            proj = Project(name="PrepBackendTest", location=root)
+            item = LigandItem(id="lig_0001", name="asp", source_path=src, format="smi", smiles="CC(=O)Oc1ccccc1C(=O)O")
+
+            def _fake_runner_run(spec, **_kwargs):
+                if spec.command and "-O" in spec.command:
+                    out_p = Path(spec.command[spec.command.index("-O") + 1])
+                    if out_p.suffix == ".sdf":
+                        out_p.write_text("asp\n  RDKit          3D\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n", encoding="utf-8")
+                    elif out_p.suffix == ".pdb":
+                        out_p.write_text("HETATM    1  C1  UNL     1       0.000   0.000   0.000  1.00  0.00           C  \nEND\n", encoding="utf-8")
+                    elif out_p.suffix == ".pdbqt":
+                        out_p.write_text("ROOT\nATOM      1  C1  UNL     1       0.000   0.000   0.000  0.00  0.00    +0.000 C \nENDROOT\nTORSDOF 0\n", encoding="utf-8")
+                return TaskResult(name=spec.name, returncode=0)
+
+            def _fake_meeko_ok(_src: Path, out_qt: Path):
+                out_qt.write_text("ROOT\nATOM      1  C1  UNL     1       0.000   0.000   0.000  0.00  0.00    +0.000 C \nENDROOT\nTORSDOF 0\n", encoding="utf-8")
+                return True, None
+
+            with patch.object(ToolRegistry, "find_executable", return_value=Path("/usr/bin/obabel")), \
+                 patch("carbondock.chemistry.ligand_prep._meeko_pdbqt_with_reason", side_effect=_fake_meeko_ok), \
+                 patch("carbondock.core.runner.TaskRunner.run", side_effect=_fake_runner_run):
+                res = prepare_ligand(item, root / "work1", project=proj)
+            self.assertEqual(res.status, LigandStatus.READY, res.error)
+            self.assertEqual(res.prep_backend, "meeko")
+            self.assertEqual(res.prep_note, "")
+            self.assertIn("meeko", proj.used_tools)
+
+            item2 = LigandItem(id="lig_0002", name="asp2", source_path=src, format="smi", smiles="CC(=O)Oc1ccccc1C(=O)O")
+            with patch.object(ToolRegistry, "find_executable", return_value=Path("/usr/bin/obabel")), \
+                 patch("carbondock.chemistry.ligand_prep._meeko_pdbqt_with_reason", return_value=(False, "missing dependency (gemmi)")), \
+                 patch("carbondock.core.runner.TaskRunner.run", side_effect=_fake_runner_run):
+                res2 = prepare_ligand(item2, root / "work2", project=proj)
+            self.assertEqual(res2.status, LigandStatus.READY)
+            self.assertEqual(res2.prep_backend, "obabel")
+            self.assertIn("gemmi", res2.prep_note)
+
+    def test_dimorphite_protonation_and_receptor_logs(self) -> None:
+        from carbondock.chemistry.ligand_prep import prepare_ligand
+        from carbondock.chemistry.receptor_prep import prepare_receptor
+        from carbondock.core.models import LigandItem, LigandStatus, Project, Receptor
+        from carbondock.core.runner import TaskResult
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "acid.smi"
+            src.write_text("CC(=O)Oc1ccccc1C(=O)O\tacid\n", encoding="utf-8")
+            proj = Project(name="DimoTest", location=root)
+            item = LigandItem(id="lig_0001", name="acid", source_path=src, format="smi", smiles="CC(=O)Oc1ccccc1C(=O)O")
+
+            def _fake_runner(spec, **_kwargs):
+                if spec.command and "-O" in spec.command:
+                    out_p = Path(spec.command[spec.command.index("-O") + 1])
+                    if out_p.suffix == ".pdb":
+                        out_p.write_text("HETATM    1  C1  UNL     1       0.000   0.000   0.000  1.00  0.00           C  \nEND\n", encoding="utf-8")
+                    elif out_p.suffix == ".pdbqt":
+                        out_p.write_text("ROOT\nATOM      1  C1  UNL     1       0.000   0.000   0.000  0.00  0.00    +0.000 C \nENDROOT\nTORSDOF 0\n", encoding="utf-8")
+                return TaskResult(name=spec.name, returncode=0)
+
+            def _fake_embed(_smi, _src, out_sdf, **_kwargs):
+                out_sdf.write_text("acid\n  RDKit          3D\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n", encoding="utf-8")
+                return True
+
+            def _fake_meeko(_src, out_qt):
+                out_qt.write_text("ROOT\nATOM      1  C1  UNL     1       0.000   0.000   0.000  0.00  0.00    +0.000 C \nENDROOT\nTORSDOF 0\n", encoding="utf-8")
+                return True, None
+
+            with patch.object(ToolRegistry, "find_executable", return_value=Path("/usr/bin/obabel")), \
+                 patch("carbondock.chemistry.ligand_prep._protonate_smiles_dimorphite", return_value=("CC(=O)Oc1ccccc1C(=O)[O-]", None)), \
+                 patch("carbondock.chemistry.ligand_prep._rdkit_embed_3d_sdf", side_effect=_fake_embed), \
+                 patch("carbondock.chemistry.ligand_prep._meeko_pdbqt_with_reason", side_effect=_fake_meeko), \
+                 patch("carbondock.core.runner.TaskRunner.run", side_effect=_fake_runner):
+                res = prepare_ligand(item, root / "w", ph=7.4, protonation_backend="dimorphite_dl", project=proj)
+            self.assertEqual(res.status, LigandStatus.READY, res.error)
+            self.assertEqual(res.protonation_backend, "dimorphite_dl")
+            self.assertEqual(res.prep_backend, "meeko")
+            self.assertEqual(res.smiles, "CC(=O)Oc1ccccc1C(=O)[O-]")
+            self.assertIn("dimorphite-dl", proj.used_tools)
+
+            rec_pdb = root / "rec.pdb"
+            rec_pdb.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C  \nEND\n", encoding="utf-8")
+            rec = Receptor(name="rec", source_path=rec_pdb)
+            logs: list[tuple[str, str]] = []
+
+            def _fake_rec_runner(spec, **_kwargs):
+                if spec.command and "-O" in spec.command:
+                    out_p = Path(spec.command[spec.command.index("-O") + 1])
+                    if out_p.suffix == ".pdbqt":
+                        out_p.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  0.00  0.00    +0.000 C \n", encoding="utf-8")
+                    else:
+                        out_p.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C  \nEND\n", encoding="utf-8")
+                return TaskResult(name=spec.name, returncode=0)
+
+            with patch.object(ToolRegistry, "find_executable", side_effect=lambda n: Path("/usr/bin/obabel") if n == "obabel" else None), \
+                 patch("carbondock.core.runner.TaskRunner.run", side_effect=_fake_rec_runner):
+                prepare_receptor(rec, root / "rec_out", ph=7.4, on_log=lambda lvl, msg: logs.append((lvl, msg)))
+            joined = "\n".join(m for _, m in logs)
+            self.assertIn("curation:", joined)
+            self.assertIn("protonation:", joined)
+            self.assertIn("PDBQT:", joined)
+
+    def test_filters_logs_debug_on_fallback_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_pdb = Path(tmp) / "bad.pdb"
+            bad_pdb.write_text("ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 20.00           C\n", encoding="utf-8")
+            with patch("carbondock.chemistry.filters.StructureInfo", side_effect=RuntimeError("boom")):
+                with self.assertLogs("carbondock.chemistry.filters", level="DEBUG") as cm:
+                    filters.compute_descriptors(ligand_path=bad_pdb, structure_path=bad_pdb)
+            self.assertTrue(any("StructureInfo descriptor fallback failed" in msg for msg in cm.output))
 
 if __name__ == "__main__":
     unittest.main()

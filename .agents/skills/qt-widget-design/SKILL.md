@@ -27,7 +27,7 @@ description: >-
 
 ## 3. Source-Tagged Activity Log & Deterministic Targeting
 - Route log messages through `ActivityLogBar.append_log(level, message, source=...)` using canonical sources (`App`, `Vina`, `Smina`, `GNINA`, `AutoDock4`, `RDKit / Prep`, `PDB2PQR / PDBFixer`, `Pockets`, `PLIP / ProLIF`).
-- Give every interactive widget a unique, descriptive `objectName` (e.g., `lobby_mode_basic`, `lobby_footer_tutorial`, `log_chip_vina`, `results_tab_sar`, `inspector_2d_stack`) for `pyside6-mcp` and `pytest-qt`.
+- Give every interactive widget a unique, descriptive `objectName` (e.g., `lobby_mode_basic`, `lobby_footer_tutorial`, `log_chip_vina`, `results_panel_sar`, `inspector_2d_stack`) for `pyside6-mcp` and `pytest-qt`.
 
 ## 4. Threading, Signals & 3Dmol.js Safety
 - Never run docking, RDKit prep, PLIP/ProLIF, or network I/O on the Qt main thread — use `gui/workers.py` with cancellation hooks.
@@ -37,6 +37,6 @@ description: >-
 
 ## Verification
 ```bash
-QT_QPA_PLATFORM=offscreen pytest tests/test_gui.py tests/test_phase2a_core.py tests/test_phase2b_ui.py -v
+QT_QPA_PLATFORM=offscreen pytest tests/test_gui_theme_and_foundation.py tests/test_gui_workbench.py tests/test_gui_dual_mode_autopilot.py -v
 ```
 Then visually verify Light & Dark renders via `/ui-verify`.

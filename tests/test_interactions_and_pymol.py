@@ -1,10 +1,13 @@
+"""Tests for complex building, PLIP/ProLIF interaction profiling, IFP heatmaps, and PyMOL bridge."""
+
+from __future__ import annotations
+
 import csv
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-
 from carbondock.analysis.complex_builder import build_complex_pdb
 from carbondock.analysis.plip_export import (
     build_interaction_fingerprint,
@@ -33,7 +36,78 @@ from carbondock.core.models import (
     Project,
     Receptor,
 )
-
+import importlib.util
+import os
+from carbondock.analysis.evidence import build_compound_evidence
+from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+from carbondock.analysis.prolif_service import (
+    PROLIF_TO_CANONICAL_KIND,
+    build_report_from_prolif_records,
+    reconcile_interactions,
+)
+from carbondock.core.autopilot import (
+    evaluate_autopilot_plan,
+    format_autopilot_summary,
+    is_preset_unlocked,
+)
+from carbondock.core.citations import get_citation
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan
+from carbondock.core.models import (
+    DockingProgram,
+    LigandDescriptors,
+    LigandItem,
+    LigandStatus,
+    PoseResult,
+    Project,
+    Receptor,
+)
+from carbondock.core.params import (
+    PARAMETER_REGISTRY,
+    ParameterTracker,
+    validate_parameter_value,
+)
+from carbondock.core.paths import ToolRegistry
+from carbondock.core.project_io import load_project, save_project
+from carbondock.core.repro import generate_methods_paragraph
+import xml.etree.ElementTree as ET
+from carbondock.analysis.ifp_heatmap import compute_residue_frequencies, export_ifp_heatmap_svg
+from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd, compute_heavy_atom_rmsd
+from carbondock.core.config import VinaConfig
+from carbondock.core.models import (
+    BoxMode,
+    DockingBox,
+    DockingProgram,
+    LigandDescriptors,
+    LigandItem,
+    LigandStatus,
+    PoseResult,
+    Receptor,
+)
+from carbondock.core.project_io import load_project
+from carbondock.core.workflow import run_headless_workflow
+from carbondock.engines.base import DockingJob
+from carbondock.engines.smina_engine import SminaEngine
+import contextlib
+import io
+import logging
+import sys
+import urllib.error
+from carbondock.chemistry.pdb_fetch import (
+    fetch_alphafold_from_ebi,
+    is_uniprot_id,
+    normalize_uniprot_id,
+)
+from carbondock.chemistry.pockets import (
+    PocketInfo,
+    detect_and_rank_pockets,
+    detect_pockets_consensus,
+    merge_consensus_pockets,
+    parse_p2rank_output,
+)
+from carbondock.cli import main as cli_main
+from carbondock.core.installer import build_install_plan, install_component
+from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -112,8 +186,7 @@ _SAMPLE_PLIP_XML = """\
 </report>
 """
 
-
-class TestPlipAndAnalysis(unittest.TestCase):
+class TestInteractionsAndPyMol(unittest.TestCase):
     def test_build_complex_pdb_from_tutorial_files(self) -> None:
         rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
         lig_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
@@ -482,6 +555,162 @@ class TestPlipAndAnalysis(unittest.TestCase):
             self.assertTrue((out_dir / "report.xml").is_file())
             self.assertEqual(report.total_counts()["total"], 9)
 
+    def test_prolif_backend_reconciliation_installer_and_citations(self) -> None:
+        self.assertIn("prolif", INSTALLABLE_KEYS)
+        plan = build_install_plan("prolif")
+        self.assertTrue(plan.supported)
+        self.assertEqual(plan.method, "pip")
+        self.assertIsNotNone(get_citation("prolif"))
+        self.assertIsNotNone(get_citation("3dmol"))
+        self.assertEqual(get_citation("3dmol.js").key, "3dmol")
+        self.assertEqual(PROLIF_TO_CANONICAL_KIND["HBDonor"], "hbond")
+
+        plip_rep = PLIPReport(
+            ligand_id="lig_1",
+            ligand_name="A1",
+            receptor_name="rec",
+            binding_sites=[
+                BindingSiteProfile(
+                    bsid="1",
+                    ligand_name="A1",
+                    ligand_type="SMALLMOLECULE",
+                    chain="A",
+                    position="1",
+                    interactions=[
+                        InteractionRecord(kind="hbond", res_type="ASP", res_nr="112", res_chain="A", distance=2.8),
+                        InteractionRecord(kind="hydrophobic", res_type="PHE", res_nr="204", res_chain="A", distance=3.7),
+                    ],
+                )
+            ],
+        )
+        prolif_rep = build_report_from_prolif_records(
+            [
+                {"residue": "ASP112.A", "interaction": "HBDonor", "distance": 2.9},
+                {"residue": "TYR300.A", "interaction": "PiStacking", "distance": 4.2},
+            ],
+            ligand_id="lig_1",
+            ligand_name="A1",
+            receptor_name="rec",
+        )
+        rec = reconcile_interactions(plip_rep, prolif_rep)
+        self.assertEqual(rec["agreed"], ["A:112:hbond"])
+        self.assertEqual(rec["plip_only"], ["A:204:hydrophobic"])
+        self.assertEqual(rec["prolif_only"], ["A:300:pi_stack"])
+        self.assertAlmostEqual(rec["agreement_pct"], 33.3, places=1)
+
+    def test_residue_frequencies_and_svg_heatmap(self) -> None:
+        rep1 = PLIPReport(
+            ligand_id="lig_0001",
+            ligand_name="Alpha & Co",
+            receptor_name="4uwh",
+            pose_id=1,
+            binding_sites=[
+                BindingSiteProfile(
+                    bsid="LIG:Z:1",
+                    ligand_name="LIG",
+                    ligand_type="SMALLMOLECULE",
+                    chain="Z",
+                    position="1",
+                    interactions=[
+                        InteractionRecord(kind="hbond", res_type="ASP", res_nr="112", res_chain="A", distance=2.8),
+                        InteractionRecord(kind="hydrophobic", res_type="PHE", res_nr="204", res_chain="A", distance=3.6),
+                    ],
+                )
+            ],
+        )
+        rep2 = PLIPReport(
+            ligand_id="lig_0002",
+            ligand_name="Beta<1>",
+            receptor_name="4uwh",
+            pose_id=1,
+            binding_sites=[
+                BindingSiteProfile(
+                    bsid="LIG:Z:1",
+                    ligand_name="LIG",
+                    ligand_type="SMALLMOLECULE",
+                    chain="Z",
+                    position="1",
+                    interactions=[
+                        InteractionRecord(kind="hbond", res_type="ASP", res_nr="112", res_chain="A", distance=2.9),
+                    ],
+                )
+            ],
+        )
+
+        freqs = compute_residue_frequencies([rep1, rep2])
+        self.assertEqual(freqs[0]["fingerprint_key"], "ASP112_A:hbond")
+        self.assertEqual(freqs[0]["ligand_count"], 2)
+        self.assertAlmostEqual(freqs[0]["frequency_pct"], 100.0)
+        self.assertEqual(freqs[1]["ligand_count"], 1)
+        self.assertAlmostEqual(freqs[1]["frequency_pct"], 50.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            svg_path = Path(tmp) / "heatmap.svg"
+            export_ifp_heatmap_svg([rep1, rep2], svg_path)
+            self.assertTrue(svg_path.is_file())
+            tree = ET.parse(svg_path)
+            self.assertIn("svg", tree.getroot().tag)
+            txt = svg_path.read_text(encoding="utf-8")
+            self.assertIn("ASP112_A:hbond", txt)
+            self.assertIn("Alpha &amp; Co", txt)
+
+    def test_pymol_env_scrubbing_and_detached_launch(self) -> None:
+        from carbondock.analysis.pymol_bridge import _clean_pymol_env, launch_pymol
+
+        with patch.dict(
+            os.environ,
+            {
+                "QT_PLUGIN_PATH": "/bad/qt",
+                "QT_QPA_PLATFORM_PLUGIN_PATH": "/bad/plat",
+                "QT_API": "pyside6",
+                "PYSIDE6_OPTION_PYTHON_ENUM": "True",
+                "QT_QPA_PLATFORM": "offscreen",
+            },
+            clear=False,
+        ):
+            env_gui = _clean_pymol_env(headless=False)
+            for key in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_API", "PYSIDE6_OPTION_PYTHON_ENUM", "QT_QPA_PLATFORM"):
+                self.assertNotIn(key, env_gui)
+            env_hl = _clean_pymol_env(headless=True)
+            self.assertEqual(env_hl.get("QT_QPA_PLATFORM"), "offscreen")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            import time
+
+            root = Path(tmp)
+            pml = root / "view.pml"
+            pml.write_text("print('ok')\n", encoding="utf-8")
+            pml_fail = root / "view_fail.pml"
+            pml_fail.write_text("print('fail')\n", encoding="utf-8")
+            if sys.platform == "win32":
+                stub_ok = root / "fake_pymol_ok.bat"
+                stub_ok.write_text(
+                    f'@echo off\r\n"{sys.executable}" -c "import time; time.sleep(1.4)"\r\n',
+                    encoding="utf-8",
+                )
+            else:
+                stub_ok = root / "fake_pymol_ok.py"
+                stub_ok.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(1.4)\n", encoding="utf-8")
+                stub_ok.chmod(0o755)
+            reg = ToolRegistry(overrides={"pymol": stub_ok})
+            res = launch_pymol(pml, tools=reg, headless=False)
+            self.assertTrue(res.ok, res.error)
+
+            if sys.platform == "win32":
+                stub_fail = root / "fake_pymol_fail.bat"
+                stub_fail.write_text(
+                    f'@echo off\r\n"{sys.executable}" -c "import sys; sys.stderr.write(\'boom\\n\'); sys.exit(2)"\r\n',
+                    encoding="utf-8",
+                )
+            else:
+                stub_fail = root / "fake_pymol_fail.py"
+                stub_fail.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('boom\\n')\nsys.exit(2)\n", encoding="utf-8")
+                stub_fail.chmod(0o755)
+            reg_fail = ToolRegistry(overrides={"pymol": stub_fail})
+            res_fail = launch_pymol(pml_fail, tools=reg_fail, headless=False)
+            self.assertFalse(res_fail.ok)
+            self.assertIn("boom", res_fail.error or "")
+            time.sleep(0.8)
 
 if __name__ == "__main__":
     unittest.main()

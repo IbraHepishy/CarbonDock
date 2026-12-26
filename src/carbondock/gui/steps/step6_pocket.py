@@ -35,7 +35,7 @@ from carbondock.core.paths import ToolRegistry
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.table_utils import SortableTableWidgetItem
-from carbondock.gui.theme import get_palette, normalize_theme
+from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 
 class PocketBoxStepWidget(QWidget):
@@ -456,13 +456,16 @@ class PocketBoxStepWidget(QWidget):
         txt = self.res_edit.text().strip()
         if not txt or self._target_info is None:
             self.res_status.setText("")
+            self.res_status.setProperty("status", "")
+            repolish(self.res_status)
             return
         if self._target_info.validate_selection(txt):
             self.res_status.setText("Valid")
-            self.res_status.setStyleSheet("color: #15803D; font-weight: 600;")
+            self.res_status.setProperty("status", "ok")
         else:
             self.res_status.setText("Invalid")
-            self.res_status.setStyleSheet("color: #B91C1C; font-weight: 600;")
+            self.res_status.setProperty("status", "err")
+        repolish(self.res_status)
 
     def detect_pockets(self) -> list[PocketInfo]:
         if self._target_info is None or self._project is None:

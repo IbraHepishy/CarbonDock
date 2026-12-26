@@ -11,7 +11,7 @@ import shutil
 import threading
 from typing import Any, Callable
 
-from carbondock.analysis.analytics import export_ifp_heatmap_svg
+from carbondock.analysis.ifp_heatmap import export_ifp_heatmap_svg
 from carbondock.analysis.complex_builder import build_complex_pdb
 from carbondock.analysis.plip_export import (
     export_report_csv,

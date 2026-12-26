@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from carbondock import __version__
-from carbondock.analysis.analytics import export_ifp_heatmap_svg
+from carbondock.analysis.ifp_heatmap import export_ifp_heatmap_svg
 from carbondock.analysis.complex_builder import build_complex_pdb
 from carbondock.analysis.html_report import export_html_report
 from carbondock.analysis.plip_export import (

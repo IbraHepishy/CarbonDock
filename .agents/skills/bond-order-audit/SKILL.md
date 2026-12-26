@@ -29,5 +29,5 @@ PDBQT drops bond orders and carbon-bound hydrogens. Always preserve the prepared
 
 ## Verification
 ```bash
-QT_QPA_PLATFORM=offscreen pytest tests/test_phase0_integrity.py tests/test_phase1b_trust.py tests/test_plip_and_analysis.py -v
+QT_QPA_PLATFORM=offscreen pytest tests/test_pose_audit_and_integrity.py tests/test_interactions_and_pymol.py -v
 ```

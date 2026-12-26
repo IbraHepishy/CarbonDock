@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Static file-structure, boundary, inline-QSS, and startup-init audit for CarbonDock."""
+"""Static file-structure, naming, boundary, inline-QSS, and startup-init audit for CarbonDock."""
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
+import re
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SRC_ROOT = REPO_ROOT / "src" / "carbondock"
@@ -12,6 +13,8 @@ HEADLESS_PKGS = ("core", "chemistry", "engines", "analysis")
 GUI_ROOT = SRC_ROOT / "gui"
 SPLIT_THRESHOLD = 900
 REVIEW_THRESHOLD = 600
+BANNED_NAMES = frozenset({"utils.py", "helpers.py", "misc.py", "analytics.py", "common.py"})
+PHASE_NAME_RE = re.compile(r"(^|_)(phase|pass)\d+", re.IGNORECASE)
 
 
 def _count_lines(path: Path) -> int:
@@ -31,12 +34,26 @@ def _find_qt_imports(path: Path) -> list[str]:
     return hits
 
 
+def _check_naming(py_files: list[Path]) -> list[str]:
+    findings: list[str] = []
+    for path in py_files:
+        name = path.name
+        rel = path.relative_to(REPO_ROOT)
+        if name in BANNED_NAMES:
+            findings.append(f"[VAGUE] {rel}: generic bucket name; rename to express domain responsibility")
+        if PHASE_NAME_RE.search(path.stem):
+            findings.append(f"[PHASE] {rel}: phase/pass-era name; rename to domain noun")
+        if GUI_ROOT in path.parents and name.endswith("_tab.py"):
+            findings.append(f"[LEGACY_TAB] {rel}: prefer *_panel.py or *_dialog.py in gui/")
+    return findings
+
+
 def _check_mainwindow_eager_init(main_window_path: Path) -> list[str]:
     if not main_window_path.is_file():
         return []
     tree = ast.parse(main_window_path.read_text(encoding="utf-8", errors="replace"))
     findings: list[str] = []
-    eager_targets = {"SettingsTab", "_EnvironmentTab"}
+    eager_targets = {"SettingsTab", "SettingsPanel", "_EnvironmentTab"}
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == "__init__":
             for sub in ast.walk(node):
@@ -57,6 +74,15 @@ def main() -> int:
 
     print("=== CarbonDock File Structure Audit ===")
     print(f"Source root: {SRC_ROOT.relative_to(REPO_ROOT)} ({len(py_files)} files, {sum(n for n, _ in sizes):,} LOC)")
+    print()
+
+    print("--- Naming Convention Check ---")
+    naming_issues = _check_naming(py_files)
+    if naming_issues:
+        for item in naming_issues:
+            print(f"  {item}")
+    else:
+        print("  OK: zero naming anti-patterns detected.")
     print()
 
     print(f"--- Largest Modules (SPLIT >= {SPLIT_THRESHOLD}, REVIEW >= {REVIEW_THRESHOLD}) ---")

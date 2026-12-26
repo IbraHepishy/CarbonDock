@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Static pytest suite hygiene, phase-sprawl, Qt-leak, and marker audit for CarbonDock."""
+"""Static pytest suite naming, consolidation, Qt-leak, and marker audit for CarbonDock."""
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
+import re
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 TESTS_DIR = REPO_ROOT / "tests"
@@ -16,7 +17,11 @@ HEAVY_CALLS = (
     "PLIPService(",
     "MainWindow(",
     "ResultsTab(",
+    "ResultsPanel(",
 )
+PHASE_RE = re.compile(r"^test_(phase|pass)\d*", re.IGNORECASE)
+TINY_TEST_LIMIT = 2
+OVERSIZED_LOC_LIMIT = 900
 
 
 def _imports_pyside6(tree: ast.AST) -> bool:
@@ -34,7 +39,10 @@ def main() -> int:
     total_tests = 0
     total_loc = 0
     phase_files: list[tuple[str, int, int]] = []
+    tiny_files: list[tuple[str, int, int]] = []
+    oversized_files: list[tuple[str, int, int]] = []
     qt_files: list[str] = []
+    non_gui_named_qt: list[str] = []
     leak_suspects: list[tuple[str, int]] = []
     heavy_totals: dict[str, int] = {k: 0 for k in HEAVY_CALLS}
     heavy_by_file: dict[str, dict[str, int]] = {k: {} for k in HEAVY_CALLS}
@@ -51,11 +59,17 @@ def main() -> int:
         )
         total_tests += n_tests
 
-        if path.name.startswith(("test_phase", "test_pass")):
+        if PHASE_RE.match(path.name):
             phase_files.append((path.name, n_tests, loc))
+        if n_tests <= TINY_TEST_LIMIT:
+            tiny_files.append((path.name, n_tests, loc))
+        if loc > OVERSIZED_LOC_LIMIT:
+            oversized_files.append((path.name, n_tests, loc))
 
         if _imports_pyside6(tree):
             qt_files.append(path.name)
+            if not path.name.startswith("test_gui_"):
+                non_gui_named_qt.append(path.name)
 
         mw_count = text.count("MainWindow(")
         if mw_count and "deleteLater" not in text:
@@ -71,15 +85,33 @@ def main() -> int:
     print(f"Files: {len(test_files)} | Tests: {total_tests} | Total LOC: {total_loc:,}")
     print()
 
-    print(f"--- Phase-Era Test Files ({len(phase_files)}) ---")
-    for name, n_tests, loc in phase_files:
-        print(f"  {name:<30s}  {n_tests:2d} tests  {loc:4d} LOC")
+    print("--- Naming & Consolidation Check ---")
+    if phase_files:
+        for name, n_tests, loc in phase_files:
+            print(f"  [PHASE] {name:<34s} {n_tests:2d} tests {loc:4d} LOC")
+    else:
+        print("  OK: zero phase/pass-era test files.")
+    if non_gui_named_qt:
+        for name in non_gui_named_qt:
+            print(f"  [NAMING] {name}: imports PySide6 but does not start with test_gui_")
+    else:
+        print("  OK: all Qt-importing test files follow test_gui_*.py naming.")
+    if tiny_files:
+        for name, n_tests, loc in tiny_files:
+            print(f"  [TINY] {name:<34s} {n_tests:2d} tests {loc:4d} LOC (consider merging)")
+    else:
+        print("  OK: zero tiny fragmented test files (<=2 tests).")
+    if oversized_files:
+        for name, n_tests, loc in oversized_files:
+            print(f"  [LARGE] {name:<34s} {n_tests:2d} tests {loc:4d} LOC (>{OVERSIZED_LOC_LIMIT} LOC)")
+    else:
+        print(f"  OK: zero oversized test files (>{OVERSIZED_LOC_LIMIT} LOC).")
     print()
 
-    print(f"--- Qt/MainWindow Leak Suspects (MainWindow without deleteLater) ---")
+    print("--- Qt/MainWindow Leak Suspects (MainWindow without deleteLater) ---")
     if leak_suspects:
         for name, count in leak_suspects:
-            print(f"  [LEAK] {name:<30s}  MainWindow( x{count}")
+            print(f"  [LEAK] {name:<34s} MainWindow( x{count}")
     else:
         print("  OK: no MainWindow leak suspects.")
     print()
@@ -90,14 +122,16 @@ def main() -> int:
         print(f"  {pat:<26s} total={heavy_totals[pat]:2d}  ({details or 'none'})")
     print()
 
-    print("--- conftest.py Auto-Marker Coverage vs Qt-Importing Files ---")
+    print("--- conftest.py Auto-Marker Coverage ---")
     conftest_txt = CONFTEST.read_text(encoding="utf-8", errors="replace") if CONFTEST.is_file() else ""
-    uncovered = [name for name in qt_files if name not in conftest_txt]
-    print(f"  Qt-importing test files ({len(qt_files)}): {', '.join(qt_files)}")
-    if uncovered:
-        print(f"  [GAP] Not referenced in conftest.py gui auto-marker ({len(uncovered)}): {', '.join(uncovered)}")
+    uses_gui_prefix = '"test_gui_" in node' in conftest_txt
+    uncovered = [] if uses_gui_prefix else [n for n in qt_files if n not in conftest_txt]
+    if uses_gui_prefix:
+        print(f"  OK: conftest.py matches test_gui_* prefix ({len(qt_files)} Qt files: {', '.join(qt_files)}).")
+    elif uncovered:
+        print(f"  [GAP] Not covered in conftest.py: {', '.join(uncovered)}")
     else:
-        print("  OK: all Qt-importing test files covered in conftest.py.")
+        print("  OK: all Qt-importing test files listed in conftest.py.")
     return 0
 
 

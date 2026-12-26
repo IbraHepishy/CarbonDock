@@ -41,6 +41,7 @@ from carbondock.core.project_io import save_project
 from carbondock.core.runner import TaskRunner
 from carbondock.engines.ad4_engine import AD4Engine
 from carbondock.engines.base import DockingJob, DockingOutcome
+from carbondock.engines.gnina_engine import GninaEngine
 from carbondock.engines.smina_engine import SminaEngine
 from carbondock.engines.vina_engine import VinaEngine
 
@@ -117,7 +118,7 @@ def build_docking_engine(
     smina_override: SminaConfig | None = None,
     gnina_override: GninaConfig | None = None,
     ad4_override: AD4Config | None = None,
-) -> VinaEngine | SminaEngine | AD4Engine:
+) -> VinaEngine | SminaEngine | GninaEngine | AD4Engine:
     """Instantiate a docking engine for any supported ``DockingProgram``."""
     reg = tools or ToolRegistry.from_config(config)
     if program == DockingProgram.VINA:
@@ -152,8 +153,7 @@ def build_docking_engine(
             scoring=gc.scoring,
             seed=gc.seed,
         )
-        return SminaEngine(
-            use_gnina=True,
+        return GninaEngine(
             cnn_scoring=gc.cnn_scoring,
             cnn_model=gc.cnn_model,
             no_gpu=gc.no_gpu,

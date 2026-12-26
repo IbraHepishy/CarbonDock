@@ -38,4 +38,4 @@ Follow [docs/DESIGN.md](../../../docs/DESIGN.md) so CarbonDock feels like a **pr
 ## 4. Verification Checklist
 1. Zero inline hex colors outside `gui/theme.py`/`gui/icons.py`; zero visible `"offline"`, `"Pre-MD"`, or `"High Confidence"` UI strings.
 2. Check Light & Dark contrast (WCAG AA) and zero clipped labels at `1440×900` and `1280×720`.
-3. Inspect screenshots via `/ui-verify` and run `QT_QPA_PLATFORM=offscreen pytest tests/test_gui.py tests/test_phase2b_ui.py -v`.
+3. Inspect screenshots via `/ui-verify` and run `QT_QPA_PLATFORM=offscreen pytest tests/test_gui_workbench.py tests/test_gui_dual_mode_autopilot.py -v`.

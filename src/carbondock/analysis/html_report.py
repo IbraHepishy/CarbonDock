@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from carbondock import __version__
-from carbondock.analysis.analytics import export_ifp_heatmap_svg
+from carbondock.analysis.ifp_heatmap import export_ifp_heatmap_svg
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.analysis.sar_charts import (
     extract_sar_records,

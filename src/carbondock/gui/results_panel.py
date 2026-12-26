@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from carbondock.analysis.analytics import export_ifp_heatmap_svg
+from carbondock.analysis.ifp_heatmap import export_ifp_heatmap_svg
 from carbondock.analysis.consensus import (
     CONSENSUS_METHODS,
     ConsensusLigandResult,
@@ -59,7 +59,7 @@ from carbondock.core.models import (
 from carbondock.core.project_io import load_project, save_project
 from carbondock.gui.evidence_panel import EvidenceProfileWidget
 from carbondock.gui.icons import svg_icon
-from carbondock.gui.mol_preview import LigandPreviewWidget
+from carbondock.gui.molecule_2d_preview import LigandPreviewWidget
 from carbondock.gui.sar_panel import SARChartsPanel
 from carbondock.gui.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.table_utils import SortableTableWidgetItem, ki_to_molar
@@ -146,7 +146,7 @@ class ResultsTab(QWidget):
 
     def __init__(self, parent: QWidget | None = None, config: CarbonDockConfig | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("results_tab")
+        self.setObjectName("results_panel")
         self._config = config or CarbonDockConfig()
         self._project: Project | None = None
         self._ranked_ligands: list[LigandItem] = []
@@ -1396,3 +1396,7 @@ class ResultsTab(QWidget):
         msg = f"Exported citations for used packages:\n- {cit_txt}"
         self.log_message.emit("success", msg)
         QMessageBox.information(self, "Citations Exported", msg)
+
+
+ResultsPanel = ResultsTab
+__all__ = ["ResultsPanel", "ResultsTab", "_ExportOptionsDialog"]

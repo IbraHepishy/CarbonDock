@@ -14,7 +14,7 @@ Update CarbonDock's local code knowledge graph (`graphify-out/`, gitignored) aft
    ```
    *(For subsequent incremental code updates, run `graphify update .`. Full doc/PDF/image semantic indexing requires an LLM API key such as `GEMINI_API_KEY`, or invoking `/graphify .` interactively.)*
 3. Inspect the generated summary report in `graphify-out/` for:
-   - High-coupling **god nodes** (e.g., `main_window.py`, `results_tab.py`, `models.py`).
+   - High-coupling **god nodes** (e.g., `main_window.py`, `results_panel.py`, `models.py`).
    - **Circular imports** across `core/`, `chemistry/`, `engines/`, `analysis/`, and `gui/`.
    - **Orphaned modules** or dead helpers with zero inbound imports.
 4. Confirm `git status --short` does NOT stage `graphify-out/`.

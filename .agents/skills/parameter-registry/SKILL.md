@@ -36,5 +36,5 @@ When adding an entry to `PARAMETER_REGISTRY`, supply:
 
 ## Verification
 ```bash
-QT_QPA_PLATFORM=offscreen pytest tests/test_phase2a_core.py tests/test_config.py -v
+QT_QPA_PLATFORM=offscreen pytest tests/test_models_storage_cache.py tests/test_config_paths_installer.py -v
 ```

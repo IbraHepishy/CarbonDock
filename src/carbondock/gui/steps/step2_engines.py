@@ -111,7 +111,7 @@ class EnginesStepWidget(QWidget):
 
             top_row = QHBoxLayout()
             cb = QCheckBox(label, card)
-            cb.setStyleSheet("font-size: 10.5pt; font-weight: 700;")
+            cb.setProperty("role", "engine_title")
             cb.setChecked(prog == DockingProgram.VINA)
             desc_lbl = QLabel(f"— {desc}", card)
             desc_lbl.setProperty("role", "muted")

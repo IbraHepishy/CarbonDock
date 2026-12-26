@@ -14,4 +14,5 @@ globs: "tests/**"
   - On Windows, prefer `Library\bin` over `Scripts` when resolving Conda native binaries (`paths.py`) and use `.bat` stubs rather than Unix shebang scripts in tests.
   - Close SQLite connections deterministically via context managers (`@contextmanager _connect()`) to avoid Windows `WinError 32` file locks.
   - Use `TemporaryDirectory(ignore_cleanup_errors=True)` when tests spawn detached background processes holding log files.
+  - Never assert residue presence/absence with raw substring checks (`assertIn("701", pdb_text)` / `assertNotIn("702", pdb_text)`) on PDB text — coordinates (e.g. `0.702`) or `COMPND` temp paths vary across OSes and Open Babel versions. Always parse with `StructureInfo` and assert against `residue_key` tuples.
   - Keep macOS CI pinned to `macos-15` (Apple Silicon ARM64 Sequoia) rather than `macos-latest`.

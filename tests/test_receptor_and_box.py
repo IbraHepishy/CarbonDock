@@ -32,11 +32,12 @@ class TestReceptorAndBox(unittest.TestCase):
             prepare_receptor(rec, output_dir=Path(tmp) / "receptors", ph=7.4)
             self.assertTrue(rec.prepared_pdb.is_file())
             self.assertTrue(rec.prepared_pdbqt.is_file())
-            pdb_text = rec.prepared_pdb.read_text(encoding="utf-8")
+            pdb_info = StructureInfo(rec.prepared_pdb)
+            qt_info = StructureInfo(rec.prepared_pdbqt)
             qt_text = rec.prepared_pdbqt.read_text(encoding="utf-8")
             # Co-crystallized ligand (JXM) and waters must be stripped from prepared receptor
-            self.assertNotIn("JXM", pdb_text)
-            self.assertNotIn("JXM", qt_text)
+            self.assertNotIn("JXM", {a.res_name.upper() for a in pdb_info.atoms})
+            self.assertNotIn("JXM", {a.res_name.upper() for a in qt_info.atoms})
             # Rigid receptor PDBQT must not contain ligand ROOT records
             self.assertNotIn("ROOT", qt_text)
 
@@ -47,8 +48,8 @@ class TestReceptorAndBox(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rec = Receptor(name="hFTase", source_path=src_pdb)
             prepare_receptor(rec, output_dir=Path(tmp) / "receptors", ph=7.4)
-            pdb_text = rec.prepared_pdb.read_text(encoding="utf-8")
-            self.assertIn("ZN", pdb_text)
+            pdb_info = StructureInfo(rec.prepared_pdb)
+            self.assertIn("ZN", {a.res_name.upper() for a in pdb_info.atoms})
 
     def test_series_box_strategies(self) -> None:
         src_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
@@ -140,14 +141,16 @@ class TestReceptorAndBox(unittest.TestCase):
                 water_reference_selection="A:DRG:600",
             )
             prepare_receptor(rec, output_dir=Path(tmp) / "out", ph=7.4)
-            out_txt = rec.prepared_pdb.read_text(encoding="utf-8")
-            self.assertIn("HEM", out_txt)
-            self.assertIn("MG", out_txt)
-            self.assertNotIn("ZN", out_txt)
-            self.assertNotIn("DRG", out_txt)
-            self.assertNotIn("VAL B", out_txt)
-            self.assertIn("701", out_txt)
-            self.assertNotIn("702", out_txt)
+            out_info = StructureInfo(rec.prepared_pdb)
+            out_residues = {a.residue_key for a in out_info.atoms}
+            out_chains = {a.chain for a in out_info.atoms if a.chain}
+            self.assertEqual(out_chains, {"A"})
+            self.assertIn(("A", "HEM", "500"), out_residues)
+            self.assertIn(("A", "MG", "502"), out_residues)
+            self.assertNotIn(("A", "ZN", "501"), out_residues)
+            self.assertNotIn(("A", "DRG", "600"), out_residues)
+            self.assertIn(("A", "HOH", "701"), out_residues)
+            self.assertNotIn(("A", "HOH", "702"), out_residues)
 
 
 if __name__ == "__main__":

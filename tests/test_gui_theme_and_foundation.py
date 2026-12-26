@@ -605,3 +605,135 @@ def test_qtbot_activity_log_per_app_and_severity_filtering(qtbot) -> None:
     plain_err = bar.text_edit.toPlainText()
     assert "PLIP XML missing" in plain_err
     assert "slow CPU mode" not in plain_err
+
+
+def test_qtbot_right_inspector_context_switching_and_selection_sync(qtbot, tmp_path: Path) -> None:
+    """Verify Pass 3C RightMolecularInspector 3D+2D context switching, SVG export, and zero inline QSS."""
+    from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+    from carbondock.core.models import BoxMode, DockingBox
+    from carbondock.core.project_io import create_project_dirs
+    from carbondock.gui.main_window import MainWindow
+
+    # Zero inline .setStyleSheet() in all Pass 3C modules
+    for rel in (
+        "viewer_3d.py",
+        "right_inspector.py",
+        "sequence_viewer.py",
+        "pocket_diagram_2d.py",
+        "interaction_diagram_2d.py",
+    ):
+        src = (REPO_ROOT / "src" / "carbondock" / "gui" / rel).read_text(encoding="utf-8")
+        assert ".setStyleSheet(" not in src, f"Unexpected inline .setStyleSheet() in {rel}"
+
+    holo = tmp_path / "holo_3c.pdb"
+    holo.write_text(
+        "".join(
+            [
+                _atom_line("ATOM", 1, "CA", "LEU", "A", 694, 1.0, 0.0, 0.0, "C"),
+                _atom_line("ATOM", 2, "CA", "MET", "A", 769, 0.0, 3.4, 0.0, "C"),
+                _atom_line("ATOM", 3, "CA", "ASP", "A", 831, -3.5, 0.0, 0.0, "C"),
+                _atom_line("HETATM", 4, "C1", "AQ4", "A", 999, 0.0, 0.0, 0.0, "C"),
+                _atom_line("HETATM", 5, "N1", "AQ4", "A", 999, 1.4, 0.0, 0.0, "N"),
+                "END\n",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    lig_smi = tmp_path / "aq4.smi"
+    lig_smi.write_text("c1ccccc1 AQ4\n", encoding="utf-8")
+
+    proj = Project(
+        name="Pass3CProj",
+        location=tmp_path,
+        selected_engines=[DockingProgram.VINA],
+        target=Receptor(name="holo_3c", source_path=holo),
+        target_box=DockingBox(mode=BoxMode.CUSTOM, center=(0.0, 0.0, 0.0), size=(18.0, 18.0, 18.0)),
+    )
+    create_project_dirs(proj)
+    lig = LigandItem(
+        id="lig_0001",
+        name="Erlotinib",
+        source_path=lig_smi,
+        format="smi",
+        smiles="c1ccccc1",
+        status=LigandStatus.COMPLETED,
+        target_poses=[PoseResult(pose_id=1, affinity_kcal=-8.8, pdb_path=holo)],
+    )
+    proj.add_ligand(lig)
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "advanced"
+    win = MainWindow(config=cfg)
+    qtbot.addWidget(win)
+    try:
+        win._on_project_created(proj, target_mode="advanced")
+        # Step 3 -> 2D Sequence Viewer + 3D receptor mode
+        win.go_to_step(2)
+        assert win.right_inspector.stack_2d.currentWidget() is win.right_inspector.sequence_viewer
+        assert win.results_tab.viewer_3d._scene_mode == "receptor"
+        assert not win.right_inspector.isHidden()
+
+        # Step 4 -> 2D Ligand preview + 3D ligand mode
+        win.go_to_step(3)
+        assert win.right_inspector.stack_2d.currentWidget() is win.right_inspector.ligand_2d_preview
+        assert win.results_tab.viewer_3d._scene_mode == "ligand"
+
+        # Step 6 -> 2D Pocket diagram + 3D pocket+box mode
+        win.go_to_step(5)
+        assert win.right_inspector.stack_2d.currentWidget() is win.right_inspector.pocket_diagram
+        assert win.results_tab.viewer_3d._scene_mode == "pocket"
+        assert win.results_tab.viewer_3d._pending_payload is not None
+        assert win.results_tab.viewer_3d._pending_payload["box"] is not None
+
+        pk_svg = win.right_inspector.pocket_diagram.export_svg(tmp_path / "pocket.svg")
+        assert pk_svg.is_file() and "<svg" in pk_svg.read_text(encoding="utf-8")
+
+        # Residue click updates SelectionStore
+        with qtbot.waitSignal(win.selection.residue_changed, timeout=1000) as blocker:
+            win.right_inspector.residue_clicked.emit("A", 769, "MET")
+        assert blocker.args == ["A", 769, "MET"]
+
+        # Step 8 -> 2D PLIP/ProLIF diagram + toggleable 6-Dim Evidence + 3D PLIP payload
+        rep = PLIPReport(
+            ligand_id="lig_0001",
+            ligand_name="Erlotinib",
+            receptor_name="holo_3c",
+            pose_id=1,
+            binding_sites=[
+                BindingSiteProfile(
+                    bsid="1",
+                    ligand_name="AQ4",
+                    ligand_type="SMALLMOLECULE",
+                    chain="A",
+                    position="999",
+                    interactions=[
+                        InteractionRecord(kind="hbond", res_type="MET", res_nr="769", res_chain="A", distance=2.9),
+                        InteractionRecord(kind="hydrophobic", res_type="LEU", res_nr="694", res_chain="A", distance=3.7),
+                    ],
+                )
+            ],
+        )
+        win.go_to_step(7)
+        win.right_inspector.show_results_context(proj, lig, lig.target_poses[0], rep)
+        assert win.right_inspector.stack_2d.currentWidget() is win.right_inspector.results_2d_page
+        assert win.right_inspector.results_2d_inner.currentIndex() == 0
+        win.right_inspector.btn_tab_6d_ev.click()
+        assert win.right_inspector.results_2d_inner.currentIndex() == 1
+        win.right_inspector.btn_tab_2d_inter.click()
+        assert win.right_inspector.results_2d_inner.currentIndex() == 0
+
+        inter_svg = win.right_inspector.interaction_diagram.export_svg(tmp_path / "inter.svg")
+        assert inter_svg.is_file() and "MET769" in inter_svg.read_text(encoding="utf-8")
+
+        # Switching to Basic reclaims the SINGLE shared viewer_3d back into ResultsTab
+        win.set_ui_mode("basic", persist=False)
+        assert win.results_tab.viewer_3d.parent() is win.results_tab.main_results_splitter
+        win.set_ui_mode("advanced", persist=False)
+        assert win.results_tab.viewer_3d.parent() is win.right_inspector.viewer_3d_host
+
+        # Theme parity check
+        win._apply_ui_theme("dark")
+        win._apply_ui_theme("light")
+    finally:
+        win.close()
+        win.deleteLater()

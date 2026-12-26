@@ -54,6 +54,7 @@ class PrepQCStepWidget(QWidget):
 
     prepare_requested = Signal()
     reprepare_failed_requested = Signal()
+    ligand_selected = Signal(str)  # ligand_id
     config_default_saved = Signal(object)  # CarbonDockConfig
     log_message = Signal(str, str)
 
@@ -169,11 +170,20 @@ class PrepQCStepWidget(QWidget):
 
         self.prepare_btn.clicked.connect(self.prepare_requested.emit)
         self.reprep_btn.clicked.connect(self.reprepare_failed_requested.emit)
+        self.qc_table.itemSelectionChanged.connect(self._on_qc_row_selected)
         self.settings_panel.save_as_default_requested.connect(self._save_as_default)
         self.settings_panel.reset_to_default_requested.connect(lambda: self.apply_config(self._config))
 
         self.apply_config(self._config)
         self.apply_theme("light")
+
+    def _on_qc_row_selected(self) -> None:
+        rows = self.qc_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        cell = self.qc_table.item(rows[0].row(), 0)
+        if cell is not None and cell.text().strip():
+            self.ligand_selected.emit(cell.text().strip())
 
     def apply_config(self, cfg: CarbonDockConfig) -> None:
         self._config = cfg

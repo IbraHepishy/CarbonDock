@@ -146,6 +146,7 @@ class StepperRail(QFrame):
     """Horizontal 40px 8-stage workflow navigation bar (zero inline QSS)."""
 
     step_selected = Signal(int)
+    inspector_toggled = Signal(bool)
 
     BAR_HEIGHT = 40
 
@@ -171,6 +172,16 @@ class StepperRail(QFrame):
 
         layout.addStretch(1)
 
+        self.inspector_toggle_btn = QPushButton("Inspector", self)
+        self.inspector_toggle_btn.setObjectName("stepper_btn_inspector")
+        self.inspector_toggle_btn.setProperty("header_btn", "ghost")
+        self.inspector_toggle_btn.setCheckable(True)
+        self.inspector_toggle_btn.setChecked(False)
+        self.inspector_toggle_btn.setFixedHeight(26)
+        self.inspector_toggle_btn.setToolTip("Show / hide right 3D + 2D molecular inspector")
+        self.inspector_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.inspector_toggle_btn)
+
         self.collapse_btn = QPushButton(self)
         self.collapse_btn.setObjectName("stepper_btn_collapse")
         self.collapse_btn.setProperty("header_btn", "ghost")
@@ -179,6 +190,7 @@ class StepperRail(QFrame):
         self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(self.collapse_btn)
 
+        self.inspector_toggle_btn.toggled.connect(self.inspector_toggled.emit)
         self.collapse_btn.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
         self.set_current_step(0)
         self.apply_theme("light")
@@ -215,5 +227,7 @@ class StepperRail(QFrame):
         p = get_palette(self._theme)
         icon_name = "chevron-right" if self._collapsed else "chevron-left"
         self.collapse_btn.setIcon(svg_icon(icon_name, color=p["muted"], size=13, theme=self._theme))
+        insp_col = p["primary"] if self.inspector_toggle_btn.isChecked() else p["muted"]
+        self.inspector_toggle_btn.setIcon(svg_icon("panel-left", color=insp_col, size=13, theme=self._theme))
         for row in self.rows:
             row.apply_theme(self._theme)

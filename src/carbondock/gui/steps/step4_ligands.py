@@ -59,6 +59,7 @@ class LigandsStepWidget(QWidget):
     """Step 4: Multi-format ligand ingestion, embedded Paste SMILES drawer, MedChem descriptors & 2D preview."""
 
     ligands_changed = Signal()
+    ligand_selected = Signal(str)  # ligand_id
     reference_ligand_set = Signal(object)  # Path
     config_default_saved = Signal(object)  # CarbonDockConfig
     log_message = Signal(str, str)
@@ -608,6 +609,8 @@ class LigandsStepWidget(QWidget):
         lig_id = cell.data(Qt.ItemDataRole.UserRole) if cell is not None else None
         lig = self._project.get_ligand(lig_id) if isinstance(lig_id, str) else None
         self.preview_widget.set_ligand(lig)
+        if lig is not None:
+            self.ligand_selected.emit(lig.id)
 
     def _apply_filter_dialog(self) -> None:
         if self._project is None or not self._project.ligands:

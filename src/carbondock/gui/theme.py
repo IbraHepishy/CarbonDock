@@ -1202,6 +1202,47 @@ QFrame[inspector_header="true"] {{
     border-bottom: 1px solid {p['border']};
 }}
 
+QFrame[inspector_panel="true"] {{
+    background-color: {p['window_bg']};
+    border: none;
+    border-left: 1px solid {p['border']};
+}}
+
+QFrame[inspector_3d_header="true"] {{
+    background-color: {p['viewport_elevated']};
+    border: none;
+    border-bottom: 1px solid {p['border']};
+}}
+
+QLabel[role="inspector_3d_title"] {{
+    color: {p['viewport_fg']};
+    font-family: "IBM Plex Mono", "JetBrains Mono", "Consolas", "Menlo", monospace;
+    font-size: 8.5pt;
+    font-weight: 500;
+}}
+
+QPushButton[inspector_tab="true"] {{
+    background-color: transparent;
+    color: {p['muted']};
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 9px;
+    font-size: 8.2pt;
+    font-weight: 500;
+}}
+
+QPushButton[inspector_tab="true"]:hover {{
+    color: {p['text']};
+    background-color: {p['surface_container']};
+}}
+
+QPushButton[inspector_tab="true"]:checked {{
+    background-color: {p['primary_tint']};
+    color: {p['selection_fg']};
+    border: 1px solid {p['primary']};
+    font-weight: 600;
+}}
+
 QPushButton[mode_segment="true"] {{
     background-color: transparent;
     color: {p['muted']};

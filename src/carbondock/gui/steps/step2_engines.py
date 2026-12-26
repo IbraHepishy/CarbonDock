@@ -267,7 +267,7 @@ class EnginesStepWidget(QWidget):
         self.rmsd_cutoff_spin.setValue(2.0)
         c_form.addWidget(QLabel("Ranking Method:", self.consensus_box))
         c_form.addWidget(self.consensus_method_combo, 1)
-        c_form.addWidget(QLabel("High-Confidence Pose RMSD ≤ (Å):", self.consensus_box))
+        c_form.addWidget(QLabel("Pose Agreement RMSD ≤ (Å):", self.consensus_box))
         c_form.addWidget(self.rmsd_cutoff_spin)
         layout.addWidget(self.consensus_box)
 

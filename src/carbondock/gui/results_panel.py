@@ -140,6 +140,7 @@ class ResultsTab(QWidget):
     compute_redock_rmsd_requested = Signal()
     open_pymol_redock_requested = Signal(object, list)  # (LigandItem, list[PoseResult])
     new_docking_requested = Signal()
+    pose_context_changed = Signal(object, object, object)  # (LigandItem | None, PoseResult | None, PLIPReport | None)
     install_component_requested = Signal(str)
     config_default_saved = Signal(object)  # CarbonDockConfig
     log_message = Signal(str, str)
@@ -444,6 +445,15 @@ class ResultsTab(QWidget):
         self.toggle_3d_btn.blockSignals(True)
         self.toggle_3d_btn.setChecked(bool(visible))
         self.toggle_3d_btn.blockSignals(False)
+
+    def reclaim_3d_viewer(self) -> None:
+        """Re-attach the shared 3Dmol.js viewer back into ResultsTab for Basic Autopilot."""
+        if self.viewer_3d.parent() is not self.main_results_splitter:
+            self.viewer_3d.setParent(self.main_results_splitter)
+            self.main_results_splitter.addWidget(self.viewer_3d)
+            self.main_results_splitter.setStretchFactor(0, 3)
+            self.main_results_splitter.setStretchFactor(1, 2)
+        self.viewer_3d.set_scene_mode("results")
 
     def set_3d_toggle_available(self, enabled: bool) -> None:
         """Keep 3D always visible in Advanced Mode; show toggle button in Basic Autopilot."""
@@ -858,6 +868,7 @@ class ResultsTab(QWidget):
         if lig is None:
             self.viewer_3d.clear()
             self.evidence_panel.clear()
+            self.pose_context_changed.emit(None, None, None)
             return
         active_pose = pose or (self._selected_poses()[0] if self._selected_poses() else lig.best_target_pose)
         active_rep = plip_report
@@ -900,6 +911,9 @@ class ResultsTab(QWidget):
                             consensus_files.append(Path(cand))
                         break
 
+        from carbondock.gui.right_inspector import serialize_plip_for_3d
+
+        inter_payload = serialize_plip_for_3d(active_rep, theme=self._theme)
         title = f"{lig.name} ({lig.id})"
         if active_pose is not None:
             title += f" • Pose #{active_pose.pose_id} ({active_pose.affinity_kcal:.2f} kcal/mol)"
@@ -908,8 +922,11 @@ class ResultsTab(QWidget):
             pose_file,
             ref_path=ref_file,
             consensus_poses=consensus_files,
+            interactions=inter_payload,
             title=title,
+            mode="results",
         )
+        self.pose_context_changed.emit(lig, active_pose, active_rep)
 
     def _on_plip_row_selected(self) -> None:
         rows = self.plip_table.selectionModel().selectedRows()

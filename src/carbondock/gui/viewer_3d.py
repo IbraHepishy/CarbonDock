@@ -1,4 +1,4 @@
-"""Embedded offline 3Dmol.js interactive molecular viewer with Browser & PyMOL fallbacks."""
+"""Embedded local 3Dmol.js interactive molecular viewer with Browser & PyMOL fallbacks."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ _WEBENGINE_ERROR: str = ""
 
 
 def get_3dmol_js_path() -> Path:
-    """Return the path to the locally bundled offline 3Dmol-min.js library."""
+    """Return the path to the locally bundled 3Dmol-min.js library."""
     return Path(__file__).resolve().parents[1] / "data" / "3Dmol-min.js"
 
 
@@ -72,7 +72,7 @@ def build_3dmol_html(
     initial_payload: dict[str, Any] | None = None,
     inline_js: bool = True,
 ) -> str:
-    """Build self-contained offline HTML using bundled 3Dmol-min.js (zero external CDN URLs).
+    """Build self-contained HTML using bundled 3Dmol-min.js (zero external CDN URLs).
 
     Use inline_js=False with QWebEngineView.setHtml(html, baseUrl) to stay well under
     Chromium's 2 MB data-URL limit; use inline_js=True for standalone browser export.
@@ -110,6 +110,8 @@ def build_3dmol_html(
     pocketSticks: true,
     showRef: true,
     showConsensus: true,
+    showBox: true,
+    showPlip3D: true,
     dark: {'true' if dark else 'false'},
     payload: {init_json},
     highlightRes: null
@@ -128,6 +130,78 @@ def build_3dmol_html(
     return viewer;
   }}
 
+  function atomCentroid(atoms) {{
+    if (!atoms || !atoms.length) return null;
+    let sx = 0, sy = 0, sz = 0;
+    for (let i = 0; i < atoms.length; i++) {{
+      sx += atoms[i].x; sy += atoms[i].y; sz += atoms[i].z;
+    }}
+    return {{ x: sx / atoms.length, y: sy / atoms.length, z: sz / atoms.length }};
+  }}
+
+  function nearestAtomPair(resAtoms, poseAtoms) {{
+    if (!resAtoms || !resAtoms.length || !poseAtoms || !poseAtoms.length) return null;
+    let best = null, bestD2 = Infinity;
+    for (let i = 0; i < resAtoms.length; i++) {{
+      const a = resAtoms[i];
+      if (a.elem === 'H') continue;
+      for (let j = 0; j < poseAtoms.length; j++) {{
+        const b = poseAtoms[j];
+        if (b.elem === 'H') continue;
+        const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bestD2) {{
+          bestD2 = d2;
+          best = {{ start: {{x: a.x, y: a.y, z: a.z}}, end: {{x: b.x, y: b.y, z: b.z}} }};
+        }}
+      }}
+    }}
+    return best;
+  }}
+
+  function drawSearchBox(v, box) {{
+    if (!box || !box.center || !box.size) return;
+    const cx = box.center[0], cy = box.center[1], cz = box.center[2];
+    const hx = box.size[0] * 0.5, hy = box.size[1] * 0.5, hz = box.size[2] * 0.5;
+    const corners = [
+      {{x: cx - hx, y: cy - hy, z: cz - hz}},
+      {{x: cx + hx, y: cy - hy, z: cz - hz}},
+      {{x: cx + hx, y: cy + hy, z: cz - hz}},
+      {{x: cx - hx, y: cy + hy, z: cz - hz}},
+      {{x: cx - hx, y: cy - hy, z: cz + hz}},
+      {{x: cx + hx, y: cy - hy, z: cz + hz}},
+      {{x: cx + hx, y: cy + hy, z: cz + hz}},
+      {{x: cx - hx, y: cy + hy, z: cz + hz}}
+    ];
+    const edges = [
+      [0,1],[1,2],[2,3],[3,0],
+      [4,5],[5,6],[6,7],[7,4],
+      [0,4],[1,5],[2,6],[3,7]
+    ];
+    edges.forEach(function(e) {{
+      v.addCylinder({{
+        start: corners[e[0]],
+        end: corners[e[1]],
+        radius: 0.14,
+        color: '#3EAEDE',
+        fromCap: 1,
+        toCap: 1
+      }});
+    }});
+    v.addLabel(
+      'Box: ' + Number(box.size[0]).toFixed(1) + ' × ' + Number(box.size[1]).toFixed(1) + ' × ' + Number(box.size[2]).toFixed(1) + ' Å',
+      {{
+        position: {{x: cx - hx, y: cy + hy + 1.0, z: cz + hz}},
+        fontSize: 11,
+        fontColor: '#E0F2FE',
+        backgroundColor: '#0F2936',
+        backgroundOpacity: 0.88,
+        borderColor: '#3EAEDE',
+        borderThickness: 1
+      }}
+    );
+  }}
+
   function renderScene() {{
     const v = ensureViewer();
     if (!v) return;
@@ -135,37 +209,116 @@ def build_3dmol_html(
     v.setBackgroundColor(state.dark ? '#0F1419' : '#FFFFFF');
     const p = state.payload;
     if (!p) {{
-      document.getElementById('overlay').textContent = 'Select a ligand pose to view in 3D';
+      document.getElementById('overlay').textContent = 'Select a structure or pose to view in 3D';
       v.render();
       return;
     }}
+    const mode = (p.mode || 'results').toLowerCase();
     document.getElementById('overlay').textContent = p.title || '';
 
     let recModel = null;
     let poseModel = null;
 
-    if (p.receptor && p.receptor.data) {{
+    if (mode !== 'ligand' && p.receptor && p.receptor.data) {{
       recModel = v.addModel(p.receptor.data, p.receptor.fmt || 'pdb');
       if (state.cartoon) {{
         recModel.setStyle({{}}, {{cartoon: {{color: state.dark ? '#64748B' : '#94A3B8', opacity: 0.88}}}});
       }} else {{
         recModel.setStyle({{}}, {{line: {{color: state.dark ? '#475569' : '#CBD5E1', opacity: 0.6}}}});
       }}
+      if (mode === 'receptor') {{
+        v.addStyle({{model: recModel.getID(), hetflag: true}}, {{stick: {{radius: 0.16, colorscheme: 'default'}}}});
+      }}
       if (state.surface) {{
-        v.addSurface($3Dmol.SurfaceType.VDW, {{opacity: 0.30, color: state.dark ? '#334155' : '#E2E8F0'}}, {{model: recModel.getID()}});
+        v.addSurface($3Dmol.SurfaceType.VDW, {{opacity: 0.28, color: state.dark ? '#334155' : '#E2E8F0'}}, {{model: recModel.getID()}});
       }}
     }}
 
-    if (p.pose && p.pose.data) {{
+    if (mode !== 'receptor' && p.pose && p.pose.data) {{
       poseModel = v.addModel(p.pose.data, p.pose.fmt || 'sdf');
-      poseModel.setStyle({{}}, {{stick: {{radius: 0.22, colorscheme: 'cyanCarbon'}}}});
+      poseModel.setStyle({{}}, {{stick: {{radius: 0.24, colorscheme: mode === 'ligand' ? 'Jmol' : 'cyanCarbon'}}}});
     }}
 
-    if (recModel && state.pocketSticks && poseModel) {{
+    if (mode === 'pocket') {{
+      if (p.pocket && p.pocket.center) {{
+        const pc = p.pocket.center;
+        const rad = Number(p.pocket.radius || 6.0);
+        v.addSphere({{
+          center: {{x: pc[0], y: pc[1], z: pc[2]}},
+          radius: rad,
+          color: '#26B8A8',
+          opacity: 0.22
+        }});
+      }}
+      if (state.showBox && p.box && p.box.center && p.box.size) {{
+        drawSearchBox(v, p.box);
+      }}
+      if (recModel && p.box && p.box.center) {{
+        const bc = p.box.center;
+        v.addStyle(
+          {{model: recModel.getID(), within: {{distance: 6.0, sel: {{x: bc[0], y: bc[1], z: bc[2]}}}}}},
+          {{stick: {{radius: 0.10, colorscheme: 'grayCarbon'}}}}
+        );
+      }}
+    }}
+
+    if (mode === 'results' && recModel && state.pocketSticks && poseModel) {{
       v.addStyle(
         {{model: recModel.getID(), within: {{distance: 5.0, sel: {{model: poseModel.getID()}}}}}},
         {{stick: {{radius: 0.12, colorscheme: 'grayCarbon'}}}}
       );
+    }}
+
+    if (mode === 'results' && recModel && poseModel && state.showPlip3D && p.interactions && p.interactions.length) {{
+      const poseAtoms = poseModel.selectedAtoms({{}});
+      p.interactions.forEach(function(inter) {{
+        const resiInt = parseInt(inter.resi, 10);
+        if (isNaN(resiInt)) return;
+        const resSel = inter.chain
+          ? {{model: recModel.getID(), chain: inter.chain, resi: resiInt}}
+          : {{model: recModel.getID(), resi: resiInt}};
+        const resAtoms = recModel.selectedAtoms(resSel);
+        if (!resAtoms || !resAtoms.length) return;
+        const col = inter.color || '#26B8A8';
+        v.addStyle(resSel, {{stick: {{radius: 0.18, colorscheme: 'grayCarbon'}}}});
+        const pair = nearestAtomPair(resAtoms, poseAtoms);
+        if (pair) {{
+          v.addCylinder({{
+            start: pair.start,
+            end: pair.end,
+            radius: 0.08,
+            dashed: true,
+            dashLength: 0.28,
+            gapLength: 0.18,
+            color: col
+          }});
+        }}
+        const lblText = inter.label || ((inter.resn || '') + inter.resi + (inter.distance ? ' ' + Number(inter.distance).toFixed(1) + ' Å' : ''));
+        v.addLabel(lblText, {{
+          position: atomCentroid(resAtoms),
+          fontSize: 10,
+          fontColor: '#E2E8F0',
+          backgroundColor: '#152826',
+          backgroundOpacity: 0.85,
+          borderColor: col,
+          borderThickness: 1
+        }});
+      }});
+    }}
+
+    if (state.showRef && p.ref && p.ref.data && mode !== 'ligand') {{
+      const refModel = v.addModel(p.ref.data, p.ref.fmt || 'pdb');
+      refModel.setStyle({{}}, {{stick: {{radius: 0.19, colorscheme: mode === 'pocket' ? 'orangeCarbon' : 'greenCarbon', opacity: 0.90}}}});
+    }}
+
+    if (mode === 'results' && state.showConsensus && p.consensus && p.consensus.length) {{
+      const colors = ['magentaCarbon', 'yellowCarbon', 'orangeCarbon', 'blueCarbon'];
+      p.consensus.forEach(function(item, idx) {{
+        if (item && item.data) {{
+          const m = v.addModel(item.data, item.fmt || 'sdf');
+          m.setStyle({{}}, {{stick: {{radius: 0.15, colorscheme: colors[idx % colors.length], opacity: 0.78}}}});
+        }}
+      }});
     }}
 
     if (recModel && state.highlightRes) {{
@@ -188,25 +341,14 @@ def build_3dmol_html(
         );
         v.zoomTo(hSel, 400);
       }}
+    }} else if (mode === 'pocket' && p.box && p.box.center && p.box.size) {{
+      const bc = p.box.center;
+      const r = Math.max(p.box.size[0], p.box.size[1], p.box.size[2]) * 0.65;
+      v.zoomTo({{center: {{x: bc[0], y: bc[1], z: bc[2]}}, radius: r}});
     }} else if (poseModel) {{
       v.zoomTo({{model: poseModel.getID()}});
     }} else if (recModel) {{
       v.zoomTo({{model: recModel.getID()}});
-    }}
-
-    if (state.showRef && p.ref && p.ref.data) {{
-      const refModel = v.addModel(p.ref.data, p.ref.fmt || 'pdb');
-      refModel.setStyle({{}}, {{stick: {{radius: 0.18, colorscheme: 'greenCarbon', opacity: 0.85}}}});
-    }}
-
-    if (state.showConsensus && p.consensus && p.consensus.length) {{
-      const colors = ['magentaCarbon', 'yellowCarbon', 'orangeCarbon', 'blueCarbon'];
-      p.consensus.forEach(function(item, idx) {{
-        if (item && item.data) {{
-          const m = v.addModel(item.data, item.fmt || 'sdf');
-          m.setStyle({{}}, {{stick: {{radius: 0.15, colorscheme: colors[idx % colors.length], opacity: 0.78}}}});
-        }}
-      }});
     }}
 
     v.render();
@@ -278,14 +420,16 @@ def _read_struct_payload(path: Path | str | None) -> dict[str, str] | None:
 
 
 class Embedded3DViewerWidget(QWidget):
-    """Offline 3Dmol.js viewer widget with Browser & PyMOL handoff and ABI-safe fallback."""
+    """Local 3Dmol.js viewer supporting receptor, ligand, pocket+box, and PLIP 3D modes."""
 
     open_pymol_requested = Signal()
     install_component_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("embedded_3d_viewer")
         self._theme = "light"
+        self._scene_mode = "results"
         self._use_webengine = has_webengine() and get_3dmol_js_path().is_file()
         self._page_ready = False
         self._pending_payload: dict[str, Any] | None = None
@@ -296,39 +440,56 @@ class Embedded3DViewerWidget(QWidget):
             "pocketSticks": True,
             "showRef": True,
             "showConsensus": True,
+            "showBox": True,
+            "showPlip3D": True,
         }
 
         root = QVBoxLayout(self)
         root.setContentsMargins(4, 4, 4, 4)
         root.setSpacing(6)
 
-        # Toolbar
-        bar = QHBoxLayout()
-        bar.setSpacing(4)
+        # Compact 2-row toolbar so every control stays legible inside the 440px+ right inspector
+        row_styles = QHBoxLayout()
+        row_styles.setSpacing(4)
         self.cartoon_btn = self._toggle_btn("Cartoon", True)
         self.surface_btn = self._toggle_btn("Surface", False)
         self.pocket_btn = self._toggle_btn("Pocket", True)
+        self.box_btn = self._toggle_btn("Box", True)
+        self.plip_3d_btn = self._toggle_btn("PLIP 3D", True)
         self.ref_btn = self._toggle_btn("Ref", True)
         self.consensus_btn = self._toggle_btn("Consensus", True)
-        self.reset_btn = QPushButton("Reset", self)
-        self.browser_btn = QPushButton("Open 3D in Browser", self)
-        self.png_btn = QPushButton("Save PNG", self)
-        self.pymol_btn = QPushButton("Open in PyMOL", self)
-        self.pymol_btn.setProperty("variant", "primary")
         for b in (
             self.cartoon_btn,
             self.surface_btn,
             self.pocket_btn,
+            self.box_btn,
+            self.plip_3d_btn,
             self.ref_btn,
             self.consensus_btn,
         ):
-            bar.addWidget(b)
-        bar.addStretch(1)
-        bar.addWidget(self.reset_btn)
-        bar.addWidget(self.browser_btn)
-        bar.addWidget(self.png_btn)
-        bar.addWidget(self.pymol_btn)
-        root.addLayout(bar)
+            b.setProperty("inspector_tab", True)
+            row_styles.addWidget(b)
+        row_styles.addStretch(1)
+        root.addLayout(row_styles)
+
+        row_actions = QHBoxLayout()
+        row_actions.setSpacing(4)
+        self.reset_btn = QPushButton("Reset", self)
+        self.reset_btn.setProperty("header_btn", "bordered")
+        self.browser_btn = QPushButton("Browser", self)
+        self.browser_btn.setProperty("header_btn", "bordered")
+        self.browser_btn.setToolTip("Open interactive 3Dmol.js scene in web browser")
+        self.png_btn = QPushButton("Save PNG", self)
+        self.png_btn.setProperty("header_btn", "bordered")
+        self.pymol_btn = QPushButton("PyMOL", self)
+        self.pymol_btn.setProperty("variant", "primary")
+        self.pymol_btn.setToolTip("Open scene in PyMOL")
+        row_actions.addWidget(self.reset_btn)
+        row_actions.addWidget(self.browser_btn)
+        row_actions.addWidget(self.png_btn)
+        row_actions.addStretch(1)
+        row_actions.addWidget(self.pymol_btn)
+        root.addLayout(row_actions)
 
         self.web_view = None
         self.fallback_card: QFrame | None = None
@@ -355,25 +516,24 @@ class Embedded3DViewerWidget(QWidget):
 
         if self.web_view is None:
             card = QFrame(self)
-            card.setProperty("card", True)
+            card.setProperty("surface", "card")
             clay = QVBoxLayout(card)
             clay.setAlignment(Qt.AlignmentFlag.AlignCenter)
             clay.setSpacing(10)
             self.fallback_title = QLabel("3Dmol.js Interactive Viewer", card)
-            self.fallback_title.setStyleSheet("font-size: 11pt; font-weight: 700;")
+            self.fallback_title.setProperty("role", "card_title")
             self.fallback_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             is_offscreen = os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen"
             diag_err = webengine_init_err or (_WEBENGINE_ERROR if not is_offscreen else "")
             if is_offscreen:
                 msg = (
-                    "Running in headless/offscreen mode — live WebGL viewport is disabled.\n"
-                    "Click 'Open 3D in Browser' or 'Open in PyMOL' to inspect poses interactively."
+                    "Headless display session — live WebGL viewport is paused.\n"
+                    "Click 'Open 3D in Browser' or 'Open in PyMOL' to inspect interactively."
                 )
             else:
                 msg = (
                     "Embedded QtWebEngine viewport is unavailable in this Qt6 environment.\n"
-                    "You can view the exact 3Dmol.js scene with 'Open 3D in Browser', "
-                    "launch PyMOL, or install matching conda-forge qt6-webengine."
+                    "Use 'Open 3D in Browser', launch PyMOL, or install matching qt6-webengine."
                 )
             self.fallback_lbl = QLabel(msg, card)
             self.fallback_lbl.setWordWrap(True)
@@ -387,10 +547,10 @@ class Embedded3DViewerWidget(QWidget):
             fb_browser_btn = QPushButton("Open 3D in Browser", card)
             fb_browser_btn.setProperty("variant", "primary")
             fb_browser_btn.clicked.connect(self.open_in_browser)
-            fb_install_btn = QPushButton("Install Embedded 3D (WebEngine)...", card)
-            fb_install_btn.clicked.connect(lambda: self.install_component_requested.emit("PySide6-WebEngine"))
             btn_row.addWidget(fb_browser_btn)
             if not is_offscreen:
+                fb_install_btn = QPushButton("Install Embedded 3D (WebEngine)...", card)
+                fb_install_btn.clicked.connect(lambda: self.install_component_requested.emit("PySide6-WebEngine"))
                 btn_row.addWidget(fb_install_btn)
             clay.addLayout(btn_row)
 
@@ -398,8 +558,7 @@ class Embedded3DViewerWidget(QWidget):
                 detail = QLabel(f"Detail: {diag_err[:220]}", card)
                 detail.setWordWrap(True)
                 detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                detail.setProperty("role", "muted")
-                detail.setStyleSheet("font-size: 8pt;")
+                detail.setProperty("role", "step_sub")
                 clay.addWidget(detail)
 
             self.fallback_card = card
@@ -409,12 +568,15 @@ class Embedded3DViewerWidget(QWidget):
         self.cartoon_btn.toggled.connect(lambda v: self._set_style("cartoon", v))
         self.surface_btn.toggled.connect(lambda v: self._set_style("surface", v))
         self.pocket_btn.toggled.connect(lambda v: self._set_style("pocketSticks", v))
+        self.box_btn.toggled.connect(lambda v: self._set_style("showBox", v))
+        self.plip_3d_btn.toggled.connect(lambda v: self._set_style("showPlip3D", v))
         self.ref_btn.toggled.connect(lambda v: self._set_style("showRef", v))
         self.consensus_btn.toggled.connect(lambda v: self._set_style("showConsensus", v))
         self.reset_btn.clicked.connect(self._reset_view)
         self.browser_btn.clicked.connect(self.open_in_browser)
         self.png_btn.clicked.connect(self._save_png)
         self.pymol_btn.clicked.connect(self.open_pymol_requested.emit)
+        self.set_scene_mode("results")
         self.apply_theme("light")
 
     def _toggle_btn(self, label: str, checked: bool) -> QPushButton:
@@ -422,6 +584,23 @@ class Embedded3DViewerWidget(QWidget):
         btn.setCheckable(True)
         btn.setChecked(checked)
         return btn
+
+    def set_scene_mode(self, mode: str) -> None:
+        """Show only context-relevant 3D style controls for the active workflow step."""
+        m = str(mode or "results").strip().lower()
+        self._scene_mode = m if m in {"receptor", "ligand", "pocket", "results"} else "results"
+        is_rec = self._scene_mode == "receptor"
+        is_lig = self._scene_mode == "ligand"
+        is_pk = self._scene_mode == "pocket"
+        is_res = self._scene_mode == "results"
+        self.cartoon_btn.setVisible(not is_lig)
+        self.surface_btn.setVisible(not is_lig)
+        self.pocket_btn.setVisible(is_res)
+        self.box_btn.setVisible(is_pk)
+        self.plip_3d_btn.setVisible(is_res)
+        self.ref_btn.setVisible(is_rec or is_pk or is_res)
+        self.consensus_btn.setVisible(is_res)
+        self.pymol_btn.setVisible(is_res or is_pk or is_rec)
 
     def _on_load_finished(self, ok: bool) -> None:
         self._page_ready = bool(ok)
@@ -454,7 +633,7 @@ class Embedded3DViewerWidget(QWidget):
         self._run_js("window.cdResetView();")
 
     def open_in_browser(self) -> Path | None:
-        """Write a self-contained offline 3Dmol.js HTML scene and open it in the default browser."""
+        """Write a self-contained 3Dmol.js HTML scene and open it in the default browser."""
         html = build_3dmol_html(dark=(self._theme == "dark"), initial_payload=self._pending_payload)
         out_path = Path(tempfile.gettempdir()) / "carbondock_3d_view.html"
         out_path.write_text(html, encoding="utf-8")
@@ -493,16 +672,23 @@ class Embedded3DViewerWidget(QWidget):
         consensus_poses: list[Path | str] | None = None,
         interactions: list[dict[str, Any]] | None = None,
         title: str = "",
+        mode: str = "results",
+        box: dict[str, Any] | None = None,
+        pocket: dict[str, Any] | None = None,
     ) -> None:
-        """Load receptor + docked pose (+ optional co-crystal ref / consensus overlay) into 3Dmol.js."""
+        """Load receptor, ligand, pocket+box, or docked pose with 3D PLIP interactions."""
+        self.set_scene_mode(mode)
         self._last_title = title
         payload: dict[str, Any] = {
+            "mode": self._scene_mode,
             "title": title,
             "receptor": _read_struct_payload(receptor_pdb),
             "pose": _read_struct_payload(pose_path),
             "ref": _read_struct_payload(ref_path),
             "consensus": [p for item in (consensus_poses or []) if (p := _read_struct_payload(item)) is not None],
             "interactions": list(interactions or []),
+            "box": box,
+            "pocket": pocket,
         }
         self._pending_payload = payload
         if self.fallback_card is not None:
@@ -510,7 +696,7 @@ class Embedded3DViewerWidget(QWidget):
         self._push_payload(payload)
 
     def highlight_interaction(self, interaction: dict[str, Any] | None) -> None:
-        """Zoom and highlight a residue/interaction selected from the PLIP table."""
+        """Zoom and highlight a residue/interaction selected from the 2D panel or PLIP table."""
         if self.web_view is not None and self._page_ready:
             self._run_js(f"window.cdHighlightInteraction({json.dumps(interaction)});")
 

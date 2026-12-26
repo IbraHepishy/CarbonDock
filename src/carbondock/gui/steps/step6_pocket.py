@@ -42,6 +42,7 @@ class PocketBoxStepWidget(QWidget):
     """Step 6: Ranked pockets table, hetero/residue/custom box modes, and PyMOL box preview."""
 
     boxes_ready = Signal(dict, dict)  # (target_boxes, offtarget_boxes)
+    box_preview_changed = Signal(object, object)  # (DockingBox, PocketInfo | None)
     preview_box_requested = Signal(tuple, tuple, list)  # (center, size, pocket_residues)
     install_component_requested = Signal(str)
     config_default_saved = Signal(object)  # CarbonDockConfig
@@ -218,9 +219,12 @@ class PocketBoxStepWidget(QWidget):
 
         # Signals
         self.mode_combo.currentIndexChanged.connect(self._update_visibility)
+        self.mode_combo.currentIndexChanged.connect(lambda _i: self._emit_box_preview())
         self.hetero_combo.currentIndexChanged.connect(self._on_hetero_selected)
         self.detect_btn.clicked.connect(self.detect_pockets)
         self.pocket_table.itemSelectionChanged.connect(self._on_pocket_row_selected)
+        for sp in (self.cx, self.cy, self.cz, self.sx, self.sy, self.sz):
+            sp.valueChanged.connect(lambda _v: self._emit_box_preview())
         self.res_edit.textChanged.connect(self._validate_residues)
         self.compute_btn.clicked.connect(self.compute_boxes)
         self.preview_btn.clicked.connect(self._emit_preview)
@@ -324,6 +328,7 @@ class PocketBoxStepWidget(QWidget):
         self.cx.setValue(cx)
         self.cy.setValue(cy)
         self.cz.setValue(cz)
+        self._emit_box_preview()
 
     def _update_visibility(self) -> None:
         mode = self._current_mode()
@@ -568,6 +573,10 @@ class PocketBoxStepWidget(QWidget):
         pk = self._selected_pocket()
         if pk is not None:
             self._apply_pocket(pk)
+            self._emit_box_preview()
+
+    def _emit_box_preview(self) -> None:
+        self.box_preview_changed.emit(self._to_box(), self._selected_pocket())
 
     def _to_box(self) -> DockingBox:
         mode = self._current_mode()
@@ -637,6 +646,7 @@ class PocketBoxStepWidget(QWidget):
                 )
         self.log_message.emit("success", self.summary_lbl.text())
         self.boxes_ready.emit(target_boxes, offtarget_boxes)
+        self._emit_box_preview()
 
     def _emit_preview(self) -> None:
         center = (self.cx.value(), self.cy.value(), self.cz.value())

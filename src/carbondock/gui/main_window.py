@@ -81,6 +81,7 @@ from carbondock.gui.environment_dialog import (
 )
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.results_panel import ResultsTab
+from carbondock.gui.right_inspector import RightMolecularInspector
 from carbondock.gui.selection_store import SelectionStore
 from carbondock.gui.settings_panel import SettingsTab
 from carbondock.gui.start_lobby import StartLobbyWidget
@@ -132,6 +133,7 @@ class MainWindow(QMainWindow):
         self._basic_3d_visible = False
         self._in_lobby = True
         self._advanced_steps_dirty = True
+        self._inspector_user_override: bool | None = None
         self._cancel_event = threading.Event()
         self._runners_lock = threading.Lock()
         self._active_runners: set[TaskRunner] = set()
@@ -236,7 +238,19 @@ class MainWindow(QMainWindow):
         f_lay.addWidget(self.next_btn)
         c_lay.addWidget(self.step_footer)
 
-        ws_lay.addWidget(content_col, 1)
+        self.advanced_splitter = QSplitter(Qt.Orientation.Horizontal, self.advanced_workspace)
+        self.advanced_splitter.setObjectName("advanced_splitter")
+        self.advanced_splitter.setChildrenCollapsible(False)
+        self.advanced_splitter.addWidget(content_col)
+
+        self.right_inspector = RightMolecularInspector(self.advanced_splitter)
+        self.advanced_splitter.addWidget(self.right_inspector)
+        self.advanced_splitter.setStretchFactor(0, 3)
+        self.advanced_splitter.setStretchFactor(1, 2)
+        self.advanced_splitter.setSizes([860, 560])
+        self.right_inspector.hide()
+
+        ws_lay.addWidget(self.advanced_splitter, 1)
         self.workspace_stack.addWidget(self.advanced_workspace)
         self.main_splitter.addWidget(self.workspace_stack)
 
@@ -342,8 +356,13 @@ class MainWindow(QMainWindow):
 
         # Navigation
         self.stepper_rail.step_selected.connect(self.go_to_step)
+        self.stepper_rail.inspector_toggled.connect(self._on_inspector_toggled)
         self.back_btn.clicked.connect(lambda: self.go_to_step(self.step_stack.currentIndex() - 1))
         self.next_btn.clicked.connect(lambda: self.go_to_step(self.step_stack.currentIndex() + 1))
+
+        # Right molecular inspector & SelectionStore sync
+        self.right_inspector.residue_clicked.connect(self._on_inspector_residue_clicked)
+        self.selection.ligand_changed.connect(self._on_selection_ligand_changed)
 
         # Activity log drawer resize in splitter
         self.activity_log.drawer_toggled.connect(self._on_log_drawer_toggled)
@@ -370,6 +389,7 @@ class MainWindow(QMainWindow):
 
         # Step 4
         self.step4_ligands.ligands_changed.connect(self._on_ligands_changed)
+        self.step4_ligands.ligand_selected.connect(self.selection.set_ligand)
         self.step4_ligands.reference_ligand_set.connect(self._on_reference_ligand_set)
         self.step4_ligands.config_default_saved.connect(self._on_config_changed)
         self.step4_ligands.log_message.connect(self.activity_log.append_log)
@@ -377,11 +397,13 @@ class MainWindow(QMainWindow):
         # Step 5
         self.step5_prep.prepare_requested.connect(lambda: self._run_preparation(failed_only=False))
         self.step5_prep.reprepare_failed_requested.connect(lambda: self._run_preparation(failed_only=True))
+        self.step5_prep.ligand_selected.connect(self.selection.set_ligand)
         self.step5_prep.config_default_saved.connect(self._on_config_changed)
         self.step5_prep.log_message.connect(self.activity_log.append_log)
 
         # Step 6
         self.step6_pocket.boxes_ready.connect(self._on_boxes_ready)
+        self.step6_pocket.box_preview_changed.connect(self._on_pocket_preview_changed)
         self.step6_pocket.preview_box_requested.connect(self._preview_box_in_pymol)
         self.step6_pocket.install_component_requested.connect(self._install_component_interactive)
         self.step6_pocket.config_default_saved.connect(self._on_config_changed)
@@ -403,6 +425,7 @@ class MainWindow(QMainWindow):
         self.results_tab.compute_redock_rmsd_requested.connect(self._compute_redock_rmsd)
         self.results_tab.open_pymol_redock_requested.connect(self._open_pymol_redock)
         self.results_tab.new_docking_requested.connect(self._reset_for_new_docking)
+        self.results_tab.pose_context_changed.connect(self._on_results_pose_context_changed)
         self.results_tab.install_component_requested.connect(self._install_component_interactive)
         self.results_tab.config_default_saved.connect(self._on_config_changed)
         self.results_tab.log_message.connect(self.activity_log.append_log)
@@ -433,11 +456,88 @@ class MainWindow(QMainWindow):
                 self._adv_results_layout.addWidget(self.results_tab, 1)
             self.results_tab.show()
             self.results_tab.set_3d_toggle_available(False)
-            self.results_tab.set_3d_viewer_visible(True)
+            self.right_inspector.mount_3d_viewer(self.results_tab.viewer_3d)
+            self.results_tab.viewer_3d.show()
         else:
+            self.results_tab.reclaim_3d_viewer()
             self.basic_autopilot.mount_results_widget(self.results_tab)
             self.results_tab.set_3d_toggle_available(True)
             self.results_tab.set_3d_viewer_visible(self._basic_3d_visible)
+
+    def _on_inspector_toggled(self, visible: bool) -> None:
+        self._inspector_user_override = bool(visible)
+        self.right_inspector.setVisible(bool(visible))
+        self.stepper_rail.apply_theme(self.config.ui.theme)
+        if visible:
+            self._refresh_right_inspector_for_step(self.step_stack.currentIndex())
+
+    def _refresh_right_inspector_for_step(self, step_index: int) -> None:
+        if step_index == 2:
+            chains = self.step3_receptor._selected_chain_codes() if hasattr(self.step3_receptor, "_selected_chain_codes") else None
+            self.right_inspector.show_receptor_context(self.project, selected_chains=chains)
+        elif step_index in (3, 4):
+            lig = self.project.get_ligand(self.selection.ligand_id) if (self.project and self.selection.ligand_id) else None
+            if lig is None and self.project and self.project.ligands:
+                lig = self.project.ligands[0]
+            self.right_inspector.show_ligand_context(lig)
+        elif step_index == 5:
+            box = self.step6_pocket._to_box() if hasattr(self.step6_pocket, "_to_box") else None
+            pocket = self.step6_pocket._selected_pocket() if hasattr(self.step6_pocket, "_selected_pocket") else None
+            self.right_inspector.show_pocket_context(
+                self.project,
+                box=box,
+                pocket=pocket,
+                cocrystal_names=self._cocrystal_names,
+            )
+        elif step_index == 7:
+            lig = self.results_tab._current_ligand
+            poses = self.results_tab._selected_poses() if hasattr(self.results_tab, "_selected_poses") else []
+            pose = poses[0] if poses else (lig.best_target_pose if lig else None)
+            rep = self.results_tab._current_report
+            self.right_inspector.show_results_context(self.project, lig, pose, rep)
+            self.results_tab.viewer_3d.set_scene_mode("results")
+        else:
+            self.right_inspector.set_step_mode(step_index)
+
+    def _on_selection_ligand_changed(self, ligand_id: str) -> None:
+        if self._ui_mode != "advanced" or self.project is None:
+            return
+        if self.step_stack.currentIndex() in (3, 4):
+            lig = self.project.get_ligand(ligand_id)
+            if lig is not None:
+                self.right_inspector.show_ligand_context(lig)
+
+    def _on_pocket_preview_changed(self, box: object, pocket: object) -> None:
+        if self._ui_mode != "advanced" or self.step_stack.currentIndex() != 5:
+            return
+        self.right_inspector.show_pocket_context(
+            self.project,
+            box=box if isinstance(box, DockingBox) else None,
+            pocket=pocket,  # type: ignore[arg-type]
+            cocrystal_names=self._cocrystal_names,
+        )
+
+    def _on_results_pose_context_changed(self, lig: object, pose: object, report: object) -> None:
+        if self._ui_mode != "advanced" or self.step_stack.currentIndex() != 7:
+            return
+        self.right_inspector.show_results_context(
+            self.project,
+            lig if isinstance(lig, LigandItem) else None,
+            pose if isinstance(pose, PoseResult) else None,
+            report if isinstance(report, PLIPReport) else None,
+        )
+
+    def _on_inspector_residue_clicked(self, chain: str, resi: int, resn: str) -> None:
+        self.selection.set_residue(chain, resi, resn)
+        if resi >= 0:
+            self.results_tab.viewer_3d.highlight_interaction(
+                {
+                    "chain": chain,
+                    "resi": str(resi),
+                    "resn": resn,
+                    "label": f"{resn}{resi}",
+                }
+            )
 
     def show_start_lobby(self) -> None:
         self._in_lobby = True
@@ -509,6 +609,7 @@ class MainWindow(QMainWindow):
             self.workspace_stack.setCurrentWidget(self.advanced_workspace)
         self.step_stack.setCurrentIndex(clamped)
         self.stepper_rail.set_current_step(clamped)
+        self.selection.set_step(clamped)
         title = STEP_DEFINITIONS[clamped][0]
         self.step_indicator_lbl.setText(f"Step {clamped + 1} of 8 — {title}")
         self.back_btn.setEnabled(clamped > 0)
@@ -519,6 +620,18 @@ class MainWindow(QMainWindow):
             self.step6_pocket.set_project(self.project)
         elif clamped == 6:
             self.step7_run.refresh_from_project(self.project)
+
+        default_show = clamped in {2, 3, 4, 5, 7}
+        show_insp = self._inspector_user_override if self._inspector_user_override is not None else default_show
+        self.right_inspector.setVisible(show_insp)
+        self.stepper_rail.inspector_toggle_btn.blockSignals(True)
+        self.stepper_rail.inspector_toggle_btn.setChecked(show_insp)
+        self.stepper_rail.inspector_toggle_btn.blockSignals(False)
+        self.stepper_rail.apply_theme(self.config.ui.theme)
+        if show_insp:
+            self._refresh_right_inspector_for_step(clamped)
+        else:
+            self.right_inspector.set_step_mode(clamped)
 
     def _on_log_drawer_toggled(self, expanded: bool) -> None:
         total = max(480, self.main_splitter.height())
@@ -664,6 +777,9 @@ class MainWindow(QMainWindow):
         self.back_btn.setIcon(svg_icon("arrow-left", color=p["muted"], size=13, theme=resolved))
         self.next_btn.setIcon(svg_icon("arrow-right", color=p["primary_text"], size=13, theme=resolved))
         self.results_tab.apply_theme(resolved)
+        self.right_inspector.apply_theme(resolved)
+        if self._ui_mode == "advanced" and self.right_inspector.isVisible():
+            self._refresh_right_inspector_for_step(self.step_stack.currentIndex())
         if self._env_tab is not None:
             self._env_tab.apply_theme_icons(resolved)
 
@@ -1117,6 +1233,8 @@ class MainWindow(QMainWindow):
         self.basic_autopilot.refresh_from_project(self.project)
         if self.project is not None and self.project.target is not None and self.project.target.source_path:
             self._trigger_cocrystal_name_lookup(Path(self.project.target.source_path))
+        if self._ui_mode == "advanced" and self.step_stack.currentIndex() in (2, 5):
+            self._refresh_right_inspector_for_step(self.step_stack.currentIndex())
 
     def _on_reference_ligand_set(self, ref_path: Path) -> None:
         if self.project is not None:

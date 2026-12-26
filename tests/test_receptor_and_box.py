@@ -155,3 +155,36 @@ class TestReceptorAndBox(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_sequence_and_pocket_residue_extraction(tmp_path: Path) -> None:
+    """Verify headless 1-letter sequence extraction, gap detection, and pocket radial mapping."""
+    from carbondock.chemistry.sequence_pocket import extract_chain_sequences, extract_pocket_residues
+
+    pdb = tmp_path / "seq_test.pdb"
+    lines = [
+        "ATOM      1  CA  LEU A 694       1.000   0.000   0.000  1.00 20.00           C\n",
+        "ATOM      2  CA  GLY A 695       4.200   0.000   0.000  1.00 20.00           C\n",
+        "ATOM      3  CA  MET A 769       0.000   3.800   0.000  1.00 20.00           C\n",
+        "ATOM      4  CA  ASP A 831      -3.500  -1.000   0.000  1.00 20.00           C\n",
+        "ATOM      5  CA  ALA B  10      25.000  25.000  25.000  1.00 20.00           C\n",
+        "END\n",
+    ]
+    pdb.write_text("".join(lines), encoding="utf-8")
+    info = StructureInfo.from_cache(pdb)
+
+    chains = extract_chain_sequences(info, site_coords=[(0.0, 0.0, 0.0)], pocket_cutoff=5.0)
+    assert [c["chain"] for c in chains] == ["A", "B"]
+    ch_a = chains[0]
+    assert "".join(r["code"] for r in ch_a["residues"]) == "LGMD"
+    assert ch_a["gaps"] == [(696, 768), (770, 830)]
+    assert ch_a["pocket_count"] == 4
+    assert chains[1]["pocket_count"] == 0
+
+    pocket_res = extract_pocket_residues(info, center=(0.0, 0.0, 0.0), cutoff=6.0, selected_chains=["A"])
+    assert len(pocket_res) == 4
+    assert pocket_res[0]["resn"] == "LEU"
+    assert pocket_res[0]["role"] == "hydrophobic"
+    assert pocket_res[0]["distance"] == 1.0
+    assert any(r["resn"] == "ASP" and r["role"] == "charged_neg" for r in pocket_res)
+

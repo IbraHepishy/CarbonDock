@@ -513,8 +513,8 @@ class TestPhase2BDualUIGui(unittest.TestCase):
                 with patch.object(win, "_ensure_tools", return_value=True), \
                      patch.object(win, "_build_engine_for", return_value=_FakeEng()), \
                      patch.object(win, "_submit_worker", side_effect=_run_sync), \
-                     patch("carbondock.gui.main_window.detect_and_rank_pockets", return_value=[fake_pocket]), \
-                     patch("carbondock.gui.main_window.PLIPService.analyze_batch", return_value=[]):
+                     patch("carbondock.core.pipeline.detect_and_rank_pockets", return_value=[fake_pocket]), \
+                     patch("carbondock.core.pipeline.PLIPService.analyze_batch", return_value=[]):
                     win._run_autopilot("quick_screen")
                     app.processEvents()
 

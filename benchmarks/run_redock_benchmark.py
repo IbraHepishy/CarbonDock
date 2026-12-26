@@ -14,20 +14,13 @@ from pathlib import Path
 import time
 from typing import Any
 
-from carbondock.analysis.consensus import compute_consensus_ranking
-from carbondock.analysis.pose_audit import audit_project_poses
-from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd
-from carbondock.chemistry.binding_site import compute_series_box
-from carbondock.chemistry.ligand_prep import ingest_ligands, prepare_ligand_batch
-from carbondock.chemistry.receptor_prep import prepare_receptor
+from carbondock.chemistry.ligand_prep import ingest_ligands
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.config import CarbonDockConfig
-from carbondock.core.models import BoxMode, DockingBox, DockingProgram, LigandStatus, Project, Receptor
+from carbondock.core.models import BoxMode, DockingBox, DockingProgram, Project, Receptor
 from carbondock.core.paths import ToolRegistry
+from carbondock.core.pipeline import prepare_project, resolve_project_box, run_docking_pipeline
 from carbondock.core.project_io import create_project_dirs
-from carbondock.engines.base import DockingJob
-from carbondock.engines.smina_engine import SminaEngine
-from carbondock.engines.vina_engine import VinaEngine
 
 
 def run_entry(
@@ -43,73 +36,65 @@ def run_entry(
     cfg = CarbonDockConfig()
     cfg.vina.exhaustiveness = exhaustiveness
     cfg.vina.seed = seed
+    cfg.smina.exhaustiveness = exhaustiveness
+    cfg.smina.seed = seed
+    cfg.gnina.exhaustiveness = exhaustiveness
+    cfg.gnina.seed = seed
+    cfg.ad4.seed = seed
     tools = ToolRegistry.from_config(cfg)
 
+    eng_programs = [DockingProgram(e) for e in engines]
     proj_name = f"bench_{pdb_path.stem}_{het_selection.replace(':', '_')}"
     proj = Project(
         name=proj_name,
         location=out_root,
-        program=DockingProgram(engines[0]),
-        selected_engines=[DockingProgram(e) for e in engines],
+        program=eng_programs[0],
+        selected_engines=eng_programs,
+        ph=7.4,
     )
     create_project_dirs(proj, rename_existing=True)
 
-    info = StructureInfo(pdb_path)
+    info = StructureInfo.from_cache(pdb_path)
     ref_pdb = proj.receptors_dir / f"{pdb_path.stem}_{het_selection.replace(':', '_')}.pdb"
     info.extract_het_ligand(het_selection, ref_pdb)
     proj.reference_ligand = ref_pdb
     proj.reference_ligand_selection = het_selection
 
     rec = Receptor(name=pdb_path.stem, source_path=pdb_path)
-    prepare_receptor(rec, proj.receptors_dir, ph=7.4, forcefield=cfg.pdb2pqr.forcefield, tools=tools, project=proj)
     proj.target = rec
 
     ligs = ingest_ligands([ref_pdb], proj.ligands_dir)
     for lig in ligs:
         proj.add_ligand(lig)
-    prepare_ligand_batch(ligs, project=proj, ph=7.4, tools=tools)
 
-    box_map = compute_series_box(
-        info,
-        DockingBox(mode=BoxMode.HETERO, selection=het_selection),
-        ligs,
-        strategy="largest_ligand",
+    prepare_project(proj, cfg, tools=tools, ph=7.4, forcefield=cfg.pdb2pqr.forcefield)
+    box_map, _box_lbl = resolve_project_box(
+        proj,
+        cfg,
+        base_box=DockingBox(mode=BoxMode.HETERO, selection=het_selection),
+        box_strategy="largest_ligand",
+        tools=tools,
     )
-    proj.target_box = box_map[ligs[0].id]
 
-    for eng_name in engines:
-        if eng_name == DockingProgram.VINA.value:
-            impl = VinaEngine(config=cfg.vina, tools=tools)
-        elif eng_name == DockingProgram.SMINA.value:
-            impl = SminaEngine(use_gnina=False, config=cfg.vina, tools=tools)
-        elif eng_name == DockingProgram.GNINA.value:
-            impl = SminaEngine(use_gnina=True, config=cfg.vina, tools=tools)
-        else:
-            continue
-        job = DockingJob(
-            ligand=ligs[0],
-            receptor=rec,
-            box=proj.target_box,
-            output_dir=proj.ligand_results_dir(ligs[0].id) / eng_name / "target",
-        )
-        out = impl.dock_job(job)
-        if out.ok:
-            for p in out.poses:
-                p.engine = eng_name
-            annotate_poses_with_ref_rmsd(out.poses, ref_pdb)
-            ligs[0].engine_poses[eng_name] = out.poses
-            if not ligs[0].target_poses or eng_name == engines[0]:
-                ligs[0].target_poses = out.poses
-            ligs[0].status = LigandStatus.COMPLETED
-
-    if len(engines) >= 2:
-        compute_consensus_ranking(proj.ligands, engines, method="ecr", pose_rmsd_cutoff=2.0)
-
-    audits = audit_project_poses(proj, pose_rmsd_cutoff=2.0)
+    pipe_res = run_docking_pipeline(
+        proj,
+        cfg,
+        eng_programs,
+        tools=tools,
+        target_boxes=box_map,
+        max_workers=1,
+        use_cache=False,
+        consensus_method="ecr",
+        pose_rmsd_cutoff=2.0,
+        run_plip=False,
+        run_pose_audit=True,
+        save=False,
+        record_tools=False,
+    )
     top = ligs[0].best_target_pose
     all_poses = (*ligs[0].target_poses, *(p for ep in ligs[0].engine_poses.values() for p in ep))
     valid_rmsds = [p.ref_rmsd for p in all_poses if p.ref_rmsd is not None]
-    aud = audits.get(ligs[0].id)
+    aud = pipe_res.audits.get(ligs[0].id)
 
     return {
         "pdb": pdb_path.name,

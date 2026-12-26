@@ -8,35 +8,26 @@ import threading
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
-    QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QSplitter,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from carbondock import __version__
-from carbondock.analysis.consensus import compute_consensus_ranking
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.analysis.plip_service import PLIPService
-from carbondock.analysis.pose_audit import audit_project_poses
 from carbondock.analysis.pymol_bridge import (
     generate_box_preview_pml,
     generate_consensus_pymol_script,
@@ -45,9 +36,7 @@ from carbondock.analysis.pymol_bridge import (
     launch_pymol,
 )
 from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd
-from carbondock.chemistry.binding_site import compute_series_box
 from carbondock.chemistry.filters import annotate_tanimoto_vs_reference
-from carbondock.chemistry.ligand_prep import expand_undefined_stereoisomers, prepare_ligand_batch
 from carbondock.chemistry.pdb_fetch import (
     extract_pdb_hetnam,
     fetch_alphafold_from_ebi,
@@ -56,34 +45,37 @@ from carbondock.chemistry.pdb_fetch import (
     is_uniprot_id,
     resolve_cocrystal_name,
 )
-from carbondock.chemistry.pockets import detect_and_rank_pockets
-from carbondock.chemistry.receptor_prep import prepare_receptor
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.autopilot import evaluate_autopilot_plan
-from carbondock.core.cache import DockingCache, compute_docking_cache_key
-from carbondock.core.citations import CitationEntry, format_citations_text, get_citation
-from carbondock.core.config import CarbonDockConfig, VinaConfig
-from carbondock.core.installer import build_install_plan, install_component
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.installer import build_install_plan
 from carbondock.core.models import (
     BoxMode,
     DockingBox,
     DockingMode,
     DockingProgram,
-    LigandItem,
     LigandStatus,
     PoseResult,
     Project,
 )
-from carbondock.core.paths import ToolRegistry, check_python_dependencies, has_python_vina
+from carbondock.core.paths import ToolRegistry
+from carbondock.core.pipeline import (
+    PipelineCallbacks,
+    build_docking_engine,
+    prepare_project,
+    run_autopilot_pipeline,
+    run_docking_pipeline,
+)
 from carbondock.core.project_io import load_project, save_project
 from carbondock.core.runner import TaskRunner
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob, DockingOutcome
-from carbondock.engines.smina_engine import SminaEngine
-from carbondock.engines.vina_engine import VinaEngine
+from carbondock.gui.about_dialog import _AboutDialog
 from carbondock.gui.activity_log import ActivityLogBar
 from carbondock.gui.basic_autopilot import BasicAutopilotWidget
-from carbondock.gui.icons import svg_icon
+from carbondock.gui.environment_dialog import (
+    _OPTIONAL_TOOLS,
+    _EnvironmentTab,
+    _InstallProgressDialog,
+)
 from carbondock.gui.results_tab import ResultsTab
 from carbondock.gui.settings_tab import SettingsTab
 from carbondock.gui.start_lobby import StartLobbyWidget
@@ -97,552 +89,17 @@ from carbondock.gui.steps import (
     ReceptorStepWidget,
     RunDockingStepWidget,
 )
-from carbondock.gui.theme import apply_theme, get_palette, load_app_icon, load_app_pixmap, normalize_theme
+from carbondock.gui.theme import apply_theme, load_app_icon, normalize_theme
 from carbondock.gui.top_header import TopHeaderBar
 from carbondock.gui.workers import FunctionWorker
 
-
-_OPTIONAL_TOOLS = frozenset({"smina", "gnina", "fpocket", "p2rank", "pdbfixer", "prolif", "posebusters", "spyrmsd", "dimorphite-dl", "admet-ai", "gemmi", "PySide6-WebEngine"})
-_ENGINE_DIR_TAGS: dict[DockingProgram, str] = {
-    DockingProgram.VINA: "vina",
-    DockingProgram.SMINA: "smina",
-    DockingProgram.GNINA: "gnina",
-    DockingProgram.AD4: "ad4",
-    DockingProgram.AD4ZN: "ad4zn",
-}
-
-
-class _AboutDialog(QDialog):
-    """Branded About CarbonDock dialog with icon, attribution, and citation copy."""
-
-    def __init__(self, parent: QWidget | None = None, theme_name: str = "light") -> None:
-        super().__init__(parent)
-        self.setWindowTitle("About CarbonDock")
-        self.setMinimumWidth(460)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 18)
-        layout.setSpacing(12)
-
-        header = QHBoxLayout()
-        header.setSpacing(14)
-        icon_lbl = QLabel(self)
-        pm = load_app_pixmap(72)
-        if not pm.isNull():
-            icon_lbl.setPixmap(pm)
-        icon_lbl.setFixedSize(72, 72)
-        header.addWidget(icon_lbl)
-
-        title_col = QVBoxLayout()
-        title_col.setSpacing(2)
-        name_lbl = QLabel(f"CarbonDock  v{__version__}", self)
-        name_lbl.setStyleSheet("font-size: 16pt; font-weight: 700;")
-        tag_lbl = QLabel("Cross-Platform Molecular Docking & Interaction Profiling Suite", self)
-        tag_lbl.setProperty("role", "muted")
-        repo_lbl = QLabel(
-            f'<a href="https://github.com/IbraHepishy/CarbonDock" style="color:{get_palette(theme_name)["info"]};">github.com/IbraHepishy/CarbonDock</a>',
-            self,
-        )
-        repo_lbl.setOpenExternalLinks(True)
-        title_col.addWidget(name_lbl)
-        title_col.addWidget(tag_lbl)
-        title_col.addWidget(repo_lbl)
-        header.addLayout(title_col, 1)
-        layout.addLayout(header)
-
-        body = QLabel(
-            "8-step guided workflow supporting AutoDock Vina, AutoDock4/4Zn, Smina, GNINA (CNN), "
-            "multi-engine consensus docking (ECR / Mean Rank / Z-Score), MedChem curation, "
-            "co-crystal redocking RMSD, and native PLIP interaction profiling.\n\n"
-            "Authored by Ibrahim Hepishy. Licensed under GNU GPLv3.",
-            self,
-        )
-        body.setWordWrap(True)
-        body.setProperty("role", "muted")
-        layout.addWidget(body)
-
-        btn_row = QHBoxLayout()
-        copy_btn = QPushButton("Copy Citation", self)
-        close_btn = QPushButton("Close", self)
-        close_btn.setProperty("variant", "primary")
-        btn_row.addWidget(copy_btn)
-        btn_row.addStretch(1)
-        btn_row.addWidget(close_btn)
-        layout.addLayout(btn_row)
-
-        copy_btn.clicked.connect(self._copy_citation)
-        close_btn.clicked.connect(self.accept)
-
-    def _copy_citation(self) -> None:
-        text = (
-            f"Hepishy I. CarbonDock v{__version__}: Cross-Platform Molecular Docking "
-            "& Interaction Profiling Suite. https://github.com/IbraHepishy/CarbonDock"
-        )
-        cb = QApplication.clipboard()
-        if cb is not None:
-            cb.setText(text)
-        QMessageBox.information(self, "Citation Copied", f"Copied citation:\n\n{text}")
-
-
-class _InstallProgressDialog(QDialog):
-    """Live progress window shown while installing a conda/pip/plugin component."""
-
-    log_line = Signal(str)
-
-    def __init__(
-        self,
-        display_name: str,
-        method: str,
-        cancel_event: threading.Event,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(f"Installing {display_name}")
-        self.setMinimumSize(640, 380)
-        self._cancel_event = cancel_event
-        self._finished = False
-
-        layout = QVBoxLayout(self)
-        layout.setSpacing(10)
-
-        hdr = QHBoxLayout()
-        self.title_lbl = QLabel(f"Installing {display_name} ({method})", self)
-        self.title_lbl.setStyleSheet("font-size: 11pt; font-weight: 700;")
-        self.status_lbl = QLabel("In progress...", self)
-        self.status_lbl.setProperty("pill", "info")
-        hdr.addWidget(self.title_lbl, 1)
-        hdr.addWidget(self.status_lbl)
-        layout.addLayout(hdr)
-
-        self.progress_bar = QProgressBar(self)
-        self.progress_bar.setRange(0, 0)
-        self.progress_bar.setTextVisible(False)
-        layout.addWidget(self.progress_bar)
-
-        self.log_view = QPlainTextEdit(self)
-        self.log_view.setReadOnly(True)
-        self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.log_view.setStyleSheet("font-family: monospace; font-size: 9pt;")
-        layout.addWidget(self.log_view, 1)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch(1)
-        self.action_btn = QPushButton("Cancel", self)
-        self.action_btn.clicked.connect(self._on_action_clicked)
-        btn_row.addWidget(self.action_btn)
-        layout.addLayout(btn_row)
-
-        self.log_line.connect(self.append_line)
-
-    def append_line(self, line: str) -> None:
-        self.log_view.appendPlainText(line)
-        if not self._finished:
-            import re
-
-            m = re.search(r"\((\d{1,3})%\)", line)
-            if m and line.startswith("Downloading:"):
-                pct = max(0, min(100, int(m.group(1))))
-                self.progress_bar.setRange(0, 100)
-                self.progress_bar.setTextVisible(True)
-                self.progress_bar.setValue(pct)
-            elif line.startswith("Extracting"):
-                self.progress_bar.setRange(0, 0)
-                self.progress_bar.setTextVisible(False)
-
-    def mark_finished(self, ok: bool, summary: str) -> None:
-        self._finished = True
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(100 if ok else 0)
-        self.status_lbl.setText("Completed" if ok else "Failed")
-        self.status_lbl.setProperty("pill", "ready" if ok else "missing")
-        self.status_lbl.style().unpolish(self.status_lbl)
-        self.status_lbl.style().polish(self.status_lbl)
-        if summary:
-            self.append_line("")
-            self.append_line(summary)
-        self.action_btn.setText("Close")
-        self.action_btn.setProperty("variant", "primary")
-        self.action_btn.style().unpolish(self.action_btn)
-        self.action_btn.style().polish(self.action_btn)
-
-    def _on_action_clicked(self) -> None:
-        if self._finished:
-            self.accept()
-        else:
-            self._cancel_event.set()
-            self.append_line("Cancellation requested...")
-            self.action_btn.setEnabled(False)
-
-
-class _EnvironmentTab(QWidget):
-    """Diagnostics widget split into Conda/Binaries, Python (pip), and Plugins tabs."""
-
-    tools_updated = Signal()
-
-    def __init__(self, config: CarbonDockConfig, tools: ToolRegistry, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._config = config
-        self._tools = tools
-        layout = QVBoxLayout(self)
-
-        btn_row = QHBoxLayout()
-        self.refresh_btn = QPushButton("Refresh Environment Check", self)
-        self.scan_btn = QPushButton("Scan Folder for Tools...", self)
-        self.copy_cit_btn = QPushButton("Copy Selected Citation", self)
-        self.export_cit_btn = QPushButton("Export Available Citations...", self)
-        btn_row.addWidget(self.refresh_btn)
-        btn_row.addWidget(self.scan_btn)
-        btn_row.addStretch(1)
-        btn_row.addWidget(self.copy_cit_btn)
-        btn_row.addWidget(self.export_cit_btn)
-
-        self.env_tabs = QTabWidget(self)
-        self.conda_table = self._make_table()
-        self.pip_table = self._make_table()
-        self.plugins_table = self._make_table()
-        # Keep backward-compatible alias pointing at primary table
-        self.table = self.conda_table
-        self.env_tabs.addTab(self.conda_table, "Conda / Binaries")
-        self.env_tabs.addTab(self.pip_table, "Python (pip)")
-        self.env_tabs.addTab(self.plugins_table, "Plugins")
-        self._theme = "light"
-
-        layout.addLayout(btn_row)
-        layout.addWidget(self.env_tabs, 1)
-
-        self.refresh_btn.clicked.connect(self.refresh)
-        self.scan_btn.clicked.connect(self._scan_folder)
-        self.copy_cit_btn.clicked.connect(self._copy_selected_citation)
-        self.export_cit_btn.clicked.connect(self._export_available_citations)
-        self._available_citations: list[CitationEntry] = []
-        self._install_workers: list[FunctionWorker] = []
-        self._set_button_icons("light")
-        self.refresh()
-
-    def _make_table(self) -> QTableWidget:
-        tbl = QTableWidget(0, 5, self)
-        tbl.setHorizontalHeaderLabels(["Category", "Component", "Status / Path", "Citation", "Action"])
-        header = tbl.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        tbl.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        tbl.setAlternatingRowColors(True)
-        tbl.verticalHeader().setVisible(False)
-        return tbl
-
-    def _set_button_icons(self, theme_name: str) -> None:
-        self._theme = normalize_theme(theme_name)
-        p = get_palette(self._theme)
-        self.refresh_btn.setIcon(svg_icon("refresh", color=p["primary"], size=16, theme=self._theme))
-        self.scan_btn.setIcon(svg_icon("search", color=p["text"], size=16, theme=self._theme))
-        self.export_cit_btn.setIcon(svg_icon("export", color=p["text"], size=16, theme=self._theme))
-
-    def apply_theme_icons(self, theme_name: str) -> None:
-        self._set_button_icons(theme_name)
-        self.refresh()
-
-    def _browse_tool(self, name: str) -> None:
-        file_filter = "AD4Zn parameter file (AD4Zn.dat);;All Files (*)" if name == "AD4Zn.dat" else "All Files (*)"
-        chosen, _ = QFileDialog.getOpenFileName(self, f"Locate {name}", str(Path.home()), file_filter)
-        if not chosen:
-            return
-        path = Path(chosen)
-        self._tools.overrides[name] = path
-        self._config.tool_paths[name] = str(path)
-        self._config.save()
-        self.refresh()
-
-    def install_component_interactive(self, key: str) -> None:
-        """Open the confirmation and progress installer dialog for a component key."""
-        self._install_tool(key)
-
-    def _install_tool(self, name: str) -> None:
-        plan = build_install_plan(name)
-        if not plan.supported:
-            QMessageBox.information(self, f"Manual Install Required — {plan.display_name}", plan.notes or plan.description)
-            return
-        details = [f"Component: {plan.display_name}", f"Method: {plan.method}"]
-        if plan.download_url:
-            details.append(f"Source URL: {plan.download_url}")
-        if plan.command:
-            details.append("Command: " + " ".join(plan.command))
-        if plan.target_path:
-            details.append(f"Target: {plan.target_path}")
-        if plan.notes:
-            details.append(f"\nNote: {plan.notes}")
-        reply = QMessageBox.question(
-            self,
-            f"Install {plan.display_name}?",
-            "\n".join(details) + "\n\nProceed with installation?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-
-        cancel_ev = threading.Event()
-        dlg = _InstallProgressDialog(plan.display_name, plan.method, cancel_ev, self)
-        dlg.append_line(f"Starting installation of {plan.display_name} via {plan.method}...")
-        if plan.command:
-            dlg.append_line("Command: " + " ".join(plan.command))
-        if plan.download_url:
-            dlg.append_line("URL: " + plan.download_url)
-
-        self.refresh_btn.setEnabled(False)
-        worker = FunctionWorker(
-            f"install:{name}",
-            install_component,
-            name,
-            config=self._config,
-            tools=self._tools,
-            on_output=lambda line: dlg.log_line.emit(line),
-            cancel_event=cancel_ev,
-        )
-        self._install_workers.append(worker)
-
-        def _done(res) -> None:
-            self.refresh_btn.setEnabled(True)
-            if worker in self._install_workers:
-                self._install_workers.remove(worker)
-            self.refresh()
-            ok = bool(getattr(res, "ok", False))
-            summary = res.message if ok else (res.error or f"Could not install {name}.")
-            dlg.mark_finished(ok, summary or f"Finished {name}.")
-
-        def _err(msg: str) -> None:
-            self.refresh_btn.setEnabled(True)
-            if worker in self._install_workers:
-                self._install_workers.remove(worker)
-            dlg.mark_finished(False, msg.splitlines()[0] if msg else f"Failed to install {name}.")
-
-        worker.signals.finished.connect(_done)
-        worker.signals.error.connect(_err)
-        QThreadPool.globalInstance().start(worker)
-        dlg.exec()
-
-    def _scan_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Select Folder Containing Docking / Chemistry Binaries", str(Path.home()))
-        if not folder:
-            return
-        found = self._tools.scan_directory(folder)
-        for name, path in found.items():
-            self._config.tool_paths[name] = str(path)
-        if found:
-            self._config.save()
-            summary = "\n".join(f"• {k}: {v}" for k, v in sorted(found.items()))
-            QMessageBox.information(self, "Tools Discovered", f"Located {len(found)} tool(s):\n\n{summary}")
-        else:
-            QMessageBox.information(self, "Scan Complete", "No matching CarbonDock tools were found in that folder.")
-        self.refresh()
-
-    def _copy_selected_citation(self) -> None:
-        active_tbl = self.env_tabs.currentWidget()
-        if not isinstance(active_tbl, QTableWidget):
-            active_tbl = self.conda_table
-        rows = active_tbl.selectionModel().selectedRows()
-        if not rows:
-            QMessageBox.information(self, "Select Component", "Select a row to copy its citation.")
-            return
-        comp_cell = active_tbl.item(rows[0].row(), 1)
-        entry = comp_cell.data(Qt.ItemDataRole.UserRole) if comp_cell is not None else None
-        if not isinstance(entry, CitationEntry):
-            QMessageBox.information(self, "No Citation", "No citation metadata is available for this row.")
-            return
-        text = f"{entry.citation} {entry.url}".strip()
-        cb = QApplication.clipboard()
-        if cb is not None:
-            cb.setText(text)
-        QMessageBox.information(self, "Citation Copied", f"Copied citation for {entry.name}:\n\n{text}")
-
-    def _export_available_citations(self) -> None:
-        path_str, _ = QFileDialog.getSaveFileName(
-            self,
-            "Export Available Environment Citations",
-            str(Path.home() / "carbondock_environment_citations.txt"),
-            "Text Files (*.txt);;All Files (*)",
-        )
-        if not path_str:
-            return
-        Path(path_str).write_text(format_citations_text(self._available_citations), encoding="utf-8")
-        QMessageBox.information(self, "Citations Exported", f"Saved {len(self._available_citations)} citation(s) to:\n{path_str}")
-
-    def _populate_table(
-        self,
-        tbl: QTableWidget,
-        rows: list[tuple[str, str, str, bool, bool]],
-        seen_cit_keys: set[str],
-    ) -> None:
-        p = get_palette(self._theme)
-        for r in range(tbl.rowCount()):
-            for c in (3, 4):
-                w = tbl.cellWidget(r, c)
-                if w is not None:
-                    tbl.removeCellWidget(r, c)
-                    w.hide()
-                    w.setParent(None)
-                    w.deleteLater()
-        tbl.clearContents()
-        tbl.setRowCount(len(rows))
-        for idx, (cat, comp, status, can_browse, available) in enumerate(rows):
-            entry = get_citation(comp)
-            if available and entry is not None and entry.is_paper and entry.key not in seen_cit_keys:
-                seen_cit_keys.add(entry.key)
-                self._available_citations.append(entry)
-            for col, text in enumerate((cat, comp, status)):
-                cell = QTableWidgetItem(text)
-                cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                cell.setToolTip(text)
-                if col == 1 and entry is not None:
-                    cell.setData(Qt.ItemDataRole.UserRole, entry)
-                if col == 2:
-                    if available:
-                        cell.setForeground(QColor(p["success"]))
-                    elif comp in _OPTIONAL_TOOLS:
-                        cell.setForeground(QColor(p["warning"]))
-                    else:
-                        cell.setForeground(QColor(p["danger"]))
-                tbl.setItem(idx, col, cell)
-            if entry is not None:
-                cit_item = QTableWidgetItem("")
-                cit_item.setFlags(cit_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                tbl.setItem(idx, 3, cit_item)
-                link = QLabel(f'<a href="{entry.url}" style="color:{p["info"]}; text-decoration:none;">{entry.short_ref}</a>')
-                link.setOpenExternalLinks(True)
-                link.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                tbl.setCellWidget(idx, 3, link)
-            else:
-                cit_item = QTableWidgetItem("-")
-                cit_item.setFlags(cit_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                tbl.setItem(idx, 3, cit_item)
-            can_install = build_install_plan(comp).key == comp and comp not in {
-                "CarbonDock", "AD4Zn.dat", "PySide6", "Bio", "rdkit", "openbabel", "lxml", "pandas", "xlsxwriter", "numpy", "vina",
-            }
-            if comp == "vina" and cat == "Binary / Data":
-                can_install = True
-            if can_browse or can_install:
-                act_w = QWidget()
-                act_lay = QHBoxLayout(act_w)
-                act_lay.setContentsMargins(2, 2, 2, 2)
-                act_lay.setSpacing(4)
-                if can_browse:
-                    b_btn = QPushButton("Browse...", act_w)
-                    b_btn.clicked.connect(lambda _checked=False, n=comp: self._browse_tool(n))
-                    act_lay.addWidget(b_btn)
-                if can_install:
-                    i_btn = QPushButton("Reinstall" if available else "Install...", act_w)
-                    i_btn.clicked.connect(lambda _checked=False, n=comp: self._install_tool(n))
-                    act_lay.addWidget(i_btn)
-                tbl.setCellWidget(idx, 4, act_w)
-            else:
-                empty_cell = QTableWidgetItem("")
-                empty_cell.setFlags(empty_cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                tbl.setItem(idx, 4, empty_cell)
-
-    def refresh(self) -> None:
-        import importlib.metadata
-        import importlib.util
-
-        py_deps = check_python_dependencies()
-        py_vina = has_python_vina()
-        conda_rows: list[tuple[str, str, str, bool, bool]] = [("Core", "CarbonDock", f"v{__version__}", False, True)]
-        pip_rows: list[tuple[str, str, str, bool, bool]] = []
-        plugin_rows: list[tuple[str, str, str, bool, bool]] = []
-
-        for name, path in self._tools.discover_all().items():
-            if path is not None:
-                status = str(path)
-                available = True
-            elif name == "vina" and py_vina:
-                ver = py_deps.get("vina") or "installed"
-                status = f"Python API (vina {ver})"
-                available = True
-            else:
-                status = "NOT FOUND"
-                available = False
-            row = ("Plugin Binary" if name == "p2rank" else "Binary / Data", name, status, True, available)
-            if name == "p2rank":
-                plugin_rows.append(row)
-            else:
-                conda_rows.append(row)
-
-        for pkg, ver in py_deps.items():
-            pip_rows.append(("Python Package", pkg, ver if ver else "missing", False, ver is not None))
-
-        # Check dimorphite-dl inside Python (pip) tab
-        dl_ver: str | None = None
-        try:
-            if importlib.util.find_spec("dimorphite_dl") is not None:
-                try:
-                    dl_ver = importlib.metadata.version("dimorphite-dl")
-                except importlib.metadata.PackageNotFoundError:
-                    dl_ver = "installed"
-        except (ImportError, ModuleNotFoundError, ValueError):
-            dl_ver = None
-        pip_rows.append(("Python Package", "dimorphite-dl", dl_ver if dl_ver else "optional — missing", False, dl_ver is not None))
-
-        # Optional plugins
-        for plugin_key, mod_probe in (
-            ("pdbfixer", "pdbfixer"),
-            ("prolif", "prolif"),
-            ("PySide6-WebEngine", "PySide6.QtWebEngineWidgets"),
-            ("posebusters", "posebusters"),
-            ("spyrmsd", "spyrmsd"),
-            ("admet-ai", None),
-        ):
-            available = False
-            status = "optional — not installed"
-            if plugin_key == "PySide6-WebEngine":
-                from carbondock.gui.viewer_3d import _load_qwebengineview_cls
-
-                if _load_qwebengineview_cls() is not None:
-                    available = True
-                    status = "installed"
-                else:
-                    status = "optional — unavailable (use Open 3D in Browser or Install...)"
-            elif mod_probe is not None:
-                try:
-                    spec = importlib.util.find_spec(mod_probe)
-                except (ImportError, ModuleNotFoundError, ValueError):
-                    spec = None
-                if spec is not None:
-                    if plugin_key == "pdbfixer":
-                        try:
-                            om_spec = importlib.util.find_spec("openmm")
-                        except (ImportError, ModuleNotFoundError, ValueError):
-                            om_spec = None
-                        if om_spec is not None:
-                            available = True
-                            status = "installed (with openmm)"
-                        else:
-                            status = "openmm missing — click Install..."
-                    elif plugin_key == "prolif":
-                        try:
-                            mda_spec = importlib.util.find_spec("MDAnalysis")
-                        except (ImportError, ModuleNotFoundError, ValueError):
-                            mda_spec = None
-                        if mda_spec is not None:
-                            available = True
-                            status = "installed (with MDAnalysis)"
-                        else:
-                            status = "MDAnalysis missing — click Install..."
-                    else:
-                        available = True
-                        status = "installed"
-            else:
-                configured = self._config.tool_paths.get("admet-ai")
-                if configured and Path(configured).is_file():
-                    available = True
-                    status = str(configured)
-            plugin_rows.append(("Optional Plugin", plugin_key, status, plugin_key == "admet-ai", available))
-
-        seen_cit_keys: set[str] = set()
-        self._available_citations = []
-        self._populate_table(self.conda_table, conda_rows, seen_cit_keys)
-        self._populate_table(self.pip_table, pip_rows, seen_cit_keys)
-        self._populate_table(self.plugins_table, plugin_rows, seen_cit_keys)
-        self.tools_updated.emit()
+__all__ = [
+    "MainWindow",
+    "_AboutDialog",
+    "_EnvironmentTab",
+    "_InstallProgressDialog",
+    "_OPTIONAL_TOOLS",
+]
 
 
 class MainWindow(QMainWindow):
@@ -1396,7 +853,6 @@ class MainWindow(QMainWindow):
         plip_top_n = int(plan.parameter_updates.get("plip.top_n_poses", 0))
         max_workers = max(1, int(self.config.batch.max_parallel_ligands))
         rmsd_cutoff = float(self.config.consensus.pose_rmsd_cutoff)
-        prot_cfg = self.config.protonation
         default_box_size = float(self.config.box.default_box_size)
         box_strategy = str(self.config.batch.box_sizing)
         # Build engines on the Qt main thread (reads step2_engines widget configs safely).
@@ -1414,240 +870,45 @@ class MainWindow(QMainWindow):
         chosen_het_sel = (
             proj.target_box.selection
             if (proj.target_box.mode == BoxMode.HETERO and proj.target_box.selection)
-            else plan.box_selection
+            else (plan.box_selection if plan.box_mode == BoxMode.HETERO.value else "")
+        )
+        box_label_override = (
+            f"{chosen_het_sel} — {plan.box_selection_name}"
+            if (chosen_het_sel and plan.box_selection_name)
+            else ""
+        )
+        callbacks = PipelineCallbacks(
+            on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
+            on_progress=lambda done, _total, _txt: self._autopilot_progress.emit(done),
+            on_stage=lambda idx, st, msg: self._autopilot_stage.emit(idx, st, msg),
+            on_process_output=self._emit_process_output,
+            on_runner_created=self._register_runner,
+            on_runner_finished=self._unregister_runner,
         )
 
         def _autopilot_task() -> tuple[Project, list[PLIPReport]]:
-            assert proj.target is not None
-            shared_runner = TaskRunner(cancel_event=self._cancel_event)
-            self._register_runner(shared_runner)
-            try:
-                # Stage 0: Prepare receptor & ligands
-                self._autopilot_stage.emit(0, "running", "Preparing receptor and ligands...")
-                self._autopilot_progress.emit(10)
-                if proj.target.needs_preparation or not (proj.target.prepared_pdbqt and Path(proj.target.prepared_pdbqt).is_file()):
-                    prepare_receptor(
-                        proj.target,
-                        output_dir=proj.receptors_dir,
-                        ph=proj.ph,
-                        forcefield=self.config.pdb2pqr.forcefield,
-                        tools=self.tools,
-                        runner=shared_runner,
-                        project=proj,
-                        on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
-                    )
-                if self._cancel_event.is_set():
-                    return proj, []
-                unready = [
-                    l for l in proj.ligands
-                    if l.status != LigandStatus.READY or not (l.prepared_pdbqt and Path(l.prepared_pdbqt).is_file())
-                ]
-                if unready:
-                    prepare_ligand_batch(
-                        unready,
-                        project=proj,
-                        ph=proj.ph,
-                        protonate=prot_cfg.enabled,
-                        strip_salts=prot_cfg.strip_salts,
-                        standardize_tautomers=prot_cfg.standardize_tautomers,
-                        protonation_backend=prot_cfg.program,
-                        max_workers=max_workers,
-                        skip_failed=True,
-                        tools=self.tools,
-                        cancel_event=self._cancel_event,
-                    )
-                if self._cancel_event.is_set():
-                    return proj, []
-                ready_n = sum(1 for l in proj.ligands if l.prepared_pdbqt and Path(l.prepared_pdbqt).is_file())
-                self._live_log.emit("process", f"Autopilot prep complete: {ready_n}/{len(proj.ligands)} ligand(s) ready.")
-                self._autopilot_stage.emit(0, "done", f"Preparation complete ({ready_n}/{len(proj.ligands)} ready).")
-                self._autopilot_progress.emit(28)
-
-                # Stage 1: Resolve pocket (default co-crystal hetero, else Auto-Pocket)
-                self._autopilot_stage.emit(1, "running", "Resolving binding pocket...")
-                rec_for_box = proj.target.source_path if Path(proj.target.source_path).is_file() else proj.target.prepared_pdb
-                info = StructureInfo.from_cache(rec_for_box)
-                box: DockingBox | None = None
-                if chosen_het_sel and (plan.box_mode == BoxMode.HETERO.value or proj.target_box.mode == BoxMode.HETERO):
-                    cx, cy, cz = info.selection_center(chosen_het_sel)
-                    box = DockingBox(
-                        mode=BoxMode.HETERO,
-                        selection=chosen_het_sel,
-                        center=(cx, cy, cz),
-                        size=(default_box_size,) * 3,
-                    )
-                else:
-                    pockets = detect_and_rank_pockets(
-                        rec_for_box,
-                        ligands=proj.ligands,
-                        backend="auto",
-                        tools=self.tools,
-                        cancel_event=self._cancel_event,
-                    )
-                    if self._cancel_event.is_set():
-                        return proj, []
-                    if pockets:
-                        top_p = pockets[0]
-                        box = DockingBox(
-                            mode=BoxMode.AUTOMATIC,
-                            selection=top_p.pocket_id,
-                            center=top_p.center,
-                            size=top_p.recommended_box_size,
-                        )
-                    else:
-                        base_box = DockingBox(mode=BoxMode.AUTOMATIC, size=(default_box_size,) * 3)
-                        box_map = compute_series_box(
-                            info,
-                            base_box,
-                            proj.ligands,
-                            strategy=box_strategy,
-                            auto_detect_pocket=True,
-                            tools=self.tools,
-                        )
-                        box = next(
-                            iter(box_map.values()),
-                            DockingBox(
-                                mode=BoxMode.AUTOMATIC,
-                                center=info.geometric_center(),
-                                size=(default_box_size,) * 3,
-                            ),
-                        )
-                proj.target_box = box
-                self._target_boxes = {lig.id: box for lig in proj.ligands}
-                lbl = f"{chosen_het_sel} — {plan.box_selection_name}" if (chosen_het_sel and plan.box_selection_name) else (box.selection or "Auto-Pocket")
-                self._live_log.emit("process", f"Autopilot pocket resolved: {lbl} center={box.center} size={box.size}")
-                self._autopilot_stage.emit(1, "done", f"Pocket resolved: {lbl}")
-                self._autopilot_progress.emit(42)
-
-                if self._cancel_event.is_set():
-                    return proj, []
-
-                # Stage 2: Docking & 5-layer Pose Audit
-                candidates = [l for l in proj.ligands if l.prepared_pdbqt and Path(l.prepared_pdbqt).is_file()]
-                if not candidates:
-                    msg = "No prepared ligands available for docking."
-                    self._live_log.emit("error", msg)
-                    self._autopilot_stage.emit(2, "failed", msg)
-                    return proj, []
-
-                self._autopilot_stage.emit(2, "running", f"Docking {len(candidates)} ligand(s) with {', '.join(plan.engines)}...")
-                by_lig = {l.id: l for l in candidates}
-                cache = DockingCache(proj.db_path) if use_cache else None
-                is_consensus = len(engine_impls) >= 2
-
-                for eng_idx, (eng, engine_impl) in enumerate(engine_impls):
-                    if self._cancel_event.is_set():
-                        break
-                    eng_key = eng.value
-                    eng_tag = _ENGINE_DIR_TAGS.get(eng, "dock")
-                    jobs: list[DockingJob] = []
-                    ck_map: dict[str, str] = {}
-                    for lig in candidates:
-                        base_out = proj.ligand_results_dir(lig.id) / eng_tag if is_consensus else proj.ligand_results_dir(lig.id)
-                        ck = (
-                            compute_docking_cache_key(
-                                proj.target.prepared_pdbqt or proj.target.source_path,
-                                lig.prepared_pdbqt or lig.source_path,
-                                box,
-                                eng_key,
-                                {"exhaustiveness": exhaust, "num_poses": num_poses},
-                                score_only=False,
-                            )
-                            if cache is not None
-                            else ""
-                        )
-                        cached = cache.get(ck) if (cache is not None and ck) else None
-                        if cached is not None:
-                            for cp in cached:
-                                cp.engine = eng_key
-                            lig.engine_poses[eng_key] = cached
-                            lig.engine_statuses[eng_key] = "completed"
-                            if not lig.target_poses or eng_idx == 0:
-                                lig.target_poses = cached
-                            self._live_log.emit("info", f"[{eng_key}] {lig.name}: [CACHE HIT] ({len(cached)} pose(s))")
-                        else:
-                            jobs.append(DockingJob(ligand=lig, receptor=proj.target, box=box, output_dir=base_out / "target"))
-                            if ck:
-                                ck_map[lig.id] = ck
-                    outcomes = engine_impl.dock_batch(jobs, max_workers=max_workers, skip_failed=True) if jobs else []
-                    for out in outcomes:
-                        lig = by_lig.get(out.ligand_id)
-                        if lig is None:
-                            continue
-                        if out.ok:
-                            for pose in out.poses:
-                                pose.engine = eng_key
-                            if cache is not None and out.ligand_id in ck_map:
-                                cache.put(ck_map[out.ligand_id], out.poses, meta={"engine": eng_key, "ligand_id": out.ligand_id})
-                            lig.engine_poses[eng_key] = out.poses
-                            lig.engine_statuses[eng_key] = "completed"
-                            if not lig.target_poses or eng_idx == 0:
-                                lig.target_poses = out.poses
-                            best_aff = f"{min(p.affinity_kcal for p in out.poses):.2f} kcal/mol" if out.poses else "no poses"
-                            self._live_log.emit("success", f"[{eng_key}] {lig.name}: OK ({len(out.poses)} pose(s), best {best_aff})")
-                        else:
-                            lig.engine_statuses[eng_key] = "failed"
-                            lig.engine_errors[eng_key] = out.error or "error"
-                            self._live_log.emit("warning", f"[{eng_key}] {lig.name}: FAILED — {out.error or 'error'}")
-                    self._autopilot_progress.emit(42 + int(34 * (eng_idx + 1) / max(1, len(engine_impls))))
-
-                if self._cancel_event.is_set():
-                    return proj, []
-
-                completed_n = 0
-                for lig in candidates:
-                    if any(lig.engine_poses.get(e.value) for e in engines):
-                        lig.status = LigandStatus.COMPLETED
-                        completed_n += 1
-                    else:
-                        lig.status = LigandStatus.FAILED
-                        lig.error = "; ".join(f"{k}: {v}" for k, v in lig.engine_errors.items()) or "All engines failed"
-
-                if completed_n == 0:
-                    self._autopilot_stage.emit(2, "failed", "All docking jobs failed — check Activity Log.")
-                    save_project(proj)
-                    return proj, []
-
-                if proj.reference_ligand is not None and Path(proj.reference_ligand).is_file():
-                    ref_path = Path(proj.reference_ligand)
-                    for lig in candidates:
-                        if lig.target_poses:
-                            annotate_poses_with_ref_rmsd(lig.target_poses, ref_path)
-                        for e_poses in lig.engine_poses.values():
-                            annotate_poses_with_ref_rmsd(e_poses, ref_path)
-
-                if is_consensus:
-                    compute_consensus_ranking(
-                        proj.ligands,
-                        [e.value for e in engines],
-                        method=proj.consensus_method,
-                        pose_rmsd_cutoff=rmsd_cutoff,
-                        compute_pose_rmsd=True,
-                    )
-                self._autopilot_stage.emit(2, "done", f"Docking finished ({completed_n}/{len(candidates)} completed).")
-
-                # Stage 3: PLIP + 5-layer Pose Audit
-                self._autopilot_stage.emit(3, "running", "Running Pose Audit & interactions...")
-                plip_reports: list[PLIPReport] = []
-                if plip_top_n > 0 and not self._cancel_event.is_set():
-                    try:
-                        svc = PLIPService(config=self.config.plip, tools=self.tools, cancel_event=self._cancel_event)
-                        plip_reports = svc.analyze_batch(proj, top_k_poses=plip_top_n, max_workers=max_workers, skip_failed=True)
-                    except Exception as exc:  # noqa: BLE001
-                        self._live_log.emit("warning", f"Autopilot PLIP skipped: {exc}")
-                if self._cancel_event.is_set():
-                    return proj, []
-                try:
-                    audit_project_poses(proj, plip_reports=plip_reports, pose_rmsd_cutoff=rmsd_cutoff)
-                except Exception as exc:  # noqa: BLE001
-                    self._live_log.emit("warning", f"Autopilot Pose Audit skipped: {exc}")
-
-                save_project(proj)
-                self._autopilot_stage.emit(3, "done", f"Evidence profile ready ({len(plip_reports)} PLIP report(s)).")
-                self._autopilot_progress.emit(100)
-                return proj, plip_reports
-            finally:
-                self._unregister_runner(shared_runner)
+            res = run_autopilot_pipeline(
+                proj,
+                self.config,
+                engines,
+                tools=self.tools,
+                engine_impls=engine_impls,
+                chosen_het_sel=chosen_het_sel,
+                box_label_override=box_label_override,
+                exhaustiveness=exhaust,
+                num_poses=num_poses,
+                use_cache=use_cache,
+                plip_top_n=plip_top_n,
+                max_workers=max_workers,
+                pose_rmsd_cutoff=rmsd_cutoff,
+                default_box_size=default_box_size,
+                box_strategy=box_strategy,
+                cancel_event=self._cancel_event,
+                callbacks=callbacks,
+            )
+            if res.target_boxes:
+                self._target_boxes = res.target_boxes
+            return res.project, res.plip_reports
 
         def _on_autopilot_done(payload: tuple[Project, list[PLIPReport]]) -> None:
             done_proj, reports = payload
@@ -1866,91 +1127,34 @@ class MainWindow(QMainWindow):
         self.step5_prep.set_running(True, f"Preparing receptor(s) and {len(proj.ligands)} ligand(s)...")
         self.stepper_rail.set_step_status(4, "running", "Preparing...")
 
+        callbacks = PipelineCallbacks(
+            on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
+            on_progress=lambda done, total, txt: self._busy_progress.emit(done, total, txt),
+            on_runner_created=self._register_runner,
+            on_runner_finished=self._unregister_runner,
+        )
+        skip_failed = self.config.batch.skip_failed
+
         def _prep_task() -> Project:
-            assert proj.target is not None
-            shared_runner = TaskRunner(cancel_event=self._cancel_event)
-            self._register_runner(shared_runner)
-            try:
-                if not failed_only:
-                    self._live_log.emit("process", f"Preparing target receptor: {proj.target.name} (pH {proj.ph:.2f})...")
-                    self._busy_progress.emit(0, 0, f"Preparing receptor {proj.target.name}...")
-                    prepare_receptor(
-                        proj.target,
-                        output_dir=proj.receptors_dir,
-                        ph=proj.ph,
-                        forcefield=ff,
-                        tools=self.tools,
-                        runner=shared_runner,
-                        project=proj,
-                        on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
-                    )
-                    if self._cancel_event.is_set():
-                        return proj
-                    self._live_log.emit("success", f"Target receptor ready: {proj.target.name}")
-                    if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
-                        self._live_log.emit("process", f"Preparing off-target receptor: {proj.offtarget.name}...")
-                        prepare_receptor(
-                            proj.offtarget,
-                            output_dir=proj.receptors_dir,
-                            ph=proj.ph,
-                            forcefield=ff,
-                            tools=self.tools,
-                            runner=shared_runner,
-                            project=proj,
-                            on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
-                        )
-                        if self._cancel_event.is_set():
-                            return proj
-                        self._live_log.emit("success", f"Off-target receptor ready: {proj.offtarget.name}")
-
-                if enum_stereo and not failed_only:
-                    proj.ligands = expand_undefined_stereoisomers(
-                        proj.ligands,
-                        proj.ligands_dir,
-                        max_stereoisomers=max_stereo,
-                    )
-
-                target_ligs = [l for l in proj.ligands if l.status == LigandStatus.FAILED] if failed_only else proj.ligands
-
-                def _on_lig_prog(done: int, total: int, res) -> None:
-                    lig = res.value if isinstance(getattr(res, "value", None), LigandItem) else None
-                    if lig is not None and lig.status == LigandStatus.READY:
-                        prot_lbl = {
-                            "dimorphite_dl": f"Dimorphite-DL (pH {proj.ph:.1f})",
-                            "obabel": f"Open Babel (pH {proj.ph:.1f})",
-                            "disabled": "disabled",
-                            "prebuilt": "prebuilt",
-                        }.get(lig.protonation_backend, lig.protonation_backend or "default")
-                        pdbqt_lbl = {"meeko": "Meeko", "obabel": "Open Babel", "prebuilt": "prebuilt"}.get(
-                            lig.prep_backend, lig.prep_backend or "default"
-                        )
-                        note = f" [{lig.prep_note}]" if lig.prep_note else ""
-                        msg = f"Prepared [{done}/{total}] {lig.id} ({lig.name}) — Protonation: {prot_lbl} | PDBQT: {pdbqt_lbl}{note}"
-                        self._live_log.emit("process", msg)
-                        self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
-                    elif lig is not None:
-                        self._live_log.emit("warning", f"Ligand failed [{done}/{total}] {lig.id}: {lig.error or 'error'}")
-                        self._busy_progress.emit(done, total, f"Preparing ligands [{done}/{total}]: {lig.name}")
-
-                prepare_ligand_batch(
-                    target_ligs,
-                    project=proj,
-                    ph=proj.ph,
-                    protonate=protonate,
-                    strip_salts=strip_salts,
-                    standardize_tautomers=tautomers,
-                    protonation_backend=prot_backend,
-                    max_workers=max_workers,
-                    skip_failed=self.config.batch.skip_failed,
-                    tools=self.tools,
-                    cancel_event=self._cancel_event,
-                    on_progress=_on_lig_prog,
-                )
-                if not self._cancel_event.is_set():
-                    save_project(proj)
-                return proj
-            finally:
-                self._unregister_runner(shared_runner)
+            return prepare_project(
+                proj,
+                self.config,
+                tools=self.tools,
+                ph=proj.ph,
+                forcefield=ff,
+                protonate=protonate,
+                strip_salts=strip_salts,
+                standardize_tautomers=tautomers,
+                protonation_backend=prot_backend,
+                enum_stereo=enum_stereo,
+                max_stereo=max_stereo,
+                max_workers=max_workers,
+                skip_failed=skip_failed,
+                failed_only=failed_only,
+                save=True,
+                cancel_event=self._cancel_event,
+                callbacks=callbacks,
+            )
 
         worker = FunctionWorker("prepare_all", _prep_task)
         self._submit_worker(
@@ -2049,43 +1253,17 @@ class MainWindow(QMainWindow):
         return True
 
     def _build_engine_for(self, program: DockingProgram, proj: Project):
-        if program == DockingProgram.VINA:
-            return VinaEngine(
-                config=self.step2_engines.build_vina_config(),
-                tools=self.tools,
-                cancel_event=self._cancel_event,
-                on_output=self._emit_process_output,
-            )
-        if program == DockingProgram.SMINA:
-            sc = self.step2_engines.build_smina_config()
-            vcfg = VinaConfig(cpu=sc.cpu, exhaustiveness=sc.exhaustiveness, num_poses=sc.num_poses, scoring=sc.scoring, seed=sc.seed)
-            return SminaEngine(
-                use_gnina=False,
-                config=vcfg,
-                tools=self.tools,
-                cancel_event=self._cancel_event,
-                on_output=self._emit_process_output,
-            )
-        if program == DockingProgram.GNINA:
-            gc = self.step2_engines.build_gnina_config()
-            vcfg = VinaConfig(cpu=gc.cpu, exhaustiveness=gc.exhaustiveness, num_poses=gc.num_poses, scoring=gc.scoring, seed=gc.seed)
-            return SminaEngine(
-                use_gnina=True,
-                cnn_scoring=gc.cnn_scoring,
-                config=vcfg,
-                tools=self.tools,
-                cancel_event=self._cancel_event,
-                on_output=self._emit_process_output,
-                cnn_model=gc.cnn_model,
-                no_gpu=gc.no_gpu,
-            )
-        return AD4Engine(
-            is_zn=(program == DockingProgram.AD4ZN),
-            config=self.step2_engines.build_ad4_config(),
-            parameter_file=proj.para_file,
+        return build_docking_engine(
+            program,
+            self.config,
+            para_file=proj.para_file,
             tools=self.tools,
             cancel_event=self._cancel_event,
             on_output=self._emit_process_output,
+            vina_override=self.step2_engines.build_vina_config() if program == DockingProgram.VINA else None,
+            smina_override=self.step2_engines.build_smina_config() if program == DockingProgram.SMINA else None,
+            gnina_override=self.step2_engines.build_gnina_config() if program == DockingProgram.GNINA else None,
+            ad4_override=self.step2_engines.build_ad4_config() if program in {DockingProgram.AD4, DockingProgram.AD4ZN} else None,
         )
 
     def _run_docking(self, rerun_failed_only: bool) -> None:
@@ -2135,209 +1313,39 @@ class MainWindow(QMainWindow):
         pose_rmsd_cutoff = float(self.step2_engines.pose_rmsd_cutoff())
         engine_impls = [(eng, self._build_engine_for(eng, proj)) for eng in engines]
 
+        target_boxes_snap = dict(self._target_boxes)
+        offtarget_boxes_snap = dict(self._offtarget_boxes)
+        callbacks = PipelineCallbacks(
+            on_log=lambda lvl, msg: self._live_log.emit(lvl, msg),
+            on_progress=lambda done, total, txt: self._batch_progress.emit(done, total, txt),
+        )
+
         def _dock_task() -> tuple[Project, list[PLIPReport]]:
-            assert proj.target is not None
-            total_ops = len(candidates) * len(engines) * (2 if (proj.mode == DockingMode.OFF_TARGET and proj.offtarget) else 1)
-            done_ops = 0
-            by_lig = {lig.id: lig for lig in candidates}
-            offtarget_name = proj.offtarget.name if proj.offtarget is not None else None
-            cache = DockingCache(proj.db_path) if use_cache else None
-
-            for eng, engine_impl in engine_impls:
-                if self._cancel_event.is_set():
-                    break
-                eng_key = eng.value
-                eng_tag = _ENGINE_DIR_TAGS.get(eng, "dock")
-                proj.record_tool("autodock4" if eng in {DockingProgram.AD4, DockingProgram.AD4ZN} else eng_tag)
-                if eng == DockingProgram.AD4ZN:
-                    proj.record_tool("autodock4zn")
-
-                eng_cfg = getattr(engine_impl, "config", None)
-                eng_params: dict[str, Any] = {}
-                if eng_cfg is not None:
-                    for attr in ("scoring", "exhaustiveness", "num_poses", "seed", "ga_num_eval", "ga_run", "rmstol"):
-                        if hasattr(eng_cfg, attr):
-                            eng_params[attr] = getattr(eng_cfg, attr)
-                if eng == DockingProgram.GNINA:
-                    eng_params["cnn_scoring"] = getattr(engine_impl, "cnn_scoring", "")
-                    eng_params["cnn_model"] = getattr(engine_impl, "cnn_model", "")
-
-                jobs: list[DockingJob] = []
-                job_cache_keys: dict[tuple[str, str], str] = {}
-                for lig in candidates:
-                    lig.status = LigandStatus.DOCKING
-                    lig.engine_statuses[eng_key] = "running"
-                    box = self._target_boxes.get(lig.id, proj.target_box)
-                    base_out = proj.ligand_results_dir(lig.id) / eng_tag if is_consensus else proj.ligand_results_dir(lig.id)
-
-                    tgt_job = DockingJob(
-                        ligand=lig,
-                        receptor=proj.target,
-                        box=box,
-                        output_dir=base_out / "target",
-                        score_only=score_only,
-                    )
-                    tgt_ck = (
-                        compute_docking_cache_key(
-                            proj.target.prepared_pdbqt or proj.target.source_path,
-                            lig.prepared_pdbqt or lig.source_path,
-                            box,
-                            eng_key,
-                            eng_params,
-                            score_only=score_only,
-                        )
-                        if cache is not None
-                        else ""
-                    )
-                    cached_tgt = cache.get(tgt_ck) if (cache is not None and tgt_ck) else None
-                    if cached_tgt is not None:
-                        for cp in cached_tgt:
-                            cp.engine = eng_key
-                        lig.engine_poses[eng_key] = cached_tgt
-                        lig.engine_statuses[eng_key] = "completed"
-                        if not lig.target_poses or eng == engines[0]:
-                            lig.target_poses = cached_tgt
-                        done_ops += 1
-                        self._live_log.emit("info", f"[{ek_lbl}] {lig.id}: [CACHE HIT]" if (ek_lbl := eng_key) else "")
-                        self._batch_progress.emit(done_ops, total_ops, f"[{eng_key}] {lig.id} — CACHE HIT")
-                    else:
-                        jobs.append(tgt_job)
-                        if tgt_ck:
-                            job_cache_keys[(lig.id, proj.target.name)] = tgt_ck
-
-                    if proj.mode == DockingMode.OFF_TARGET and proj.offtarget is not None:
-                        box_b = self._offtarget_boxes.get(lig.id, proj.offtarget_box)
-                        off_job = DockingJob(
-                            ligand=lig,
-                            receptor=proj.offtarget,
-                            box=box_b,
-                            output_dir=base_out / "offtarget",
-                            is_offtarget=True,
-                            score_only=False,
-                        )
-                        off_ck = (
-                            compute_docking_cache_key(
-                                proj.offtarget.prepared_pdbqt or proj.offtarget.source_path,
-                                lig.prepared_pdbqt or lig.source_path,
-                                box_b,
-                                eng_key,
-                                eng_params,
-                                score_only=False,
-                            )
-                            if cache is not None
-                            else ""
-                        )
-                        cached_off = cache.get(off_ck) if (cache is not None and off_ck) else None
-                        if cached_off is not None:
-                            for cp in cached_off:
-                                cp.engine = eng_key
-                            lig.offtarget_engine_poses[eng_key] = cached_off
-                            if not lig.offtarget_poses or eng == engines[0]:
-                                lig.offtarget_poses = cached_off
-                            done_ops += 1
-                            self._live_log.emit("info", f"[{eng_key}] {lig.id} (off-target): [CACHE HIT]")
-                            self._batch_progress.emit(done_ops, total_ops, f"[{eng_key}] {lig.id} (off-target) — CACHE HIT")
-                        else:
-                            jobs.append(off_job)
-                            if off_ck:
-                                job_cache_keys[(lig.id, proj.offtarget.name)] = off_ck
-
-                def _on_prog(_d: int, _t: int, out: DockingOutcome, ek: str = eng_key) -> None:
-                    nonlocal done_ops
-                    done_ops += 1
-                    st_txt = "OK" if out.ok else f"FAILED: {out.error or 'error'}"
-                    self._live_log.emit("success" if out.ok else "warning", f"[{ek}] {out.ligand_id}: {st_txt}")
-                    self._batch_progress.emit(done_ops, total_ops, f"[{ek}] {out.ligand_id} — {st_txt}")
-
-                outcomes = (
-                    engine_impl.dock_batch(
-                        jobs,
-                        max_workers=max_workers,
-                        skip_failed=skip_failed,
-                        on_progress=_on_prog,
-                    )
-                    if jobs
-                    else []
-                )
-
-                for out in outcomes:
-                    lig = by_lig.get(out.ligand_id)
-                    if lig is None:
-                        continue
-                    is_off = offtarget_name is not None and out.receptor_name == offtarget_name
-                    if out.ok:
-                        for pose in out.poses:
-                            pose.engine = eng_key
-                        ck_hit = job_cache_keys.get((out.ligand_id, out.receptor_name))
-                        if cache is not None and ck_hit:
-                            cache.put(ck_hit, out.poses, meta={"engine": eng_key, "ligand_id": out.ligand_id})
-                        if is_off:
-                            lig.offtarget_engine_poses[eng_key] = out.poses
-                            if not lig.offtarget_poses or eng == engines[0]:
-                                lig.offtarget_poses = out.poses
-                        else:
-                            lig.engine_poses[eng_key] = out.poses
-                            lig.engine_statuses[eng_key] = "completed"
-                            if not lig.target_poses or eng == engines[0]:
-                                lig.target_poses = out.poses
-                    else:
-                        if not is_off:
-                            lig.engine_statuses[eng_key] = "failed"
-                            lig.engine_errors[eng_key] = out.error or "error"
-
-            if self._cancel_event.is_set():
-                return proj, []
-
-            for lig in candidates:
-                if any(lig.engine_poses.get(e.value) for e in engines):
-                    lig.status = LigandStatus.COMPLETED
-                else:
-                    lig.status = LigandStatus.FAILED
-                    lig.error = "; ".join(f"{k}: {v}" for k, v in lig.engine_errors.items()) or "All engines failed"
-
-            if proj.reference_ligand is not None and Path(proj.reference_ligand).is_file():
-                ref_path = Path(proj.reference_ligand)
-                for lig in candidates:
-                    if lig.target_poses:
-                        annotate_poses_with_ref_rmsd(lig.target_poses, ref_path)
-                    for e_poses in lig.engine_poses.values():
-                        annotate_poses_with_ref_rmsd(e_poses, ref_path)
-
-            if is_consensus:
-                compute_consensus_ranking(
-                    proj.ligands,
-                    [e.value for e in engines],
-                    method=proj.consensus_method,
-                    ecr_sigma=ecr_sigma,
-                    pose_rmsd_cutoff=pose_rmsd_cutoff,
-                    compute_pose_rmsd=True,
-                )
-
-            plip_reports: list[PLIPReport] = []
-            if auto_plip and not score_only and not self._cancel_event.is_set():
-                svc = PLIPService(config=self.config.plip, tools=self.tools, cancel_event=self._cancel_event)
-                self._live_log.emit("process", "Running post-docking PLIP interaction profiling...")
-                try:
-                    plip_reports = svc.analyze_batch(
-                        proj,
-                        top_k_poses=plip_top_n,
-                        max_workers=max_workers,
-                        skip_failed=True,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    self._live_log.emit("warning", f"Post-docking PLIP skipped: {exc}")
-
-            try:
-                audit_project_poses(
-                    proj,
-                    plip_reports=plip_reports,
-                    pose_rmsd_cutoff=pose_rmsd_cutoff,
-                )
-            except Exception as exc:  # noqa: BLE001
-                self._live_log.emit("warning", f"5-layer Pose Audit skipped: {exc}")
-
-            save_project(proj)
-            return proj, plip_reports
+            res = run_docking_pipeline(
+                proj,
+                self.config,
+                engines,
+                tools=self.tools,
+                engine_impls=engine_impls,
+                candidates=candidates,
+                target_boxes=target_boxes_snap,
+                offtarget_boxes=offtarget_boxes_snap,
+                max_workers=max_workers,
+                skip_failed=skip_failed,
+                use_cache=use_cache,
+                score_only=score_only,
+                consensus_method=proj.consensus_method,
+                ecr_sigma=ecr_sigma,
+                pose_rmsd_cutoff=pose_rmsd_cutoff,
+                run_plip=auto_plip,
+                plip_top_n=plip_top_n,
+                run_pose_audit=True,
+                save=True,
+                record_tools=True,
+                cancel_event=self._cancel_event,
+                callbacks=callbacks,
+            )
+            return res.project, res.plip_reports
 
         worker = FunctionWorker("dock_batch", _dock_task)
         self._submit_worker(

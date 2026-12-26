@@ -1,0 +1,512 @@
+"""Environment diagnostics tab and component installer progress dialog."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import threading
+
+from PySide6.QtCore import Qt, QThreadPool, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from carbondock import __version__
+from carbondock.core.citations import CitationEntry, format_citations_text, get_citation
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.installer import build_install_plan, install_component
+from carbondock.core.paths import ToolRegistry, check_python_dependencies, has_python_vina
+from carbondock.gui.icons import svg_icon
+from carbondock.gui.theme import get_palette, normalize_theme
+from carbondock.gui.workers import FunctionWorker
+
+_OPTIONAL_TOOLS = frozenset({
+    "smina",
+    "gnina",
+    "fpocket",
+    "p2rank",
+    "pdbfixer",
+    "prolif",
+    "posebusters",
+    "spyrmsd",
+    "dimorphite-dl",
+    "admet-ai",
+    "gemmi",
+    "PySide6-WebEngine",
+})
+
+
+class _InstallProgressDialog(QDialog):
+    """Live progress window shown while installing a conda/pip/plugin component."""
+
+    log_line = Signal(str)
+
+    def __init__(
+        self,
+        display_name: str,
+        method: str,
+        cancel_event: threading.Event,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Installing {display_name}")
+        self.setMinimumSize(640, 380)
+        self._cancel_event = cancel_event
+        self._finished = False
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        hdr = QHBoxLayout()
+        self.title_lbl = QLabel(f"Installing {display_name} ({method})", self)
+        self.title_lbl.setStyleSheet("font-size: 11pt; font-weight: 700;")
+        self.status_lbl = QLabel("In progress...", self)
+        self.status_lbl.setProperty("pill", "info")
+        hdr.addWidget(self.title_lbl, 1)
+        hdr.addWidget(self.status_lbl)
+        layout.addLayout(hdr)
+
+        self.progress_bar = QProgressBar(self)
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setTextVisible(False)
+        layout.addWidget(self.progress_bar)
+
+        self.log_view = QPlainTextEdit(self)
+        self.log_view.setReadOnly(True)
+        self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.log_view.setStyleSheet("font-family: monospace; font-size: 9pt;")
+        layout.addWidget(self.log_view, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.action_btn = QPushButton("Cancel", self)
+        self.action_btn.clicked.connect(self._on_action_clicked)
+        btn_row.addWidget(self.action_btn)
+        layout.addLayout(btn_row)
+
+        self.log_line.connect(self.append_line)
+
+    def append_line(self, line: str) -> None:
+        self.log_view.appendPlainText(line)
+        if not self._finished:
+            import re
+
+            m = re.search(r"\((\d{1,3})%\)", line)
+            if m and line.startswith("Downloading:"):
+                pct = max(0, min(100, int(m.group(1))))
+                self.progress_bar.setRange(0, 100)
+                self.progress_bar.setTextVisible(True)
+                self.progress_bar.setValue(pct)
+            elif line.startswith("Extracting"):
+                self.progress_bar.setRange(0, 0)
+                self.progress_bar.setTextVisible(False)
+
+    def mark_finished(self, ok: bool, summary: str) -> None:
+        self._finished = True
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(100 if ok else 0)
+        self.status_lbl.setText("Completed" if ok else "Failed")
+        self.status_lbl.setProperty("pill", "ready" if ok else "missing")
+        self.status_lbl.style().unpolish(self.status_lbl)
+        self.status_lbl.style().polish(self.status_lbl)
+        if summary:
+            self.append_line("")
+            self.append_line(summary)
+        self.action_btn.setText("Close")
+        self.action_btn.setProperty("variant", "primary")
+        self.action_btn.style().unpolish(self.action_btn)
+        self.action_btn.style().polish(self.action_btn)
+
+    def _on_action_clicked(self) -> None:
+        if self._finished:
+            self.accept()
+        else:
+            self._cancel_event.set()
+            self.append_line("Cancellation requested...")
+            self.action_btn.setEnabled(False)
+
+
+class _EnvironmentTab(QWidget):
+    """Diagnostics widget split into Conda/Binaries, Python (pip), and Plugins tabs."""
+
+    tools_updated = Signal()
+
+    def __init__(self, config: CarbonDockConfig, tools: ToolRegistry, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._config = config
+        self._tools = tools
+        layout = QVBoxLayout(self)
+
+        btn_row = QHBoxLayout()
+        self.refresh_btn = QPushButton("Refresh Environment Check", self)
+        self.scan_btn = QPushButton("Scan Folder for Tools...", self)
+        self.copy_cit_btn = QPushButton("Copy Selected Citation", self)
+        self.export_cit_btn = QPushButton("Export Available Citations...", self)
+        btn_row.addWidget(self.refresh_btn)
+        btn_row.addWidget(self.scan_btn)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.copy_cit_btn)
+        btn_row.addWidget(self.export_cit_btn)
+
+        self.env_tabs = QTabWidget(self)
+        self.conda_table = self._make_table()
+        self.pip_table = self._make_table()
+        self.plugins_table = self._make_table()
+        # Keep backward-compatible alias pointing at primary table
+        self.table = self.conda_table
+        self.env_tabs.addTab(self.conda_table, "Conda / Binaries")
+        self.env_tabs.addTab(self.pip_table, "Python (pip)")
+        self.env_tabs.addTab(self.plugins_table, "Plugins")
+        self._theme = "light"
+
+        layout.addLayout(btn_row)
+        layout.addWidget(self.env_tabs, 1)
+
+        self.refresh_btn.clicked.connect(self.refresh)
+        self.scan_btn.clicked.connect(self._scan_folder)
+        self.copy_cit_btn.clicked.connect(self._copy_selected_citation)
+        self.export_cit_btn.clicked.connect(self._export_available_citations)
+        self._available_citations: list[CitationEntry] = []
+        self._install_workers: list[FunctionWorker] = []
+        self._set_button_icons("light")
+        self.refresh()
+
+    def _make_table(self) -> QTableWidget:
+        tbl = QTableWidget(0, 5, self)
+        tbl.setHorizontalHeaderLabels(["Category", "Component", "Status / Path", "Citation", "Action"])
+        header = tbl.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        tbl.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        tbl.setAlternatingRowColors(True)
+        tbl.verticalHeader().setVisible(False)
+        return tbl
+
+    def _set_button_icons(self, theme_name: str) -> None:
+        self._theme = normalize_theme(theme_name)
+        p = get_palette(self._theme)
+        self.refresh_btn.setIcon(svg_icon("refresh", color=p["primary"], size=16, theme=self._theme))
+        self.scan_btn.setIcon(svg_icon("search", color=p["text"], size=16, theme=self._theme))
+        self.export_cit_btn.setIcon(svg_icon("export", color=p["text"], size=16, theme=self._theme))
+
+    def apply_theme_icons(self, theme_name: str) -> None:
+        self._set_button_icons(theme_name)
+        self.refresh()
+
+    def _browse_tool(self, name: str) -> None:
+        file_filter = "AD4Zn parameter file (AD4Zn.dat);;All Files (*)" if name == "AD4Zn.dat" else "All Files (*)"
+        chosen, _ = QFileDialog.getOpenFileName(self, f"Locate {name}", str(Path.home()), file_filter)
+        if not chosen:
+            return
+        path = Path(chosen)
+        self._tools.overrides[name] = path
+        self._config.tool_paths[name] = str(path)
+        self._config.save()
+        self.refresh()
+
+    def install_component_interactive(self, key: str) -> None:
+        """Open the confirmation and progress installer dialog for a component key."""
+        self._install_tool(key)
+
+    def _install_tool(self, name: str) -> None:
+        plan = build_install_plan(name)
+        if not plan.supported:
+            QMessageBox.information(self, f"Manual Install Required — {plan.display_name}", plan.notes or plan.description)
+            return
+        details = [f"Component: {plan.display_name}", f"Method: {plan.method}"]
+        if plan.download_url:
+            details.append(f"Source URL: {plan.download_url}")
+        if plan.command:
+            details.append("Command: " + " ".join(plan.command))
+        if plan.target_path:
+            details.append(f"Target: {plan.target_path}")
+        if plan.notes:
+            details.append(f"\nNote: {plan.notes}")
+        reply = QMessageBox.question(
+            self,
+            f"Install {plan.display_name}?",
+            "\n".join(details) + "\n\nProceed with installation?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        cancel_ev = threading.Event()
+        dlg = _InstallProgressDialog(plan.display_name, plan.method, cancel_ev, self)
+        dlg.append_line(f"Starting installation of {plan.display_name} via {plan.method}...")
+        if plan.command:
+            dlg.append_line("Command: " + " ".join(plan.command))
+        if plan.download_url:
+            dlg.append_line("URL: " + plan.download_url)
+
+        self.refresh_btn.setEnabled(False)
+        worker = FunctionWorker(
+            f"install:{name}",
+            install_component,
+            name,
+            config=self._config,
+            tools=self._tools,
+            on_output=lambda line: dlg.log_line.emit(line),
+            cancel_event=cancel_ev,
+        )
+        self._install_workers.append(worker)
+
+        def _done(res) -> None:
+            self.refresh_btn.setEnabled(True)
+            if worker in self._install_workers:
+                self._install_workers.remove(worker)
+            self.refresh()
+            ok = bool(getattr(res, "ok", False))
+            summary = res.message if ok else (res.error or f"Could not install {name}.")
+            dlg.mark_finished(ok, summary or f"Finished {name}.")
+
+        def _err(msg: str) -> None:
+            self.refresh_btn.setEnabled(True)
+            if worker in self._install_workers:
+                self._install_workers.remove(worker)
+            dlg.mark_finished(False, msg.splitlines()[0] if msg else f"Failed to install {name}.")
+
+        worker.signals.finished.connect(_done)
+        worker.signals.error.connect(_err)
+        QThreadPool.globalInstance().start(worker)
+        dlg.exec()
+
+    def _scan_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Select Folder Containing Docking / Chemistry Binaries", str(Path.home()))
+        if not folder:
+            return
+        found = self._tools.scan_directory(folder)
+        for name, path in found.items():
+            self._config.tool_paths[name] = str(path)
+        if found:
+            self._config.save()
+            summary = "\n".join(f"• {k}: {v}" for k, v in sorted(found.items()))
+            QMessageBox.information(self, "Tools Discovered", f"Located {len(found)} tool(s):\n\n{summary}")
+        else:
+            QMessageBox.information(self, "Scan Complete", "No matching CarbonDock tools were found in that folder.")
+        self.refresh()
+
+    def _copy_selected_citation(self) -> None:
+        active_tbl = self.env_tabs.currentWidget()
+        if not isinstance(active_tbl, QTableWidget):
+            active_tbl = self.conda_table
+        rows = active_tbl.selectionModel().selectedRows()
+        if not rows:
+            QMessageBox.information(self, "Select Component", "Select a row to copy its citation.")
+            return
+        comp_cell = active_tbl.item(rows[0].row(), 1)
+        entry = comp_cell.data(Qt.ItemDataRole.UserRole) if comp_cell is not None else None
+        if not isinstance(entry, CitationEntry):
+            QMessageBox.information(self, "No Citation", "No citation metadata is available for this row.")
+            return
+        text = f"{entry.citation} {entry.url}".strip()
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(text)
+        QMessageBox.information(self, "Citation Copied", f"Copied citation for {entry.name}:\n\n{text}")
+
+    def _export_available_citations(self) -> None:
+        path_str, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Available Environment Citations",
+            str(Path.home() / "carbondock_environment_citations.txt"),
+            "Text Files (*.txt);;All Files (*)",
+        )
+        if not path_str:
+            return
+        Path(path_str).write_text(format_citations_text(self._available_citations), encoding="utf-8")
+        QMessageBox.information(self, "Citations Exported", f"Saved {len(self._available_citations)} citation(s) to:\n{path_str}")
+
+    def _populate_table(
+        self,
+        tbl: QTableWidget,
+        rows: list[tuple[str, str, str, bool, bool]],
+        seen_cit_keys: set[str],
+    ) -> None:
+        p = get_palette(self._theme)
+        for r in range(tbl.rowCount()):
+            for c in (3, 4):
+                w = tbl.cellWidget(r, c)
+                if w is not None:
+                    tbl.removeCellWidget(r, c)
+                    w.hide()
+                    w.setParent(None)
+                    w.deleteLater()
+        tbl.clearContents()
+        tbl.setRowCount(len(rows))
+        for idx, (cat, comp, status, can_browse, available) in enumerate(rows):
+            entry = get_citation(comp)
+            if available and entry is not None and entry.is_paper and entry.key not in seen_cit_keys:
+                seen_cit_keys.add(entry.key)
+                self._available_citations.append(entry)
+            for col, text in enumerate((cat, comp, status)):
+                cell = QTableWidgetItem(text)
+                cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                cell.setToolTip(text)
+                if col == 1 and entry is not None:
+                    cell.setData(Qt.ItemDataRole.UserRole, entry)
+                if col == 2:
+                    if available:
+                        cell.setForeground(QColor(p["success"]))
+                    elif comp in _OPTIONAL_TOOLS:
+                        cell.setForeground(QColor(p["warning"]))
+                    else:
+                        cell.setForeground(QColor(p["danger"]))
+                tbl.setItem(idx, col, cell)
+            if entry is not None:
+                cit_item = QTableWidgetItem("")
+                cit_item.setFlags(cit_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                tbl.setItem(idx, 3, cit_item)
+                link = QLabel(f'<a href="{entry.url}" style="color:{p["info"]}; text-decoration:none;">{entry.short_ref}</a>')
+                link.setOpenExternalLinks(True)
+                link.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                tbl.setCellWidget(idx, 3, link)
+            else:
+                cit_item = QTableWidgetItem("-")
+                cit_item.setFlags(cit_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                tbl.setItem(idx, 3, cit_item)
+            can_install = build_install_plan(comp).key == comp and comp not in {
+                "CarbonDock", "AD4Zn.dat", "PySide6", "Bio", "rdkit", "openbabel", "lxml", "pandas", "xlsxwriter", "numpy", "vina",
+            }
+            if comp == "vina" and cat == "Binary / Data":
+                can_install = True
+            if can_browse or can_install:
+                act_w = QWidget()
+                act_lay = QHBoxLayout(act_w)
+                act_lay.setContentsMargins(2, 2, 2, 2)
+                act_lay.setSpacing(4)
+                if can_browse:
+                    b_btn = QPushButton("Browse...", act_w)
+                    b_btn.clicked.connect(lambda _checked=False, n=comp: self._browse_tool(n))
+                    act_lay.addWidget(b_btn)
+                if can_install:
+                    i_btn = QPushButton("Reinstall" if available else "Install...", act_w)
+                    i_btn.clicked.connect(lambda _checked=False, n=comp: self._install_tool(n))
+                    act_lay.addWidget(i_btn)
+                tbl.setCellWidget(idx, 4, act_w)
+            else:
+                empty_cell = QTableWidgetItem("")
+                empty_cell.setFlags(empty_cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                tbl.setItem(idx, 4, empty_cell)
+
+    def refresh(self) -> None:
+        import importlib.metadata
+        import importlib.util
+
+        py_deps = check_python_dependencies()
+        py_vina = has_python_vina()
+        conda_rows: list[tuple[str, str, str, bool, bool]] = [("Core", "CarbonDock", f"v{__version__}", False, True)]
+        pip_rows: list[tuple[str, str, str, bool, bool]] = []
+        plugin_rows: list[tuple[str, str, str, bool, bool]] = []
+
+        for name, path in self._tools.discover_all().items():
+            if path is not None:
+                status = str(path)
+                available = True
+            elif name == "vina" and py_vina:
+                ver = py_deps.get("vina") or "installed"
+                status = f"Python API (vina {ver})"
+                available = True
+            else:
+                status = "NOT FOUND"
+                available = False
+            row = ("Plugin Binary" if name == "p2rank" else "Binary / Data", name, status, True, available)
+            if name == "p2rank":
+                plugin_rows.append(row)
+            else:
+                conda_rows.append(row)
+
+        for pkg, ver in py_deps.items():
+            pip_rows.append(("Python Package", pkg, ver if ver else "missing", False, ver is not None))
+
+        # Check dimorphite-dl inside Python (pip) tab
+        dl_ver: str | None = None
+        try:
+            if importlib.util.find_spec("dimorphite_dl") is not None:
+                try:
+                    dl_ver = importlib.metadata.version("dimorphite-dl")
+                except importlib.metadata.PackageNotFoundError:
+                    dl_ver = "installed"
+        except (ImportError, ModuleNotFoundError, ValueError):
+            dl_ver = None
+        pip_rows.append(("Python Package", "dimorphite-dl", dl_ver if dl_ver else "optional — missing", False, dl_ver is not None))
+
+        # Optional plugins
+        for plugin_key, mod_probe in (
+            ("pdbfixer", "pdbfixer"),
+            ("prolif", "prolif"),
+            ("PySide6-WebEngine", "PySide6.QtWebEngineWidgets"),
+            ("posebusters", "posebusters"),
+            ("spyrmsd", "spyrmsd"),
+            ("admet-ai", None),
+        ):
+            available = False
+            status = "optional — not installed"
+            if plugin_key == "PySide6-WebEngine":
+                from carbondock.gui.viewer_3d import _load_qwebengineview_cls
+
+                if _load_qwebengineview_cls() is not None:
+                    available = True
+                    status = "installed"
+                else:
+                    status = "optional — unavailable (use Open 3D in Browser or Install...)"
+            elif mod_probe is not None:
+                try:
+                    spec = importlib.util.find_spec(mod_probe)
+                except (ImportError, ModuleNotFoundError, ValueError):
+                    spec = None
+                if spec is not None:
+                    if plugin_key == "pdbfixer":
+                        try:
+                            om_spec = importlib.util.find_spec("openmm")
+                        except (ImportError, ModuleNotFoundError, ValueError):
+                            om_spec = None
+                        if om_spec is not None:
+                            available = True
+                            status = "installed (with openmm)"
+                        else:
+                            status = "openmm missing — click Install..."
+                    elif plugin_key == "prolif":
+                        try:
+                            mda_spec = importlib.util.find_spec("MDAnalysis")
+                        except (ImportError, ModuleNotFoundError, ValueError):
+                            mda_spec = None
+                        if mda_spec is not None:
+                            available = True
+                            status = "installed (with MDAnalysis)"
+                        else:
+                            status = "MDAnalysis missing — click Install..."
+                    else:
+                        available = True
+                        status = "installed"
+            else:
+                configured = self._config.tool_paths.get("admet-ai")
+                if configured and Path(configured).is_file():
+                    available = True
+                    status = str(configured)
+            plugin_rows.append(("Optional Plugin", plugin_key, status, plugin_key == "admet-ai", available))
+
+        seen_cit_keys: set[str] = set()
+        self._available_citations = []
+        self._populate_table(self.conda_table, conda_rows, seen_cit_keys)
+        self._populate_table(self.pip_table, pip_rows, seen_cit_keys)
+        self._populate_table(self.plugins_table, plugin_rows, seen_cit_keys)
+        self.tools_updated.emit()

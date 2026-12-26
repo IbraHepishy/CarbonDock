@@ -8,25 +8,18 @@ from pathlib import Path
 from typing import Any
 
 from carbondock.analysis.analytics import export_ifp_heatmap_svg
-from carbondock.analysis.consensus import compute_consensus_ranking
 from carbondock.analysis.html_report import export_html_report
 from carbondock.analysis.plip_export import series_export_prefix
-from carbondock.analysis.plip_service import PLIPService, _has_xlsxwriter
-from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd
-from carbondock.chemistry.binding_site import compute_series_box
+from carbondock.analysis.plip_service import _has_xlsxwriter
 from carbondock.chemistry.filters import FilterCriteria, evaluate_filter, has_brenk_alert, has_pains_alert
 from carbondock.chemistry.ligand_prep import (
-    expand_undefined_stereoisomers,
     ingest_ligands,
     ingest_pasted_smiles,
-    prepare_ligand_batch,
 )
 from carbondock.chemistry.pdb_fetch import fetch_pdb_from_rcsb, is_pdb_code
-from carbondock.chemistry.pockets import detect_and_rank_pockets
-from carbondock.chemistry.receptor_prep import prepare_receptor
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.citations import export_citations_txt
-from carbondock.core.config import CarbonDockConfig, VinaConfig
+from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import (
     BoxMode,
     DockingBox,
@@ -37,11 +30,14 @@ from carbondock.core.models import (
     Receptor,
 )
 from carbondock.core.paths import ToolRegistry
+from carbondock.core.pipeline import (
+    build_docking_engine,
+    engine_dir_tag,
+    prepare_project,
+    resolve_project_box,
+    run_docking_pipeline,
+)
 from carbondock.core.project_io import create_project_dirs, save_project
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob
-from carbondock.engines.smina_engine import SminaEngine
-from carbondock.engines.vina_engine import VinaEngine
 
 
 def _resolve_path(raw: str | Path, base_dir: Path) -> Path:
@@ -78,43 +74,11 @@ def _parse_program(raw: str) -> DockingProgram:
 
 
 def _select_engine(program: DockingProgram, cfg: CarbonDockConfig, para_file: Path | None, tools: ToolRegistry):
-    if program == DockingProgram.VINA:
-        return VinaEngine(config=cfg.vina, tools=tools)
-    if program == DockingProgram.SMINA:
-        smina_vcfg = VinaConfig(
-            cpu=cfg.smina.cpu,
-            exhaustiveness=cfg.smina.exhaustiveness,
-            num_poses=cfg.smina.num_poses,
-            scoring=cfg.smina.scoring,
-            seed=cfg.smina.seed,
-        )
-        return SminaEngine(use_gnina=False, config=smina_vcfg, tools=tools)
-    if program == DockingProgram.GNINA:
-        gnina_vcfg = VinaConfig(
-            cpu=cfg.gnina.cpu,
-            exhaustiveness=cfg.gnina.exhaustiveness,
-            num_poses=cfg.gnina.num_poses,
-            scoring=cfg.gnina.scoring,
-            seed=cfg.gnina.seed,
-        )
-        return SminaEngine(
-            use_gnina=True,
-            cnn_scoring=cfg.gnina.cnn_scoring,
-            cnn_model=cfg.gnina.cnn_model,
-            no_gpu=cfg.gnina.no_gpu,
-            config=gnina_vcfg,
-            tools=tools,
-        )
-    return AD4Engine(
-        is_zn=(program == DockingProgram.AD4ZN),
-        config=cfg.ad4,
-        parameter_file=para_file,
-        tools=tools,
-    )
+    return build_docking_engine(program, cfg, para_file=para_file, tools=tools)
 
 
 def _engine_slug(program: DockingProgram) -> str:
-    return program.value.lower().replace(" ", "_").replace("-", "_")
+    return engine_dir_tag(program)
 
 
 def _parse_programs_list(spec: dict[str, Any]) -> list[DockingProgram]:
@@ -204,7 +168,7 @@ def run_headless_workflow(
     extracted_cocrystal: Path | None = None
     extract_sel = str(spec.get("extract_cocrystal", "") or "").strip()
     if extract_sel and target_src.is_file():
-        t_info = StructureInfo(target_src)
+        t_info = StructureInfo.from_cache(target_src)
         safe_tag = extract_sel.replace(":", "_")
         extracted_cocrystal = project.receptors_dir / f"{target.name}_cocrystal_{safe_tag}.pdb"
         t_info.extract_het_ligand(extract_sel, extracted_cocrystal)
@@ -225,24 +189,6 @@ def run_headless_workflow(
             needs_preparation=(off_src.suffix.lower() != ".pdbqt"),
         )
         project.offtarget = offtarget
-
-    prepare_receptor(
-        target,
-        output_dir=project.receptors_dir,
-        ph=project.ph,
-        forcefield=cfg.pdb2pqr.forcefield,
-        tools=tools,
-        project=project,
-    )
-    if offtarget is not None:
-        prepare_receptor(
-            offtarget,
-            output_dir=project.receptors_dir,
-            ph=project.ph,
-            forcefield=cfg.pdb2pqr.forcefield,
-            tools=tools,
-            project=project,
-        )
 
     lig_inputs = [_resolve_path(p, base_dir) for p in spec.get("ligands", [])]
     if bool(spec.get("redock_cocrystal", False)) and extracted_cocrystal is not None:
@@ -278,23 +224,16 @@ def run_headless_workflow(
         for item in smi_items:
             project.add_ligand(item)
 
-    if enum_stereo:
-        project.ligands = expand_undefined_stereoisomers(
-            project.ligands,
-            project.ligands_dir,
-            max_stereoisomers=max_stereo,
-        )
-
-    prepare_ligand_batch(
-        project.ligands,
-        project=project,
+    prepare_project(
+        project,
+        cfg,
+        tools=tools,
         ph=project.ph,
-        protonate=cfg.protonation.enabled,
-        strip_salts=cfg.protonation.strip_salts,
-        standardize_tautomers=cfg.protonation.standardize_tautomers,
+        forcefield=cfg.pdb2pqr.forcefield,
+        enum_stereo=enum_stereo,
+        max_stereo=max_stereo,
         max_workers=cfg.batch.max_parallel_ligands,
         skip_failed=cfg.batch.skip_failed,
-        tools=tools,
     )
 
     if "filter" in spec and spec["filter"]:
@@ -320,148 +259,44 @@ def run_headless_workflow(
         selection=str(box_raw.get("selection", "")),
     )
 
-    rec_pdb = target.source_path if target.source_path.is_file() else (target.prepared_pdb or target.source_path)
-    rec_info = StructureInfo(rec_pdb)
     box_strategy = str(spec.get("box_strategy", cfg.batch.box_sizing))
-    selected_pocket = None
-    if base_box.mode == BoxMode.AUTOMATIC and base_box.center is None:
-        detected_pockets = detect_and_rank_pockets(
-            rec_pdb,
-            ligands=project.ligands,
-            backend=str(box_raw.get("pocket_backend", "auto")),
-            tools=tools,
-        )
-        if detected_pockets:
-            pocket_rank = max(1, int(box_raw.get("pocket_rank", 1)))
-            selected_pocket = (
-                detected_pockets[pocket_rank - 1]
-                if pocket_rank <= len(detected_pockets)
-                else detected_pockets[0]
-            )
-            if selected_pocket.backend in {"pykvfinder", "fpocket"}:
-                project.record_tool(selected_pocket.backend)
-    target_boxes = compute_series_box(
-        rec_info,
-        base_box,
-        project.ligands,
-        strategy=box_strategy,
-        pocket=selected_pocket,
+    target_boxes, _box_label = resolve_project_box(
+        project,
+        cfg,
+        base_box=base_box,
+        pocket_backend=str(box_raw.get("pocket_backend", "auto")),
+        pocket_rank=max(1, int(box_raw.get("pocket_rank", 1))),
+        box_strategy=box_strategy,
         tools=tools,
     )
-    if target_boxes:
-        project.target_box = next(iter(target_boxes.values()))
 
     if prep_only:
         save_project(project)
         return project
 
     score_only = mode == DockingMode.SCORING
-    ready_ligs = [l for l in project.ligands if l.status == LigandStatus.READY]
-    by_lig = {l.id: l for l in ready_ligs}
-    offtarget_name = offtarget.name if offtarget is not None else None
-
-    for lig in ready_ligs:
-        lig.status = LigandStatus.DOCKING
-
-    for eng in engines:
-        eng_key = eng.value
-        eng_slug = _engine_slug(eng)
-        engine = _select_engine(eng, cfg, project.para_file, tools)
-        jobs: list[DockingJob] = []
-        for lig in ready_ligs:
-            t_out = (
-                project.ligand_results_dir(lig.id) / "target" / eng_slug
-                if is_consensus
-                else project.ligand_results_dir(lig.id) / "target"
-            )
-            jobs.append(
-                DockingJob(
-                    ligand=lig,
-                    receptor=target,
-                    box=target_boxes.get(lig.id, project.target_box),
-                    output_dir=t_out,
-                    score_only=score_only,
-                )
-            )
-            if offtarget is not None:
-                off_pdb = offtarget.source_path if offtarget.source_path.is_file() else (offtarget.prepared_pdb or offtarget.source_path)
-                off_boxes = compute_series_box(StructureInfo(off_pdb), base_box, [lig], strategy=box_strategy)
-                o_out = (
-                    project.ligand_results_dir(lig.id) / "offtarget" / eng_slug
-                    if is_consensus
-                    else project.ligand_results_dir(lig.id) / "offtarget"
-                )
-                jobs.append(
-                    DockingJob(
-                        ligand=lig,
-                        receptor=offtarget,
-                        box=off_boxes.get(lig.id, project.target_box),
-                        output_dir=o_out,
-                        is_offtarget=True,
-                    )
-                )
-
-        outcomes = engine.dock_batch(
-            jobs,
-            max_workers=cfg.batch.max_parallel_ligands,
-            skip_failed=cfg.batch.skip_failed,
-        )
-        for out in outcomes:
-            lig = by_lig.get(out.ligand_id)
-            if lig is None:
-                continue
-            is_off = offtarget_name is not None and out.receptor_name == offtarget_name
-            if out.ok:
-                for pose in out.poses:
-                    pose.engine = eng_key
-                if is_off:
-                    lig.offtarget_engine_poses[eng_key] = out.poses
-                    if not lig.offtarget_poses or eng == engines[0]:
-                        lig.offtarget_poses = out.poses
-                else:
-                    lig.engine_poses[eng_key] = out.poses
-                    lig.engine_statuses[eng_key] = "completed"
-                    if not lig.target_poses or eng == engines[0]:
-                        lig.target_poses = out.poses
-            else:
-                if not is_off:
-                    lig.engine_statuses[eng_key] = "failed"
-                    lig.engine_errors[eng_key] = out.error or "error"
-
-    for lig in ready_ligs:
-        if any(lig.engine_poses.get(e.value) for e in engines):
-            lig.status = LigandStatus.COMPLETED
-        else:
-            lig.status = LigandStatus.FAILED
-            lig.error = "; ".join(f"{k}: {v}" for k, v in lig.engine_errors.items()) or "All engines failed"
-
-    if project.reference_ligand is not None and Path(project.reference_ligand).is_file():
-        ref_lig = Path(project.reference_ligand)
-        for lig in ready_ligs:
-            if lig.target_poses:
-                annotate_poses_with_ref_rmsd(lig.target_poses, ref_lig)
-            for e_poses in lig.engine_poses.values():
-                annotate_poses_with_ref_rmsd(e_poses, ref_lig)
-
-    if is_consensus:
-        compute_consensus_ranking(
-            project.ligands,
-            [e.value for e in engines],
-            method=consensus_method,
-            ecr_sigma=ecr_sigma,
-            pose_rmsd_cutoff=pose_rmsd_cutoff,
-            compute_pose_rmsd=True,
-        )
-
-    reports = []
-    if bool(spec.get("run_plip", cfg.plip.enabled)) and not score_only:
-        svc = PLIPService(config=cfg.plip, tools=tools)
-        reports = svc.analyze_batch(
-            project,
-            top_k_poses=cfg.plip.top_n_poses,
-            max_workers=cfg.batch.max_parallel_ligands,
-            skip_failed=True,
-        )
+    pipe_res = run_docking_pipeline(
+        project,
+        cfg,
+        engines,
+        tools=tools,
+        target_boxes=target_boxes,
+        offtarget_base_box=base_box if offtarget is not None else None,
+        box_strategy=box_strategy,
+        max_workers=cfg.batch.max_parallel_ligands,
+        skip_failed=cfg.batch.skip_failed,
+        use_cache=bool(spec.get("use_cache", True)),
+        score_only=score_only,
+        consensus_method=consensus_method,
+        ecr_sigma=ecr_sigma,
+        pose_rmsd_cutoff=pose_rmsd_cutoff,
+        run_plip=bool(spec.get("run_plip", cfg.plip.enabled)),
+        plip_top_n=cfg.plip.top_n_poses,
+        run_pose_audit=bool(spec.get("run_pose_audit", True)),
+        save=False,
+        record_tools=False,
+    )
+    reports = pipe_res.plip_reports
     prefix = series_export_prefix(project, reports)
     if reports:
         export_ifp_heatmap_svg(reports, project.results_dir / f"{prefix}_ifp_heatmap.svg")

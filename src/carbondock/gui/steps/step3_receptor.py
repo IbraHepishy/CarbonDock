@@ -482,7 +482,7 @@ class ReceptorStepWidget(QWidget):
     def _inspect_target(self, pdb_path: Path, *, preserve_existing: bool = False) -> None:
         self._clear_inspection()
         try:
-            info = StructureInfo(pdb_path)
+            info = StructureInfo.from_cache(pdb_path)
         except Exception as exc:  # noqa: BLE001
             self.log_message.emit("error", f"Failed to parse receptor {pdb_path.name}: {exc}")
             return

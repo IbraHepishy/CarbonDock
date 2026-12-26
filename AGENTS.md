@@ -5,7 +5,7 @@
 ## Architecture: One Core, Dual UI
 
 CarbonDock exposes two interfaces over **one computational engine**, **one project store** (`<project>.cdock` SQLite 3 + backward-compatible `project.carbondock.json` schema v1.1), and **one declarative Parameter Registry** (`src/carbondock/core/params.py`):
-- **Basic (Autopilot)** *(Phase 2B UI next; backend in `core/autopilot.py`)*: Start Lobby + 3-screen workflow with 3 presets (`quick_screen`, `balanced`, Redock-Gate-locked `protocol_validated`) and toggleable 3D viewer.
+- **Basic (Autopilot)**: Start Lobby + 3-screen workflow (`quick_screen`, `balanced`, Redock-Gate-locked `protocol_validated`), default co-crystal pocket + CCD name lookup, and toggleable 3D viewer.
 - **Advanced (Workbench)**: 8-step guided PySide6 GUI with per-step settings, consensus docking, full Step 8 analytics, and always-visible offline `3Dmol.js` viewer.
 - **Headless CLI**: `carbondock-cli` sharing the exact same workflow spec and service APIs.
 
@@ -21,12 +21,12 @@ src/carbondock/
   analysis/   pose_audit, evidence, consensus, rmsd, complex_builder, plip_service,
               prolif_service, plip_export, plip_models, analytics, sar_charts,
               html_report, pymol_bridge
-  gui/        main_window, top_header, stepper_rail, steps/step1..7*.py,
-              results_tab, viewer_3d, evidence_panel, sar_panel, mol_preview,
-              settings_tab, step_settings, activity_log, theme, workers, icons, table_utils
+  gui/        main_window, start_lobby, basic_autopilot, top_header, stepper_rail,
+              steps/step1..7*.py, results_tab, viewer_3d, evidence_panel, sar_panel,
+              mol_preview, settings_tab, step_settings, activity_log, theme, workers, icons
   data/       3Dmol-min.js (BSD-3-Clause), AD4Zn.dat, icons & SVG assets
   cli.py      Headless CLI entry point (carbondock-cli)
-tests/        22 pytest modules (124 passing tests; offscreen Qt compatible)
+tests/        23 pytest modules (132+ passing tests; offscreen Qt compatible)
 benchmarks/   run_redock_benchmark.py (separate from unit tests)
 Doc/          User guides (GUI_GUIDE.md, CLI_GUIDE.md), tutorials, LICENCES/
 docs/         Engineering ADRs (docs/adr/) and Antigravity setup (docs/antigravity-setup.md)
@@ -62,7 +62,7 @@ carbondock-cli run <workflow.json>
 ## Workspace Customization Pointers
 
 - **Rules**: [.agents/rules/](.agents/rules/) (`00-architecture`, `10-chemistry-integrity`, `20-pyside6-gui`, `30-testing-and-ci`, `40-storage-and-cache`, `50-memory-and-tooling`, `graphify`)
-- **Skills**: [.agents/skills/](.agents/skills/) (`bond-order-audit`, `parameter-registry`, `qt-widget-design`, `add-plugin-backend`)
+- **Skills**: [.agents/skills/](.agents/skills/) (`bond-order-audit`, `parameter-registry`, `qt-widget-design`, `modern-desktop-ui`, `add-plugin-backend`)
 - **Subagents**: [.agents/agents/](.agents/agents/) (`chem-auditor`, `qt-architect`, `test-engineer`)
 - **Workflows**: [.agents/workflows/](.agents/workflows/) (`/refresh-graph`, `/ui-verify`, `/test-suite`, `/checkpoint-memory`)
 - **ADRs & Tooling**: [docs/adr/](docs/adr/) and [docs/antigravity-setup.md](docs/antigravity-setup.md)

@@ -1243,7 +1243,7 @@ class MainWindow(QMainWindow):
 
         def _fetch_names() -> dict[str, str]:
             try:
-                lig_hets = StructureInfo(pdb_path).classify_hetatms()["ligands"]
+                lig_hets = StructureInfo.from_cache(pdb_path).classify_hetatms()["ligands"]
                 codes = sorted({h.res_name.strip().upper() for h in lig_hets if h.res_name.strip()})
                 resolved: dict[str, str] = {}
                 for code in codes:
@@ -1315,7 +1315,7 @@ class MainWindow(QMainWindow):
         if not src.is_file():
             return
         try:
-            info = StructureInfo(src)
+            info = StructureInfo.from_cache(src)
             safe_tag = selection.replace(":", "_")
             out_pdb = self.project.receptors_dir / f"{self.project.target.name}_cocrystal_{safe_tag}.pdb"
             info.extract_het_ligand(selection, out_pdb)
@@ -1466,7 +1466,7 @@ class MainWindow(QMainWindow):
                 # Stage 1: Resolve pocket (default co-crystal hetero, else Auto-Pocket)
                 self._autopilot_stage.emit(1, "running", "Resolving binding pocket...")
                 rec_for_box = proj.target.source_path if Path(proj.target.source_path).is_file() else proj.target.prepared_pdb
-                info = StructureInfo(rec_for_box)
+                info = StructureInfo.from_cache(rec_for_box)
                 box: DockingBox | None = None
                 if chosen_het_sel and (plan.box_mode == BoxMode.HETERO.value or proj.target_box.mode == BoxMode.HETERO):
                     cx, cy, cz = info.selection_center(chosen_het_sel)
@@ -2130,6 +2130,10 @@ class MainWindow(QMainWindow):
         use_cache = self.step7_run.use_cache_cb.isChecked()
         auto_plip = self.step7_run.auto_plip_cb.isChecked()
         plip_top_n = self.step7_run.plip_top_n_spin.value()
+        # Snapshot widget values & build engine instances on the Qt main thread.
+        ecr_sigma = float(self.step2_engines.ecr_sigma())
+        pose_rmsd_cutoff = float(self.step2_engines.pose_rmsd_cutoff())
+        engine_impls = [(eng, self._build_engine_for(eng, proj)) for eng in engines]
 
         def _dock_task() -> tuple[Project, list[PLIPReport]]:
             assert proj.target is not None
@@ -2139,12 +2143,11 @@ class MainWindow(QMainWindow):
             offtarget_name = proj.offtarget.name if proj.offtarget is not None else None
             cache = DockingCache(proj.db_path) if use_cache else None
 
-            for eng in engines:
+            for eng, engine_impl in engine_impls:
                 if self._cancel_event.is_set():
                     break
                 eng_key = eng.value
                 eng_tag = _ENGINE_DIR_TAGS.get(eng, "dock")
-                engine_impl = self._build_engine_for(eng, proj)
                 proj.record_tool("autodock4" if eng in {DockingProgram.AD4, DockingProgram.AD4ZN} else eng_tag)
                 if eng == DockingProgram.AD4ZN:
                     proj.record_tool("autodock4zn")
@@ -2282,6 +2285,9 @@ class MainWindow(QMainWindow):
                             lig.engine_statuses[eng_key] = "failed"
                             lig.engine_errors[eng_key] = out.error or "error"
 
+            if self._cancel_event.is_set():
+                return proj, []
+
             for lig in candidates:
                 if any(lig.engine_poses.get(e.value) for e in engines):
                     lig.status = LigandStatus.COMPLETED
@@ -2302,8 +2308,8 @@ class MainWindow(QMainWindow):
                     proj.ligands,
                     [e.value for e in engines],
                     method=proj.consensus_method,
-                    ecr_sigma=self.step2_engines.ecr_sigma(),
-                    pose_rmsd_cutoff=self.step2_engines.pose_rmsd_cutoff(),
+                    ecr_sigma=ecr_sigma,
+                    pose_rmsd_cutoff=pose_rmsd_cutoff,
                     compute_pose_rmsd=True,
                 )
 
@@ -2325,7 +2331,7 @@ class MainWindow(QMainWindow):
                 audit_project_poses(
                     proj,
                     plip_reports=plip_reports,
-                    pose_rmsd_cutoff=self.step2_engines.pose_rmsd_cutoff(),
+                    pose_rmsd_cutoff=pose_rmsd_cutoff,
                 )
             except Exception as exc:  # noqa: BLE001
                 self._live_log.emit("warning", f"5-layer Pose Audit skipped: {exc}")
@@ -2507,7 +2513,7 @@ class MainWindow(QMainWindow):
         het_ligs = []
         rec_info: StructureInfo | None = None
         if proj.target is not None and Path(proj.target.source_path).is_file():
-            rec_info = StructureInfo(proj.target.source_path)
+            rec_info = StructureInfo.from_cache(proj.target.source_path)
             chain_filter = proj.target.selected_chains or None
             het_ligs = rec_info.classify_hetatms(chain_filter)["ligands"]
             if not het_ligs and chain_filter:

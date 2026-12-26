@@ -93,6 +93,12 @@ def init_project_db(db_path: Path | str) -> Path:
                 event TEXT NOT NULL,
                 detail_json TEXT DEFAULT '{}'
             );
+
+            CREATE INDEX IF NOT EXISTS idx_compounds_compound_id ON compounds(compound_id);
+            CREATE INDEX IF NOT EXISTS idx_compounds_inchikey ON compounds(inchikey);
+            CREATE INDEX IF NOT EXISTS idx_poses_ligand_id ON poses(ligand_id);
+            CREATE INDEX IF NOT EXISTS idx_poses_engine ON poses(engine);
+            CREATE INDEX IF NOT EXISTS idx_provenance_event ON provenance(event);
             """
         )
         conn.execute(

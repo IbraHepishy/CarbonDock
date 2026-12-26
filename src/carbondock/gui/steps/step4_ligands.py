@@ -442,7 +442,7 @@ class LigandsStepWidget(QWidget):
         if not rec_src.is_file():
             QMessageBox.warning(self, "Receptor Not Found", f"Target file does not exist: {rec_src}")
             return
-        info = StructureInfo(rec_src)
+        info = StructureInfo.from_cache(rec_src)
         chain_filter = (self._project.target.selected_chains or None) if self._project.target else None
         het_ligs = info.classify_hetatms(chain_filter)["ligands"]
         if not het_ligs and chain_filter:

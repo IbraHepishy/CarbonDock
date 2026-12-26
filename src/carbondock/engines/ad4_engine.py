@@ -265,6 +265,8 @@ class AD4Engine(DockingEngine):
         total = len(jobs)
 
         for _key, group_jobs in groups.items():
+            if self.cancel_event.is_set():
+                return outcomes
             # Compute union of ligand atom types across the group
             union_types: list[str] = []
             seen_types: set[str] = set()
@@ -299,6 +301,13 @@ class AD4Engine(DockingEngine):
                 continue
 
             def _run_one_ad4(gj: DockingJob) -> DockingOutcome:
+                if self.cancel_event.is_set():
+                    return DockingOutcome(
+                        ligand_id=gj.ligand.id,
+                        receptor_name=gj.receptor.name,
+                        ok=False,
+                        error="Docking cancelled",
+                    )
                 gj.output_dir.mkdir(parents=True, exist_ok=True)
                 dlg_path = gj.output_dir / f"{gj.ligand.name}_{gj.receptor.name}_out.dlg"
                 dpf_path = gj.output_dir / f"{gj.ligand.name}_{gj.receptor.name}.dpf"
@@ -370,6 +379,8 @@ class AD4Engine(DockingEngine):
             eff_workers = max(1, min(int(max_workers), len(group_jobs)))
             if eff_workers == 1:
                 for gj in group_jobs:
+                    if self.cancel_event.is_set():
+                        return outcomes
                     out = _run_one_ad4(gj)
                     outcomes.append(out)
                     completed += 1

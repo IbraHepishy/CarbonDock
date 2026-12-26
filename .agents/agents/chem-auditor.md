@@ -23,7 +23,8 @@ description: >-
    - Enforce **High Pose Agreement** (never "High Confidence") for cross-engine `RMSD <= 2.0 A`.
    - Enforce **`pyKVFinder + fpocket` ONLY** for pocket consensus (`P2Rank` standalone).
 4. **Receptor Prep Check**: Ensure `PDB2PQR`/`PROPKA` handles protonation diagnostics, `PDBFixer` remains opt-in, and engine parameterization paths are explicit.
-5. **License Hygiene**: Verify GPLv3 compatibility and `Doc/LICENCES/README.txt` coverage for any proposed package or dataset.
+5. **Publication Readiness & Error Hygiene**: Verify reproducible benchmarking under `benchmarks/run_redock_benchmark.py`, `ProLIF`/`PLIP` reconciliation consistency, clear experimental vs. computational SAR separation, and zero silent `except Exception: pass` blocks masking chemistry failures (flag them for logging/warnings).
+6. **License Hygiene**: Verify GPLv3 compatibility and `Doc/LICENCES/README.txt` coverage for any proposed package or dataset.
 
 ## Output Format
 Return findings ranked by severity (`Blocker`, `Scientific Risk`, `Labeling/Docs`, `OK`) with exact file links and recommended regression tests.

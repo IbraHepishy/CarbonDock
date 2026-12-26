@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import re
+import threading
 from typing import Any, Iterable
 
 
@@ -354,8 +356,41 @@ def _parse_pqr_line(line: str) -> AtomRecord | None:
     )
 
 
+_STRUCTURE_CACHE_LOCK = threading.Lock()
+_STRUCTURE_CACHE: OrderedDict[tuple[str, int, int], StructureInfo] = OrderedDict()
+_STRUCTURE_CACHE_MAX = 8
+
+
 class StructureInfo:
     """Parse and inspect PDB, PDBQT, and mmCIF (.cif/.mmcif via Gemmi) files without MolKit."""
+
+    @classmethod
+    def from_cache(cls, path: Path | str) -> StructureInfo:
+        """Return a cached StructureInfo keyed by (resolved path, mtime_ns, size)."""
+        p = Path(path)
+        try:
+            st = p.stat()
+            key = (str(p.resolve()), int(st.st_mtime_ns), int(st.st_size))
+        except OSError:
+            return cls(p)
+        with _STRUCTURE_CACHE_LOCK:
+            cached = _STRUCTURE_CACHE.get(key)
+            if cached is not None:
+                _STRUCTURE_CACHE.move_to_end(key)
+                return cached
+        info = cls(p)
+        with _STRUCTURE_CACHE_LOCK:
+            _STRUCTURE_CACHE[key] = info
+            _STRUCTURE_CACHE.move_to_end(key)
+            while len(_STRUCTURE_CACHE) > _STRUCTURE_CACHE_MAX:
+                _STRUCTURE_CACHE.popitem(last=False)
+        return info
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        """Clear the in-memory StructureInfo LRU cache."""
+        with _STRUCTURE_CACHE_LOCK:
+            _STRUCTURE_CACHE.clear()
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)

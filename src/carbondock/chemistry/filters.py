@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import subprocess
+
+logger = logging.getLogger(__name__)
 
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.models import LigandDescriptors
@@ -337,8 +340,8 @@ def _load_rdkit_mol(ligand_path: Path | None, smiles: str | None, obabel_bin: Pa
                         from rdkit.Chem import rdDetermineBonds
 
                         rdDetermineBonds.DetermineBonds(mol)
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("RDKit DetermineBonds failed for %s: %s", ligand_path, exc)
                 return mol
             return None
 
@@ -386,8 +389,8 @@ def perceive_smiles(
             can = Chem.MolToSmiles(neutral, canonical=True)
             if can:
                 return can
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("RDKit canonical SMILES perception failed for %s: %s", lpath, exc)
     return _obabel_perceive_smiles(lpath, obabel_bin=obabel_path)
 
 
@@ -476,8 +479,8 @@ def compute_descriptors(
 
             if _is_3d_conformer(no_h):
                 desc.radius_of_gyration = float(rdMolDescriptors.CalcRadiusOfGyration(no_h))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("RDKit descriptor calculation failed for %s: %s", lpath, exc)
 
     if spath is not None and spath.is_file() and spath.suffix.lower() in {".pdb", ".pdbqt"}:
         try:
@@ -488,8 +491,8 @@ def compute_descriptors(
                     desc.heavy_atoms = ha
                 if desc.radius_of_gyration <= 0.0:
                     desc.radius_of_gyration = info.radius_of_gyration()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("StructureInfo descriptor fallback failed for %s: %s", spath, exc)
 
     return desc
 

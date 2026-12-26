@@ -362,14 +362,14 @@ class PocketBoxStepWidget(QWidget):
             self._pockets = []
             self.pocket_table.setRowCount(0)
 
-        self._target_info = StructureInfo(target_pdb) if (target_pdb is not None and target_pdb.is_file()) else None
+        self._target_info = StructureInfo.from_cache(target_pdb) if (target_pdb is not None and target_pdb.is_file()) else None
         self._offtarget_info = None
         if project.offtarget is not None:
             src_b = Path(project.offtarget.source_path) if project.offtarget.source_path else None
             prep_b = Path(project.offtarget.prepared_pdb) if project.offtarget.prepared_pdb else None
             pdb_b = src_b if (src_b is not None and src_b.is_file()) else (prep_b if (prep_b is not None and prep_b.is_file()) else None)
             if pdb_b is not None:
-                self._offtarget_info = StructureInfo(pdb_b)
+                self._offtarget_info = StructureInfo.from_cache(pdb_b)
 
         self.hetero_combo.blockSignals(True)
         self.hetero_combo.clear()

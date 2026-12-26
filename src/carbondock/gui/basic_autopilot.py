@@ -513,7 +513,7 @@ class BasicAutopilotWidget(QWidget):
                 for k, v in local_names.items():
                     self._cocrystal_names.setdefault(k, v)
                 try:
-                    info = StructureInfo(src_path)
+                    info = StructureInfo.from_cache(src_path)
                     self._cached_chains = sorted(info.chains)
                     classified = info.classify_hetatms(project.target.selected_chains or None)
                     self._cached_het_ligands = list(classified["ligands"])

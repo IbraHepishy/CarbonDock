@@ -89,6 +89,8 @@ _SVG_PATHS: dict[str, str] = {
     "pause": '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
     "motion": '<path d="M21 12a9 9 0 1 1-9-9"/><circle cx="12" cy="12" r="2.5"/><path d="M16.5 3.5l1.5 2.5-2.5 1.5"/>',
     "panel-close": '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/>',
+    "zap": '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    "clock": '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/>',
 }
 
 

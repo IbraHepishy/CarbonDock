@@ -22,9 +22,9 @@ def _hex_points(cx: float, cy: float, radius: float, rot_deg: float = 0.0) -> li
 class ChemistryBackdropWidget(QWidget):
     """Paints a low-contrast hexagonal molecular lattice and soft ambient gradient behind Lobby cards."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, object_name: str = "lobby_chemistry_backdrop") -> None:
         super().__init__(parent)
-        self.setObjectName("lobby_chemistry_backdrop")
+        self.setObjectName(object_name)
         self._theme = "light"
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 

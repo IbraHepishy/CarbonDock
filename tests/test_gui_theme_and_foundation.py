@@ -557,7 +557,7 @@ def test_qtbot_activity_log_per_app_and_severity_filtering(qtbot) -> None:
     assert hdr.height() == 42
     rail = StepperRail()
     qtbot.addWidget(rail)
-    assert rail.height() == 40
+    assert rail.height() == 46
     assert rail.collapse_btn.objectName() == "stepper_btn_collapse"
     assert rail.rows[0].title_lbl.text() == "Project"
     rail.set_collapsed(True)
@@ -991,6 +991,128 @@ def test_qtbot_ui_polish_diagrams_docks_animations_and_results(qtbot, tmp_path: 
         assert win.results_tab.detail_splitter.isHidden()
         win.results_tab.toggle_details_btn.setChecked(True)
         assert not win.results_tab.detail_splitter.isHidden()
+    finally:
+        set_animations_enabled(True)
+        win.close()
+        win.deleteLater()
+
+
+def test_qtbot_6_polish_tweaks_overlay_overflow_pocket_loading_stepper_basic(qtbot, tmp_path: Path) -> None:
+    """Verify the 6 polish tweaks: Overlay menu action, 1280x720 fit, pocket 3D+2D, LoadingOverlay, StepperRail icons, Basic graphics."""
+    from carbondock.core.models import (
+        BoxMode,
+        DockingBox,
+        DockingProgram,
+        LigandDescriptors,
+        LigandItem,
+        LigandStatus,
+        PoseResult,
+        Project,
+        Receptor,
+    )
+    from carbondock.core.project_io import create_project_dirs
+    from carbondock.gui.busy_indicator import are_animations_enabled, set_animations_enabled
+    from carbondock.gui.main_window import MainWindow
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "basic"
+    win = MainWindow(config=cfg)
+    qtbot.addWidget(win)
+    try:
+        win.resize(1280, 720)
+        win.show()
+
+        holo = tmp_path / "holo_6tw.pdb"
+        holo.write_text(
+            _atom_line("ATOM", 1, "CA", "LEU", "A", 718, 2.0, 2.0, 0.0, "C")
+            + _atom_line("ATOM", 2, "NZ", "LYS", "A", 745, -2.5, 1.5, 0.0, "N")
+            + _atom_line("ATOM", 3, "N", "MET", "A", 793, 0.0, -3.0, 0.0, "N")
+            + _atom_line("HETATM", 4, "C1", "AQ4", "A", 999, 0.0, 0.0, 0.0, "C")
+            + _atom_line("HETATM", 5, "C2", "AQ4", "A", 999, 1.4, 0.0, 0.0, "C")
+            + _atom_line("HETATM", 6, "O1", "AQ4", "A", 999, 2.1, 1.2, 0.0, "O")
+            + "END\n",
+            encoding="utf-8",
+        )
+        proj = Project(
+            name="SixTweaksProj",
+            location=tmp_path,
+            selected_engines=[DockingProgram.VINA, DockingProgram.GNINA],
+            target=Receptor(name="holo_6tw", source_path=holo, selected_chains=["A"]),
+            target_box=DockingBox(mode=BoxMode.HETERO, selection="A:AQ4:999"),
+        )
+        create_project_dirs(proj)
+        lig = LigandItem(
+            id="lig_0001",
+            name="Erlotinib",
+            source_path=holo,
+            format="pdb",
+            smiles="COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC",
+            status=LigandStatus.COMPLETED,
+            descriptors=LigandDescriptors(mw=393.4, logp=3.2, qed=0.68),
+            target_poses=[PoseResult(pose_id=1, affinity_kcal=-9.5, cnn_score=0.82, pdb_path=holo, bond_order_preserved=True)],
+        )
+        lig.engine_poses = {
+            DockingProgram.VINA.value: [PoseResult(pose_id=1, affinity_kcal=-9.5, engine="AutoDock Vina", pdb_path=holo)],
+            DockingProgram.GNINA.value: [PoseResult(pose_id=1, affinity_kcal=-9.2, cnn_score=0.82, engine="GNINA", pdb_path=holo)],
+        }
+        proj.add_ligand(lig)
+        win._on_project_created(proj, target_mode="basic")
+        qtbot.wait(20)
+
+        # 6) Basic Autopilot graphical banner, preset icons, readiness pills, live 2D preview, elapsed timer
+        assert win.basic_autopilot.pipeline_banner.isVisible()
+        assert len(win.basic_autopilot._preset_icon_lbls) == 3
+        pm = win.basic_autopilot.basic_mol_preview_lbl.pixmap()
+        assert pm is not None and not pm.isNull()
+        assert "MW 393" in win.basic_autopilot.basic_mol_props_lbl.text()
+        assert win.basic_autopilot.ready_rec_pill.property("pill") == "readiness_ok"
+        assert win.basic_autopilot.ready_lig_pill.property("pill") == "readiness_ok"
+        assert win.basic_autopilot.width() <= win.width()
+
+        # Switch to Advanced Step 8 Consensus Results
+        win.set_ui_mode("advanced", persist=False)
+        win.go_to_step(7)
+        qtbot.wait(30)
+
+        # 1) Overlay button stays hidden; menu action is visible in consensus mode
+        assert win.results_tab.pymol_overlay_btn.isHidden()
+        assert win.results_tab._pymol_overlay_action.isVisible()
+
+        # 2) Zero horizontal overflow at 1280x720
+        assert win.advanced_workspace.width() <= win.width()
+        assert win.stepper_rail.width() <= win.width()
+
+        # 5) StepperRail icons on all 8 rows & compact mode active below 1360px
+        assert win.stepper_rail.step_count() == 8
+        assert win.stepper_rail._compact is True
+        for row in win.stepper_rail.rows:
+            r_pm = row.icon_lbl.pixmap()
+            assert r_pm is not None and not r_pm.isNull()
+
+        # 3) Step 6 Pocket: 3Dmol gets receptor + box, 2D pocket has NO distances / interaction lines
+        win.go_to_step(5)
+        qtbot.wait(30)
+        payload = win.results_tab.viewer_3d._pending_payload
+        assert payload is not None
+        assert payload["mode"] == "pocket"
+        assert payload["receptor"] is not None
+        assert payload["box"] is not None and len(payload["box"]["center"]) == 3 and len(payload["box"]["size"]) == 3
+
+        pocket_svg = win.right_inspector.pocket_diagram.export_svg(tmp_path / "pocket_nodist.svg").read_text(encoding="utf-8")
+        assert "<svg" in pocket_svg
+        assert "Å" not in pocket_svg
+        assert "<line" not in pocket_svg
+
+        # 4) LoadingOverlayWidget spins when enabled and pauses via Stop Animation button
+        set_animations_enabled(True)
+        win.loading_overlay.show_loading("Opening project…", "Hydrating workspace…")
+        assert win.loading_overlay.isVisible()
+        assert win.loading_overlay.spinner.is_animating()
+        win.loading_overlay.stop_anim_btn.click()
+        assert not are_animations_enabled()
+        assert not win.loading_overlay.spinner.is_animating()
+        win.loading_overlay.hide_loading()
+        assert not win.loading_overlay.isVisible()
     finally:
         set_animations_enabled(True)
         win.close()

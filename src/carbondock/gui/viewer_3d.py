@@ -366,10 +366,16 @@ def build_3dmol_html(
         );
         v.zoomTo(hSel, 400);
       }}
-    }} else if (mode === 'pocket' && p.box && p.box.center && p.box.size) {{
+    }} else if (mode === 'pocket' && recModel && p.box && p.box.center && p.box.size) {{
       const bc = p.box.center;
-      const r = Math.max(p.box.size[0], p.box.size[1], p.box.size[2]) * 0.65;
-      v.zoomTo({{center: {{x: bc[0], y: bc[1], z: bc[2]}}, radius: r}});
+      const r = Math.max(p.box.size[0], p.box.size[1], p.box.size[2]) * 0.75;
+      const boxSel = {{model: recModel.getID(), within: {{distance: r, sel: {{x: bc[0], y: bc[1], z: bc[2]}}}}}};
+      const nearAtoms = recModel.selectedAtoms({{within: {{distance: r, sel: {{x: bc[0], y: bc[1], z: bc[2]}}}}}});
+      if (nearAtoms && nearAtoms.length) {{
+        v.zoomTo(boxSel);
+      }} else {{
+        v.zoomTo({{model: recModel.getID()}});
+      }}
     }} else if (poseModel) {{
       v.zoomTo({{model: poseModel.getID()}});
     }} else if (recModel) {{

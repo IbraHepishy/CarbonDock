@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -174,7 +175,7 @@ class ResultsTab(QWidget):
         self.load_btn.setObjectName("results_btn_load")
         self.save_btn = QPushButton("Save", self)
         self.save_btn.setObjectName("results_btn_save")
-        self.export_btn = QPushButton("Export Series...", self)
+        self.export_btn = QPushButton("Export…", self)
         self.export_btn.setObjectName("results_btn_export")
         self.export_btn.setToolTip("Export XLSX, HTML Report, SVG IFP Heatmap & Citations")
         self.export_btn.setProperty("variant", "primary")
@@ -189,8 +190,9 @@ class ResultsTab(QWidget):
         self.export_cit_btn = QPushButton("Citations...", self)
         self.export_cit_btn.setObjectName("results_btn_citations")
         self.export_cit_btn.hide()
-        self.redock_rmsd_btn = QPushButton("Redock RMSD", self)
+        self.redock_rmsd_btn = QPushButton("Redock", self)
         self.redock_rmsd_btn.setObjectName("results_btn_redock_rmsd")
+        self.redock_rmsd_btn.setToolTip("Compute symmetry-corrected RMSD against co-crystal reference ligand")
         self.pymol_align_btn = QPushButton("Align Ref", self)
         self.pymol_align_btn.setObjectName("results_btn_pymol_align")
         self.pymol_align_btn.hide()
@@ -225,8 +227,8 @@ class ResultsTab(QWidget):
         bar_frame = QFrame(self.ranking_page)
         bar_frame.setProperty("surface", "subtle")
         self.consensus_bar = QHBoxLayout(bar_frame)
-        self.consensus_bar.setContentsMargins(10, 5, 10, 5)
-        self.consensus_bar.setSpacing(6)
+        self.consensus_bar.setContentsMargins(8, 5, 8, 5)
+        self.consensus_bar.setSpacing(5)
 
         self.consensus_badge = QLabel("Single Engine", bar_frame)
         self.consensus_badge.setProperty("pill", "info")
@@ -241,8 +243,12 @@ class ResultsTab(QWidget):
         idx_cm = self.consensus_method_combo.findData(self._config.consensus.method)
         if idx_cm >= 0:
             self.consensus_method_combo.setCurrentIndex(idx_cm)
-        self.consensus_hint = QLabel("Vina/Smina kcal/mol distinct from GNINA CNN", bar_frame)
+        self.consensus_hint = QLabel("", bar_frame)
         self.consensus_hint.setProperty("role", "step_sub")
+        self.consensus_hint.setMinimumWidth(0)
+        self.consensus_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.consensus_hint.setToolTip("Vina/Smina kcal/mol distinct from GNINA CNN")
+        self.consensus_hint.hide()
 
         self.pymol_menu_btn = QPushButton("PyMOL", bar_frame)
         self.pymol_menu_btn.setObjectName("results_btn_pymol_menu")
@@ -250,7 +256,8 @@ class ResultsTab(QWidget):
         self.pymol_menu = QMenu(self.pymol_menu_btn)
         self.pymol_menu.addAction("Open Selected Pose", self._emit_open_pymol)
         self.pymol_menu.addAction("Align to Co-Crystal Reference", self._emit_open_pymol_redock)
-        self.pymol_menu.addAction("Overlay All Engines", self._emit_open_pymol_consensus)
+        self._pymol_overlay_action = self.pymol_menu.addAction("Overlay All Engines", self._emit_open_pymol_consensus)
+        self._pymol_overlay_action.setVisible(False)
         self.pymol_menu_btn.setMenu(self.pymol_menu)
 
         self.toggle_details_btn = QPushButton("Details", bar_frame)
@@ -264,7 +271,7 @@ class ResultsTab(QWidget):
         self.consensus_bar.addWidget(self.redock_gate_badge)
         self.consensus_bar.addWidget(self.consensus_label)
         self.consensus_bar.addWidget(self.consensus_method_combo)
-        self.consensus_bar.addWidget(self.consensus_hint, 1)
+        self.consensus_bar.addStretch(1)
         self.consensus_bar.addWidget(self.load_btn)
         self.consensus_bar.addWidget(self.save_btn)
         self.consensus_bar.addWidget(self.redock_rmsd_btn)
@@ -653,6 +660,7 @@ class ResultsTab(QWidget):
             self.consensus_badge.setProperty("pill", "neutral")
             repolish(self.consensus_badge)
             self.pymol_overlay_btn.setVisible(False)
+            self._pymol_overlay_action.setVisible(False)
             return
 
         eng_names = self._engine_names_for_project()
@@ -661,16 +669,21 @@ class ResultsTab(QWidget):
         cutoff = float(self.rmsd_cutoff_spin.value())
         method = str(self.consensus_method_combo.currentData() or self._project.consensus_method or "ecr")
 
-        self.pymol_overlay_btn.setVisible(is_consensus)
+        self.pymol_overlay_btn.setVisible(False)
+        self._pymol_overlay_action.setVisible(is_consensus)
         self.consensus_label.setVisible(is_consensus)
         self.consensus_method_combo.setVisible(is_consensus)
         self.pose_engine_label.setVisible(is_consensus)
         self.pose_engine_combo.setVisible(is_consensus)
-        self.consensus_hint.setText(
+        hint_txt = (
             f"Live re-ranking without re-docking • High pose agreement ≤ {cutoff:.1f} Å RMSD (agreement ≠ experimental affinity)"
             if is_consensus
             else "Single-engine docking results • cLE/cLLE/cBEI/cSEI & Score Ki* are computational score-derived metrics"
         )
+        self.consensus_hint.setText(hint_txt)
+        self.consensus_hint.hide()
+        self.consensus_badge.setToolTip(hint_txt)
+        self.consensus_method_combo.setToolTip(hint_txt)
         if is_consensus:
             self.consensus_badge.setText(f"Consensus • {len(eng_names)} Engines")
             self.consensus_badge.setProperty("pill", "consensus")

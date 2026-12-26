@@ -856,9 +856,10 @@ QFrame[step_footer="true"] {{
 QPushButton[step_item="true"] {{
     background-color: transparent;
     border: 1px solid transparent;
-    border-radius: 4px;
-    padding: 4px 10px;
-    font-size: 8.5pt;
+    border-bottom: 2px solid transparent;
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 8.3pt;
     font-weight: 500;
     color: {p['muted']};
 }}
@@ -871,11 +872,28 @@ QPushButton[step_item="true"]:hover {{
 QPushButton[step_active="true"] {{
     background-color: {p['surface_bg']};
     border: 1px solid {p['border']};
-    border-radius: 4px;
-    padding: 4px 11px;
-    font-size: 8.5pt;
+    border-bottom: 2.5px solid {p['primary']};
+    border-radius: 5px;
+    padding: 3px 9px;
+    font-size: 8.3pt;
     font-weight: 600;
     color: {p['primary']};
+}}
+
+QLabel[role="step_chevron"] {{
+    color: {p['outline']};
+    font-size: 11pt;
+    font-weight: 400;
+    background-color: transparent;
+    padding: 0px 1px;
+}}
+
+QLabel[role="step_num"] {{
+    color: {p['muted']};
+    font-family: "IBM Plex Mono", "JetBrains Mono", "Consolas", "Menlo", monospace;
+    font-size: 7.8pt;
+    font-weight: 600;
+    background-color: transparent;
 }}
 
 QLabel[step_dot="pending"] {{
@@ -2041,6 +2059,115 @@ QPushButton[anim_stop="true"]:hover {{
     color: {p['danger']};
     border-color: {p['danger']};
     background-color: {p['danger_bg']};
+}}
+
+/* Loading Overlay (non-blocking centered molecular spinner card) */
+QFrame[loading_overlay="true"] {{
+    background-color: {'rgba(15, 20, 25, 130)' if resolved == 'dark' else 'rgba(244, 247, 250, 175)'};
+    border: none;
+}}
+
+QFrame[loading_overlay_card="true"] {{
+    background-color: {p['surface_bg']};
+    border: 1.5px solid {p['primary']};
+    border-radius: 12px;
+}}
+
+QLabel[role="loading_msg"] {{
+    color: {p['text']};
+    font-size: 10.5pt;
+    font-weight: 700;
+    background-color: transparent;
+}}
+
+QLabel[role="loading_detail"] {{
+    color: {p['muted']};
+    font-size: 8.5pt;
+    background-color: transparent;
+}}
+
+/* Basic Autopilot Visual Enhancements */
+QFrame[autopilot_banner="true"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 9px;
+}}
+
+QFrame[autopilot_icon_badge="ready"] {{
+    background-color: {p['success_bg']};
+    border: 1px solid {p['success']};
+    border-radius: 8px;
+}}
+
+QFrame[autopilot_icon_badge="pending"] {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+
+QFrame[autopilot_icon_badge="accent"] {{
+    background-color: {p['primary_tint']};
+    border: 1px solid {p['primary']};
+    border-radius: 8px;
+}}
+
+QFrame[basic_mol_preview="true"] {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+
+QLabel[pill="param_chip"] {{
+    background-color: {p['surface_container']};
+    color: {p['text']};
+    border: 1px solid {p['border_soft']};
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-family: "IBM Plex Mono", "JetBrains Mono", "Consolas", "Menlo", monospace;
+    font-size: 7.4pt;
+    font-weight: 600;
+}}
+
+QLabel[pill="readiness_ok"] {{
+    background-color: {p['success_bg']};
+    color: {p['success']};
+    border: 1px solid {p['success']};
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 7.8pt;
+    font-weight: 600;
+}}
+
+QLabel[pill="readiness_pending"] {{
+    background-color: {p['surface_container']};
+    color: {p['muted']};
+    border: 1px solid {p['border']};
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 7.8pt;
+    font-weight: 500;
+}}
+
+QFrame[basic_stage_row="running"] {{
+    background-color: {p['primary_tint']};
+    border: 1px solid {p['primary']};
+    border-radius: 6px;
+}}
+
+QFrame[basic_stage_row="idle"] {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}}
+
+QLabel[role="basic_meta_chip"] {{
+    background-color: {p['surface_container']};
+    color: {p['text']};
+    border: 1px solid {p['border_soft']};
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 7.8pt;
+    font-weight: 500;
 }}
 """
 

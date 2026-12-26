@@ -784,6 +784,25 @@ class StartLobbyWidget(QWidget):
                         extract_pdb_hetnam(tp)
                     except Exception:  # noqa: BLE001
                         pass
+            if any(lig.target_poses or lig.engine_poses for lig in proj.ligands):
+                try:
+                    from carbondock.analysis.consensus import compute_consensus_ranking
+
+                    eng_names = [e.value for e in proj.effective_engines()]
+                    for lig in proj.ligands:
+                        for k in lig.engine_poses:
+                            if k not in eng_names:
+                                eng_names.append(k)
+                    compute_consensus_ranking(
+                        proj.ligands,
+                        eng_names,
+                        method=proj.consensus_method or "ecr",
+                        ecr_sigma=self._config.consensus.ecr_sigma,
+                        pose_rmsd_cutoff=self._config.consensus.pose_rmsd_cutoff,
+                        compute_pose_rmsd=True,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
             return proj
 
         worker = FunctionWorker("lobby_load_project", _load_worker)

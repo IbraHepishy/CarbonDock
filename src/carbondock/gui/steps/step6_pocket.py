@@ -526,6 +526,11 @@ class PocketBoxStepWidget(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
 
+        return self.apply_detected_pockets(self._pockets)
+
+    def apply_detected_pockets(self, pockets: list[PocketInfo]) -> list[PocketInfo]:
+        """Populate the pocket table from detected pockets (safe to invoke after async worker)."""
+        self._pockets = list(pockets)
         p = get_palette(self._theme)
         self.pocket_table.setRowCount(len(self._pockets))
         for r, pk in enumerate(self._pockets):
@@ -590,15 +595,37 @@ class PocketBoxStepWidget(QWidget):
     def _to_box(self) -> DockingBox:
         mode = self._current_mode()
         sel = ""
-        center = None
-        size = None
+        center: tuple[float, float, float] | None = None
+        size: tuple[float, float, float] | None = (self.sx.value(), self.sy.value(), self.sz.value())
         if mode == BoxMode.HETERO:
             sel = self.selected_hetero_selection()
+            if sel and self._target_info is not None:
+                try:
+                    center = self._target_info.selection_center(sel)
+                except Exception:  # noqa: BLE001
+                    center = (self.cx.value(), self.cy.value(), self.cz.value())
+            else:
+                center = (self.cx.value(), self.cy.value(), self.cz.value())
         elif mode == BoxMode.RESIDUES:
             sel = self.res_edit.text().strip()
+            if sel and self._target_info is not None and self._target_info.validate_selection(sel):
+                try:
+                    center = self._target_info.selection_center(sel)
+                except Exception:  # noqa: BLE001
+                    center = (self.cx.value(), self.cy.value(), self.cz.value())
+            else:
+                center = (self.cx.value(), self.cy.value(), self.cz.value())
         elif mode == BoxMode.CUSTOM:
             center = (self.cx.value(), self.cy.value(), self.cz.value())
-            size = (self.sx.value(), self.sy.value(), self.sz.value())
+        else:
+            pk = self._selected_pocket()
+            if pk is not None:
+                center = pk.center
+                size = pk.recommended_box_size or pk.dimensions
+            elif any(abs(v) > 1e-6 for v in (self.cx.value(), self.cy.value(), self.cz.value())):
+                center = (self.cx.value(), self.cy.value(), self.cz.value())
+            else:
+                center = None
         return DockingBox(mode=mode, center=center, size=size, spacing=self.spacing_spin.value(), selection=sel)
 
     def compute_boxes(self) -> None:

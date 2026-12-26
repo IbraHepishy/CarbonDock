@@ -179,15 +179,7 @@ class _PocketDiagramCanvas(QWidget):
             bd_col = QColor(bd_hex)
             is_sel = (str(res["chain"]), int(res["resi"])) == self._selected
 
-            # Delicate radial dotted spoke
-            spoke_col = QColor(bd_hex)
-            spoke_col.setAlpha(135)
-            painter.setPen(QPen(spoke_col, 1.0, Qt.PenStyle.DotLine))
-            start_pt = QPointF(cx + math.cos(ang) * (rx * 0.58), cy + math.sin(ang) * (ry * 0.58))
-            end_pt = QPointF(px - math.cos(ang) * 28.0, py - math.sin(ang) * 14.0)
-            painter.drawLine(start_pt, end_pt)
-
-            # Soft capsule pill (no sharp corners!)
+            # Soft capsule pill — pocket residue membership only (no interaction/distance lines)
             fill_col = QColor(bg_hex)
             fill_col.setAlpha(215 if is_dark else 235)
             painter.setPen(QPen(QColor(p["primary"] if is_sel else bd_hex), 2.1 if is_sel else 1.15))
@@ -211,7 +203,7 @@ class _PocketDiagramCanvas(QWidget):
             painter.drawText(
                 QRectF(rect.left() + 15, rect.top() + 14, rect.width() - 20, 12),
                 Qt.AlignmentFlag.AlignCenter,
-                f"{role_lbl} · {res['distance']:.1f} Å",
+                f"Chain {res['chain']} · {role_lbl}",
             )
 
             self._hit_boxes.append((rect, res))
@@ -258,12 +250,12 @@ class PocketDiagram2DWidget(QFrame):
         h_lay = QHBoxLayout(hdr)
         h_lay.setContentsMargins(10, 5, 10, 5)
         h_lay.setSpacing(8)
-        title = QLabel("2D Pocket Environment", hdr)
+        title = QLabel("2D Pocket", hdr)
         title.setProperty("role", "step_title")
         h_lay.addWidget(title)
         h_lay.addStretch(1)
 
-        self.summary_lbl = QLabel("No pocket", hdr)
+        self.summary_lbl = QLabel("Empty", hdr)
         self.summary_lbl.setProperty("pill", "neutral")
         self.summary_lbl.setProperty("mono", True)
         h_lay.addWidget(self.summary_lbl)
@@ -341,7 +333,26 @@ class PocketDiagram2DWidget(QFrame):
             self.summary_lbl.setText("No pocket")
             return
 
-        self._residues = extract_pocket_residues(info, center, size=size, cutoff=6.5, max_residues=10)
+        extracted = extract_pocket_residues(
+            info,
+            center,
+            size=size,
+            cutoff=6.5,
+            strict_box=(size is not None),
+            max_residues=24 if (pocket is not None and pocket.residues) else 12,
+        )
+        if pocket is not None and pocket.residues:
+            wanted = {str(r).strip().upper() for r in pocket.residues if str(r).strip()}
+            matched = [
+                r
+                for r in extracted
+                if f"{r['chain']}:{r['resn']}:{r['resi']}".upper() in wanted
+                or f"{r['resn']}{r['resi']}:{r['chain']}".upper() in wanted
+                or f"{r['resn']}{r['resi']}".upper() in wanted
+            ]
+            self._residues = (matched or extracted)[:12]
+        else:
+            self._residues = extracted[:12]
         mol = self._resolve_ligand_mol(info, box, ref_ligand_path, fallback_ligand)
         lig_pm: QPixmap | None = None
         if mol is not None:
@@ -351,12 +362,14 @@ class PocketDiagram2DWidget(QFrame):
 
         self.canvas.set_data(self._residues, ligand_pm=lig_pm)
         if size is not None:
-            self.summary_lbl.setText(f"{len(self._residues)} res · {size[0]:.0f}×{size[1]:.0f}×{size[2]:.0f} Å")
+            self.summary_lbl.setText(f"{len(self._residues)} res")
+            self.summary_lbl.setToolTip(f"{len(self._residues)} residues inside {size[0]:.0f}×{size[1]:.0f}×{size[2]:.0f} Å box")
         else:
             self.summary_lbl.setText(f"{len(self._residues)} res")
+            self.summary_lbl.setToolTip(f"{len(self._residues)} residues inside pocket")
 
     def export_svg(self, path: Path | str) -> Path:
-        """Write a clean standalone SVG representation of the organic 2D pocket diagram."""
+        """Write a clean standalone SVG of residues inside the pocket (no distances or interaction lines)."""
         p = get_palette(self._theme)
         w, h = 540, 270
         cx, cy = w * 0.5, h * 0.5
@@ -373,11 +386,7 @@ class PocketDiagram2DWidget(QFrame):
             py = max(22.0, min(h - 22.0, cy + math.sin(ang) * (ry + 16.0)))
             bg_hex, bd_hex, fg_hex = _role_colors(str(res.get("role", "polar")), self._theme)
             lbl = html.escape(f"{res['resn']}{res['resi']}")
-            sub = html.escape(f"{_ROLE_SHORT.get(str(res.get('role', '')), 'Pocket')} · {res['distance']:.1f} Å")
-            parts.append(
-                f'<line x1="{cx + math.cos(ang) * rx * 0.55:.1f}" y1="{cy + math.sin(ang) * ry * 0.55:.1f}" '
-                f'x2="{px:.1f}" y2="{py:.1f}" stroke="{bd_hex}" stroke-width="1" stroke-dasharray="2 2"/>'
-            )
+            sub = html.escape(f"Chain {res['chain']} · {_ROLE_SHORT.get(str(res.get('role', '')), 'Pocket')}")
             parts.append(
                 f'<rect x="{px - 44:.1f}" y="{py - 14:.1f}" width="88" height="28" rx="14" '
                 f'fill="{bg_hex}" stroke="{bd_hex}" stroke-width="1.2"/>'

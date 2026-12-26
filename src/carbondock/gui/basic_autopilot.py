@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -37,16 +38,30 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import Project
 from carbondock.core.paths import ToolRegistry
 from carbondock.gui.busy_indicator import MolecularSpinnerWidget
-from carbondock.gui.icons import svg_icon
+from carbondock.gui.chemistry_backdrop import ChemistryBackdropWidget
+from carbondock.gui.icons import svg_icon, svg_pixmap
+from carbondock.gui.molecule_2d_preview import _load_rdkit_mol, _render_mol_png
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 
-_RUN_STAGES: tuple[str, ...] = (
-    "Prepare Receptor & Ligands",
-    "Resolve Binding Pocket (Co-Crystal / Auto-Pocket)",
-    "Docking & 5-Layer Pose Audit",
-    "Interactions & 6-Dim Evidence Profile",
+_RUN_STAGES: tuple[tuple[str, str], ...] = (
+    ("Prepare Receptor & Ligands", "shield-check"),
+    ("Resolve Binding Pocket (Co-Crystal / Auto-Pocket)", "target"),
+    ("Docking & 5-Layer Pose Audit", "play"),
+    ("Interactions & 6-Dim Evidence Profile", "results"),
 )
+
+_PRESET_ICONS: dict[str, str] = {
+    "quick_screen": "zap",
+    "balanced": "sliders",
+    "protocol_validated": "shield-check",
+}
+
+_PRESET_CHIPS: dict[str, str] = {
+    "quick_screen": "Vina · Exh 8 · Fast",
+    "balanced": "Consensus · PLIP",
+    "protocol_validated": "Redock ≤ 2.0 Å",
+}
 
 
 def _make_step_circle(num: str, parent: QWidget) -> QLabel:
@@ -131,6 +146,10 @@ class BasicAutopilotWidget(QWidget):
         self._cached_het_ligands: list[HetResidueInfo] = []
         self._last_plan: AutopilotPlan | None = None
         self._running = False
+        self._elapsed_secs = 0
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._tick_elapsed)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -204,9 +223,62 @@ class BasicAutopilotWidget(QWidget):
 
         body = QWidget(scroll)
         body.setObjectName("scroll_body")
-        outer = QHBoxLayout(body)
-        outer.setContentsMargins(20, 16, 20, 16)
+        self._setup_body = body
+        self.setup_backdrop = ChemistryBackdropWidget(body, object_name="basic_chemistry_backdrop")
+        self.setup_backdrop.lower()
+        body.installEventFilter(self)
+
+        page_lay = QVBoxLayout(body)
+        page_lay.setContentsMargins(18, 12, 18, 14)
+        page_lay.setSpacing(12)
+
+        # Top graphical 3-stage pipeline readiness banner
+        self.pipeline_banner = QFrame(body)
+        self.pipeline_banner.setObjectName("basic_pipeline_banner")
+        self.pipeline_banner.setProperty("autopilot_banner", True)
+        bn_lay = QHBoxLayout(self.pipeline_banner)
+        bn_lay.setContentsMargins(16, 10, 16, 10)
+        bn_lay.setSpacing(10)
+        self._banner_badges: list[tuple[QFrame, QLabel, str]] = []
+        self._banner_sub_lbls: list[QLabel] = []
+        for s_idx, (st_title, st_sub, st_icon) in enumerate(
+            (
+                ("Target & Pocket", "Load PDB / Fetch", "protein"),
+                ("Ligands & Preset", "2D preview & protocol", "flask"),
+                ("Dock, Audit & Evidence", "Pose Audit + PLIP", "results"),
+            )
+        ):
+            if s_idx > 0:
+                arr = QLabel("›", self.pipeline_banner)
+                arr.setProperty("role", "step_chevron")
+                bn_lay.addWidget(arr)
+            badge_box = QFrame(self.pipeline_banner)
+            badge_box.setProperty("autopilot_icon_badge", "pending")
+            badge_box.setFixedSize(32, 32)
+            bb_lay = QHBoxLayout(badge_box)
+            bb_lay.setContentsMargins(0, 0, 0, 0)
+            ic_lbl = QLabel(badge_box)
+            ic_lbl.setFixedSize(16, 16)
+            ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            bb_lay.addWidget(ic_lbl)
+            bn_lay.addWidget(badge_box)
+
+            tx = QVBoxLayout()
+            tx.setSpacing(1)
+            tl = QLabel(st_title, self.pipeline_banner)
+            tl.setProperty("role", "step_title")
+            sl_lbl = QLabel(st_sub, self.pipeline_banner)
+            sl_lbl.setProperty("role", "step_sub")
+            tx.addWidget(tl)
+            tx.addWidget(sl_lbl)
+            bn_lay.addLayout(tx, 1)
+            self._banner_badges.append((badge_box, ic_lbl, st_icon))
+            self._banner_sub_lbls.append(sl_lbl)
+        page_lay.addWidget(self.pipeline_banner)
+
+        outer = QHBoxLayout()
         outer.setSpacing(14)
+        page_lay.addLayout(outer, 1)
 
         # Left column (7): 3 numbered cards
         left_col = QVBoxLayout()
@@ -250,6 +322,20 @@ class BasicAutopilotWidget(QWidget):
         self.receptor_status_lbl.setObjectName("basic_receptor_status")
         self.receptor_status_lbl.setWordWrap(True)
         rl.addWidget(self.receptor_status_lbl)
+
+        meta_chips_row = QHBoxLayout()
+        meta_chips_row.setSpacing(6)
+        self.meta_chains_chip = QLabel("Chains: —", rec_card)
+        self.meta_chains_chip.setProperty("role", "basic_meta_chip")
+        self.meta_site_chip = QLabel("Site: Auto-Pocket", rec_card)
+        self.meta_site_chip.setProperty("role", "basic_meta_chip")
+        self.meta_ph_chip = QLabel(f"pH {self._config.project.default_ph:.1f}", rec_card)
+        self.meta_ph_chip.setProperty("role", "basic_meta_chip")
+        meta_chips_row.addWidget(self.meta_chains_chip)
+        meta_chips_row.addWidget(self.meta_site_chip)
+        meta_chips_row.addWidget(self.meta_ph_chip)
+        meta_chips_row.addStretch(1)
+        rl.addLayout(meta_chips_row)
 
         pocket_box = QFrame(rec_card)
         pocket_box.setProperty("surface", "subtle")
@@ -361,10 +447,34 @@ class BasicAutopilotWidget(QWidget):
 
         self.ligand_list = QListWidget(lig_card)
         self.ligand_list.setObjectName("basic_ligand_list")
-        self.ligand_list.setMinimumHeight(96)
-        self.ligand_list.setMaximumHeight(130)
+        self.ligand_list.setMinimumHeight(88)
+        self.ligand_list.setMaximumHeight(128)
         queue_col.addWidget(self.ligand_list, 1)
-        lig_split.addLayout(queue_col, 7)
+        lig_split.addLayout(queue_col, 5)
+
+        # Inner right: Live 2D RDKit molecule thumbnail card
+        self.lig_preview_card = QFrame(lig_card)
+        self.lig_preview_card.setObjectName("basic_mol_preview_card")
+        self.lig_preview_card.setProperty("basic_mol_preview", True)
+        self.lig_preview_card.setMinimumWidth(134)
+        self.lig_preview_card.setMaximumWidth(164)
+        lp_lay = QVBoxLayout(self.lig_preview_card)
+        lp_lay.setContentsMargins(6, 6, 6, 6)
+        lp_lay.setSpacing(4)
+        self.basic_mol_preview_lbl = QLabel("2D Preview", self.lig_preview_card)
+        self.basic_mol_preview_lbl.setObjectName("basic_mol_preview_lbl")
+        self.basic_mol_preview_lbl.setProperty("role", "step_sub")
+        self.basic_mol_preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.basic_mol_preview_lbl.setMinimumHeight(76)
+        self.basic_mol_props_lbl = QLabel("No ligand", self.lig_preview_card)
+        self.basic_mol_props_lbl.setObjectName("basic_mol_props_lbl")
+        self.basic_mol_props_lbl.setProperty("mono", True)
+        self.basic_mol_props_lbl.setProperty("role", "step_sub")
+        self.basic_mol_props_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.basic_mol_props_lbl.setWordWrap(True)
+        lp_lay.addWidget(self.basic_mol_preview_lbl, 1)
+        lp_lay.addWidget(self.basic_mol_props_lbl)
+        lig_split.addWidget(self.lig_preview_card, 3)
 
         ll.addLayout(lig_split)
         left_col.addWidget(lig_card)
@@ -395,35 +505,46 @@ class BasicAutopilotWidget(QWidget):
         self.preset_title_lbls: dict[str, QLabel] = {}
         self.preset_desc_lbls: dict[str, QLabel] = {}
         self.preset_badge_lbls: dict[str, QLabel] = {}
+        self._preset_icon_lbls: dict[str, QLabel] = {}
         for pid in ("quick_screen", "balanced", "protocol_validated"):
             meta = AUTOPILOT_PRESETS[pid]
             btn = _PresetCardButton(preset_card)
             btn.setObjectName(f"basic_preset_{pid}")
             bl = QVBoxLayout(btn)
             bl.setContentsMargins(12, 10, 12, 10)
-            bl.setSpacing(4)
+            bl.setSpacing(5)
             hdr_r = QHBoxLayout()
             hdr_r.setSpacing(6)
+            p_ic_lbl = QLabel(btn)
+            p_ic_lbl.setFixedSize(16, 16)
+            p_ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            p_ic_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             t_lbl = QLabel(meta["title"], btn)
             t_lbl.setProperty("role", "preset_title")
             t_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             badge = QLabel("", btn)
             badge.setProperty("pill", "neutral")
             badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            hdr_r.addWidget(p_ic_lbl)
             hdr_r.addWidget(t_lbl, 1)
             hdr_r.addWidget(badge)
             d_lbl = QLabel(meta["subtitle"], btn)
             d_lbl.setProperty("role", "preset_desc")
             d_lbl.setWordWrap(True)
             d_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            chip_lbl = QLabel(_PRESET_CHIPS.get(pid, ""), btn)
+            chip_lbl.setProperty("pill", "param_chip")
+            chip_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             bl.addLayout(hdr_r)
             bl.addWidget(d_lbl)
+            bl.addWidget(chip_lbl, 0, Qt.AlignmentFlag.AlignLeft)
             bl.addStretch(1)
             btn.clicked.connect(lambda _c=False, k=pid: self._select_preset(k))
             self.preset_btns[pid] = btn
             self.preset_title_lbls[pid] = t_lbl
             self.preset_desc_lbls[pid] = d_lbl
             self.preset_badge_lbls[pid] = badge
+            self._preset_icon_lbls[pid] = p_ic_lbl
             p_lay.addWidget(btn, 1)
         pc_lay.addLayout(p_lay)
         left_col.addWidget(preset_card)
@@ -445,6 +566,20 @@ class BasicAutopilotWidget(QWidget):
         s_hdr.addWidget(s_title, 1)
         s_hdr.addWidget(self.summary_preset_pill)
         sl.addLayout(s_hdr)
+
+        # Compact 3-pill readiness strip
+        ready_row = QHBoxLayout()
+        ready_row.setSpacing(6)
+        self.ready_rec_pill = QLabel("Receptor", summary_card)
+        self.ready_rec_pill.setProperty("pill", "readiness_pending")
+        self.ready_poc_pill = QLabel("Pocket", summary_card)
+        self.ready_poc_pill.setProperty("pill", "readiness_pending")
+        self.ready_lig_pill = QLabel("Ligands", summary_card)
+        self.ready_lig_pill.setProperty("pill", "readiness_pending")
+        for rp in (self.ready_rec_pill, self.ready_poc_pill, self.ready_lig_pill):
+            ready_row.addWidget(rp)
+        ready_row.addStretch(1)
+        sl.addLayout(ready_row)
 
         r_rec, self.sum_receptor_lbl = _make_summary_row("Receptor", "Not loaded", summary_card)
         r_poc, self.sum_pocket_lbl = _make_summary_row("Search Pocket", "Auto-Pocket fallback", summary_card)
@@ -490,6 +625,7 @@ class BasicAutopilotWidget(QWidget):
         self.paste_smiles_btn.toggled.connect(self.smiles_drawer.setVisible)
         self.import_smiles_btn.clicked.connect(self._emit_smiles_import)
         self.clear_lig_btn.clicked.connect(self.ligands_cleared.emit)
+        self.ligand_list.currentRowChanged.connect(self._on_ligand_row_changed)
         self.go_run_btn.clicked.connect(self._start_run_from_setup)
 
         scroll.setWidget(body)
@@ -498,6 +634,11 @@ class BasicAutopilotWidget(QWidget):
     def _build_run_screen(self) -> QWidget:
         page = QWidget(self.screen_stack)
         page.setObjectName("basic_screen_run")
+        self._run_page = page
+        self.run_backdrop = ChemistryBackdropWidget(page, object_name="basic_run_backdrop")
+        self.run_backdrop.lower()
+        page.installEventFilter(self)
+
         outer = QVBoxLayout(page)
         outer.setContentsMargins(28, 28, 28, 24)
         outer.setSpacing(12)
@@ -515,12 +656,16 @@ class BasicAutopilotWidget(QWidget):
 
         title_row = QHBoxLayout()
         title_row.setSpacing(10)
-        self.run_spinner = MolecularSpinnerWidget(card, size=20)
+        self.run_spinner = MolecularSpinnerWidget(card, size=22)
         self.run_spinner.hide()
         title_row.addWidget(self.run_spinner)
         title = QLabel("Running Autopilot Pipeline", card)
         title.setProperty("role", "page_title")
         title_row.addWidget(title, 1)
+        self.elapsed_lbl = QLabel("00:00", card)
+        self.elapsed_lbl.setObjectName("basic_run_elapsed")
+        self.elapsed_lbl.setProperty("pill", "param_chip")
+        title_row.addWidget(self.elapsed_lbl)
         self.run_subtitle_lbl = QLabel(
             "CarbonDock executes preparation, pocket resolution, docking, 5-layer Pose Audit, and interaction profiling in one tracked run.",
             card,
@@ -534,24 +679,35 @@ class BasicAutopilotWidget(QWidget):
         stage_box.setProperty("surface", "subtle")
         sb_lay = QVBoxLayout(stage_box)
         sb_lay.setContentsMargins(14, 12, 14, 12)
-        sb_lay.setSpacing(8)
+        sb_lay.setSpacing(6)
 
+        self.stage_rows: list[QFrame] = []
+        self.stage_icon_lbls: list[tuple[QLabel, str]] = []
         self.stage_labels: list[QLabel] = []
         self.stage_badges: list[QLabel] = []
-        for idx, text in enumerate(_RUN_STAGES):
-            row = QHBoxLayout()
+        for idx, (text, ic_name) in enumerate(_RUN_STAGES):
+            row_f = QFrame(stage_box)
+            row_f.setProperty("basic_stage_row", "idle")
+            row = QHBoxLayout(row_f)
+            row.setContentsMargins(8, 6, 8, 6)
             row.setSpacing(10)
-            row.addWidget(_make_step_circle(str(idx + 1), stage_box))
-            lbl = QLabel(text, stage_box)
+            row.addWidget(_make_step_circle(str(idx + 1), row_f))
+            s_ic = QLabel(row_f)
+            s_ic.setFixedSize(16, 16)
+            s_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            row.addWidget(s_ic)
+            lbl = QLabel(text, row_f)
             lbl.setProperty("role", "stage_title")
-            badge = QLabel("Pending", stage_box)
+            badge = QLabel("Pending", row_f)
             badge.setObjectName(f"basic_stage_badge_{idx}")
             badge.setProperty("pill", "neutral")
             badge.setMinimumWidth(92)
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             row.addWidget(lbl, 1)
             row.addWidget(badge)
-            sb_lay.addLayout(row)
+            sb_lay.addWidget(row_f)
+            self.stage_rows.append(row_f)
+            self.stage_icon_lbls.append((s_ic, ic_name))
             self.stage_labels.append(lbl)
             self.stage_badges.append(badge)
 
@@ -733,12 +889,46 @@ class BasicAutopilotWidget(QWidget):
                 self.redock_ref_cb.hide()
         repolish(self.receptor_state_pill)
 
-        # Ligands summary
+        # Sync metadata chips & readiness banner/checklist
+        has_rec = bool(project and project.target and Path(project.target.source_path).is_file())
+        has_ligs = bool(project and project.ligands)
+        has_poses = bool(project and any(l.target_poses or l.engine_poses for l in project.ligands))
+        if has_rec and project is not None:
+            ch_txt = ", ".join(self._cached_chains[:4]) or "—"
+            self.meta_chains_chip.setText(f"Chains: {ch_txt}")
+            self.meta_site_chip.setText("Site: Co-Crystal" if self._het_ligands else "Site: Auto-Pocket")
+            self.meta_ph_chip.setText(f"pH {project.ph:.1f}")
+        else:
+            self.meta_chains_chip.setText("Chains: —")
+            self.meta_site_chip.setText("Site: Auto-Pocket")
+            self.meta_ph_chip.setText(f"pH {(project.ph if project else self._config.project.default_ph):.1f}")
+
+        for rp, ok in (
+            (self.ready_rec_pill, has_rec),
+            (self.ready_poc_pill, has_rec),
+            (self.ready_lig_pill, has_ligs),
+        ):
+            rp.setProperty("pill", "readiness_ok" if ok else "readiness_pending")
+            repolish(rp)
+
+        p = get_palette(self._theme)
+        banner_states = (has_rec, has_ligs, has_poses)
+        for (bbox, ic_lbl, ic_name), done in zip(self._banner_badges, banner_states):
+            bbox.setProperty("autopilot_icon_badge", "ready" if done else "pending")
+            repolish(bbox)
+            ic_lbl.setPixmap(svg_pixmap("check" if done else ic_name, color=p["success"] if done else p["muted"], size=16, theme=self._theme))
+        self._banner_sub_lbls[0].setText("Receptor ready" if has_rec else "Load PDB / Fetch")
+        self._banner_sub_lbls[1].setText(f"{len(project.ligands)} queued" if (project and has_ligs) else "2D preview & protocol")
+        self._banner_sub_lbls[2].setText("Results ready" if has_poses else "Pose Audit + PLIP")
+
+        # Ligands summary + live 2D preview
+        self.ligand_list.blockSignals(True)
         self.ligand_list.clear()
         if project is None or not project.ligands:
             self.ligand_summary_lbl.setText("0 queued")
             self.ligand_summary_lbl.setProperty("pill", "neutral")
             self.sum_ligands_lbl.setText("0 compounds")
+            self._update_ligand_2d_preview(None)
         else:
             n_lig = len(project.ligands)
             self.ligand_summary_lbl.setText(f"{n_lig} queued")
@@ -748,10 +938,12 @@ class BasicAutopilotWidget(QWidget):
                 self.ligand_list.addItem(f"{lig.name}  ({lig.format.upper()})")
             if n_lig > 50:
                 self.ligand_list.addItem(f"... and {n_lig - 50} more")
+            self.ligand_list.setCurrentRow(0)
+            self._update_ligand_2d_preview(project.ligands[0])
+        self.ligand_list.blockSignals(False)
         repolish(self.ligand_summary_lbl)
 
         # Results button enabled if any poses exist
-        has_poses = bool(project and any(l.target_poses or l.engine_poses for l in project.ligands))
         self.view_results_btn.setEnabled(has_poses)
 
         # Preset lock states & plan preview
@@ -803,6 +995,57 @@ class BasicAutopilotWidget(QWidget):
             self.sum_engines_lbl.setText("Vina (default)")
             self.plan_preview.setPlainText("Create or open a project to inspect the Autopilot execution plan.")
 
+    def eventFilter(self, watched, event: QEvent) -> bool:  # type: ignore[override]
+        if event.type() == QEvent.Type.Resize:
+            if watched is getattr(self, "_setup_body", None):
+                self.setup_backdrop.setGeometry(self._setup_body.rect())
+            elif watched is getattr(self, "_run_page", None):
+                self.run_backdrop.setGeometry(self._run_page.rect())
+        return super().eventFilter(watched, event)
+
+    def _on_ligand_row_changed(self, row: int) -> None:
+        if self._project is None or row < 0 or row >= len(self._project.ligands):
+            return
+        self._update_ligand_2d_preview(self._project.ligands[row])
+
+    def _update_ligand_2d_preview(self, lig) -> None:
+        if lig is None:
+            self.basic_mol_preview_lbl.clear()
+            self.basic_mol_preview_lbl.setText("2D Preview")
+            self.basic_mol_props_lbl.setText("No ligand")
+            return
+        mol = _load_rdkit_mol(lig)
+        if mol is not None:
+            png = _render_mol_png(mol, 190, 128, dark=(self._theme == "dark"), transparent=True)
+            if png:
+                pm = QPixmap.fromImage(QImage.fromData(png)).scaled(
+                    142,
+                    92,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                self.basic_mol_preview_lbl.setPixmap(pm)
+            else:
+                self.basic_mol_preview_lbl.clear()
+                self.basic_mol_preview_lbl.setText(lig.name[:16])
+        else:
+            self.basic_mol_preview_lbl.clear()
+            self.basic_mol_preview_lbl.setText(lig.name[:16])
+        d = lig.descriptors
+        parts = []
+        if d.mw:
+            parts.append(f"MW {d.mw:.0f}")
+        if d.logp is not None:
+            parts.append(f"logP {d.logp:.1f}")
+        if d.qed is not None:
+            parts.append(f"QED {d.qed:.2f}")
+        self.basic_mol_props_lbl.setText(" · ".join(parts) if parts else lig.name[:18])
+
+    def _tick_elapsed(self) -> None:
+        self._elapsed_secs += 1
+        mins, secs = divmod(self._elapsed_secs, 60)
+        self.elapsed_lbl.setText(f"{mins:02d}:{secs:02d}")
+
     def set_run_stage(self, stage_idx: int, state: str, detail: str = "") -> None:
         if 0 <= stage_idx < len(self.stage_badges):
             badge = self.stage_badges[stage_idx]
@@ -817,6 +1060,21 @@ class BasicAutopilotWidget(QWidget):
             badge.setText(txt)
             badge.setProperty("pill", pill)
             repolish(badge)
+            if stage_idx < len(self.stage_rows):
+                rf = self.stage_rows[stage_idx]
+                rf.setProperty("basic_stage_row", "running" if state == "running" else "idle")
+                repolish(rf)
+            if stage_idx < len(self.stage_icon_lbls):
+                p = get_palette(self._theme)
+                ic_lbl, ic_name = self.stage_icon_lbls[stage_idx]
+                if state == "done":
+                    ic_lbl.setPixmap(svg_pixmap("check", color=p["success"], size=15, theme=self._theme))
+                elif state == "failed":
+                    ic_lbl.setPixmap(svg_pixmap("x", color=p["danger"], size=15, theme=self._theme))
+                elif state == "running":
+                    ic_lbl.setPixmap(svg_pixmap(ic_name, color=p["primary"], size=15, theme=self._theme))
+                else:
+                    ic_lbl.setPixmap(svg_pixmap(ic_name, color=p["muted"], size=15, theme=self._theme))
         if detail:
             self.run_status_lbl.setText(detail)
 
@@ -824,10 +1082,18 @@ class BasicAutopilotWidget(QWidget):
         for i in range(len(self.stage_badges)):
             self.set_run_stage(i, "pending")
         self.run_progress.setValue(0)
+        self._elapsed_secs = 0
+        self.elapsed_lbl.setText("00:00")
 
     def set_running(self, running: bool, status_text: str = "") -> None:
         self._running = running
         self.run_spinner.set_running(bool(running))
+        if running:
+            self._elapsed_secs = 0
+            self.elapsed_lbl.setText("00:00")
+            self._elapsed_timer.start()
+        else:
+            self._elapsed_timer.stop()
         self.run_autopilot_btn.setEnabled(not running)
         self.go_run_btn.setEnabled(not running)
         self.cancel_btn.setEnabled(running)
@@ -837,6 +1103,8 @@ class BasicAutopilotWidget(QWidget):
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
+        self.setup_backdrop.apply_theme(self._theme)
+        self.run_backdrop.apply_theme(self._theme)
         self.run_spinner.apply_theme(self._theme)
         self.browse_rec_btn.setIcon(svg_icon("folder", color=p["muted"], size=14, theme=self._theme))
         self.fetch_rec_btn.setIcon(svg_icon("download", color=p["primary"], size=14, theme=self._theme))
@@ -846,6 +1114,17 @@ class BasicAutopilotWidget(QWidget):
         self.run_autopilot_btn.setIcon(svg_icon("play", color=p["primary_text"], size=14, theme=self._theme))
         self.cancel_btn.setIcon(svg_icon("stop", color=p["danger"], size=14, theme=self._theme))
         self.view_results_btn.setIcon(svg_icon("arrow-right", color=p["primary"], size=14, theme=self._theme))
+        for pid, ic_lbl in self._preset_icon_lbls.items():
+            ic_lbl.setPixmap(svg_pixmap(_PRESET_ICONS.get(pid, "sliders"), color=p["primary"], size=15, theme=self._theme))
+        for ic_lbl, ic_name in self.stage_icon_lbls:
+            ic_lbl.setPixmap(svg_pixmap(ic_name, color=p["muted"], size=15, theme=self._theme))
+        for bbox, ic_lbl, ic_name in self._banner_badges:
+            done = bbox.property("autopilot_icon_badge") == "ready"
+            ic_lbl.setPixmap(svg_pixmap("check" if done else ic_name, color=p["success"] if done else p["muted"], size=16, theme=self._theme))
+        if self._project and self._project.ligands:
+            cur_row = max(0, self.ligand_list.currentRow())
+            if cur_row < len(self._project.ligands):
+                self._update_ligand_2d_preview(self._project.ligands[cur_row])
         repolish(self.nav_bar)
         for btn in self.preset_btns.values():
             repolish(btn)

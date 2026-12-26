@@ -215,13 +215,21 @@ class _InteractionCanvas(QWidget):
                 arc_cy = py + uy * (t_edge - 8.0)
                 self._draw_hydrophobic_arc(painter, arc_cx, arc_cy, ang_to_c, col)
 
-                # Soft subtle distance whisper
-                mx = (start.x() + arc_cx + ux * 16.0) * 0.5
-                my = (start.y() + arc_cy + uy * 16.0) * 0.5
+                # Soft subtle distance whisper positioned cleanly between ligand and arc with halo
+                arc_tip_x = arc_cx + ux * 18.0
+                arc_tip_y = arc_cy + uy * 18.0
+                mx = start.x() * 0.58 + arc_tip_x * 0.42
+                my = start.y() * 0.58 + arc_tip_y * 0.42
+                d_rect_h = QRectF(mx - 18, my - 7, 36, 14)
+                halo_bg_h = QColor(p["surface_bg"])
+                halo_bg_h.setAlpha(235)
+                painter.setBrush(halo_bg_h)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.drawRoundedRect(d_rect_h, 7, 7)
                 d_col = _tinted(col_hex, 210)
                 painter.setFont(f_dist)
                 painter.setPen(d_col)
-                painter.drawText(QRectF(mx - 20, my - 8, 40, 16), Qt.AlignmentFlag.AlignCenter, f"{inter.distance:.1f} Å")
+                painter.drawText(d_rect_h, Qt.AlignmentFlag.AlignCenter, f"{inter.distance:.1f} Å")
 
                 lbl_rect = QRectF(px - 44, py - 14, 88, 28)
                 painter.setFont(f_top)

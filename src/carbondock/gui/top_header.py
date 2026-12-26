@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QWidget
 
 from carbondock import __version__
 from carbondock.gui.icons import svg_icon
@@ -89,7 +89,8 @@ class TopHeaderBar(QFrame):
         self.project_pill = QLabel("No Project", self)
         self.project_pill.setObjectName("header_project_pill")
         self.project_pill.setProperty("mono", True)
-        self.project_pill.setMaximumWidth(240)
+        self.project_pill.setMaximumWidth(180)
+        self.project_pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         self.project_pill.setToolTip("Active project")
         layout.addWidget(self.project_pill)
 
@@ -97,6 +98,8 @@ class TopHeaderBar(QFrame):
         self.mode_pill.setObjectName("header_engine_pill")
         self.mode_pill.setProperty("pill", "pdb_chip")
         self.mode_pill.setProperty("mono", True)
+        self.mode_pill.setMaximumWidth(180)
+        self.mode_pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         self.mode_pill.setToolTip("Active docking engine(s) and mode")
         layout.addWidget(self.mode_pill)
 

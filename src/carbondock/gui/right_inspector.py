@@ -73,7 +73,7 @@ class RightMolecularInspector(QFrame):
         super().__init__(parent)
         self.setObjectName("right_molecular_inspector")
         self.setProperty("inspector_panel", True)
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(340)
         self._theme = "light"
         self._viewer_3d: Embedded3DViewerWidget | None = None
         self._sized_once = False
@@ -327,7 +327,7 @@ class RightMolecularInspector(QFrame):
             self.bottom_2d_card.setMinimumHeight(140)
         else:
             self.vertical_splitter.setOrientation(Qt.Orientation.Vertical)
-            self.setMinimumWidth(420)
+            self.setMinimumWidth(340)
             self.setMinimumHeight(0)
             self.top_3d_card.setMinimumHeight(210)
             self.bottom_2d_card.setMinimumHeight(170)
@@ -473,6 +473,20 @@ class RightMolecularInspector(QFrame):
                 center = info.selection_center(active_box.selection)
             except Exception:  # noqa: BLE001
                 center = None
+        if center is None and info.protein_residues:
+            coords = [
+                (a.x, a.y, a.z)
+                for key in info.protein_residues
+                for a in info._residue_atoms.get(key, [])
+                if not a.is_hydrogen
+            ]
+            if coords:
+                n = float(len(coords))
+                center = (
+                    sum(c[0] for c in coords) / n,
+                    sum(c[1] for c in coords) / n,
+                    sum(c[2] for c in coords) / n,
+                )
         if size is None and center is not None:
             size = (20.0, 20.0, 20.0)
 

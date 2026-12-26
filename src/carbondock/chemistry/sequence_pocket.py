@@ -175,14 +175,16 @@ def extract_pocket_residues(
     cutoff: float = 6.0,
     selected_chains: list[str] | None = None,
     max_residues: int = 12,
+    strict_box: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return nearest protein residues around a pocket center or docking box with 2D radial angles."""
+    """Return nearest protein residues around a pocket center or strictly inside a docking box."""
     cx, cy, cz = float(center[0]), float(center[1]), float(center[2])
     half_x = half_y = half_z = None
     if size is not None:
-        half_x = abs(float(size[0])) * 0.5 + 2.0
-        half_y = abs(float(size[1])) * 0.5 + 2.0
-        half_z = abs(float(size[2])) * 0.5 + 2.0
+        pad = 0.0 if strict_box else 2.0
+        half_x = abs(float(size[0])) * 0.5 + pad
+        half_y = abs(float(size[1])) * 0.5 + pad
+        half_z = abs(float(size[2])) * 0.5 + pad
 
     chain_filter = set(selected_chains) if selected_chains else None
     candidates: list[dict[str, Any]] = []
@@ -203,7 +205,10 @@ def extract_pocket_residues(
                 abs(a.x - cx) <= half_x and abs(a.y - cy) <= half_y and abs(a.z - cz) <= half_z
                 for a in heavy
             )
-        if min_d > cutoff and not (size is not None and in_box and min_d <= max(cutoff, 10.0)):
+        if strict_box and size is not None:
+            if not in_box:
+                continue
+        elif min_d > cutoff and not (size is not None and in_box and min_d <= max(cutoff, 10.0)):
             continue
         rx = sum(a.x for a in heavy) / len(heavy)
         ry = sum(a.y for a in heavy) / len(heavy)
@@ -226,5 +231,8 @@ def extract_pocket_residues(
             }
         )
 
-    candidates.sort(key=lambda item: (item["distance"], item["chain"], item["resi"]))
+    if strict_box and size is not None:
+        candidates.sort(key=lambda item: (item["chain"], item["resi"]))
+    else:
+        candidates.sort(key=lambda item: (item["distance"], item["chain"], item["resi"]))
     return candidates[: max(1, int(max_residues))]

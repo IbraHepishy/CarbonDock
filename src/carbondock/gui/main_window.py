@@ -7,7 +7,7 @@ from pathlib import Path
 import threading
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -74,7 +74,7 @@ from carbondock.core.runner import TaskRunner
 from carbondock.gui.about_dialog import _AboutDialog
 from carbondock.gui.activity_log import ActivityLogBar
 from carbondock.gui.basic_autopilot import BasicAutopilotWidget
-from carbondock.gui.busy_indicator import set_animations_enabled
+from carbondock.gui.busy_indicator import LoadingOverlayWidget, set_animations_enabled
 from carbondock.gui.environment_dialog import (
     _OPTIONAL_TOOLS,
     _EnvironmentTab,
@@ -134,6 +134,7 @@ class MainWindow(QMainWindow):
         self._basic_3d_visible = False
         self._in_lobby = True
         self._advanced_steps_dirty = True
+        self._dirty_steps: set[int] = set()
         self._inspector_user_override: bool | None = None
         _dock_pref = str(getattr(self.config.ui, "inspector_dock", "right") or "right").lower()
         self._inspector_dock_mode: str = _dock_pref if _dock_pref in {"right", "left", "bottom", "float"} else "right"
@@ -150,7 +151,12 @@ class MainWindow(QMainWindow):
         icon = load_app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
-        self.resize(1340, 860)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            ag = screen.availableGeometry()
+            self.resize(min(1340, max(1024, ag.width() - 40)), min(840, max(660, ag.height() - 60)))
+        else:
+            self.resize(1280, 780)
 
         central = QWidget(self)
         root_layout = QVBoxLayout(central)
@@ -267,6 +273,7 @@ class MainWindow(QMainWindow):
         self.advanced_v_splitter.addWidget(self.advanced_splitter)
         ws_lay.addWidget(self.advanced_v_splitter, 1)
         self.workspace_stack.addWidget(self.advanced_workspace)
+        self.loading_overlay = LoadingOverlayWidget(self.workspace_stack)
         self.main_splitter.addWidget(self.workspace_stack)
 
         # 3. Minimized 32 px Bottom Activity Log Bar + Expandable Drawer
@@ -398,6 +405,8 @@ class MainWindow(QMainWindow):
         # Activity log drawer resize in splitter
         self.activity_log.drawer_toggled.connect(self._on_log_drawer_toggled)
         self.activity_log.animations_stopped.connect(lambda: self._on_animations_toggled(False))
+        self.loading_overlay.animations_stopped.connect(lambda: self._on_animations_toggled(False))
+        self.activity_log.animations_stopped.connect(lambda: self._on_animations_toggled(False))
 
         # Step 1
         self.step1_project.project_created.connect(self._on_project_created)
@@ -440,6 +449,11 @@ class MainWindow(QMainWindow):
         self.step6_pocket.install_component_requested.connect(self._install_component_interactive)
         self.step6_pocket.config_default_saved.connect(self._on_config_changed)
         self.step6_pocket.log_message.connect(self.activity_log.append_log)
+        try:
+            self.step6_pocket.detect_btn.clicked.disconnect(self.step6_pocket.detect_pockets)
+        except (TypeError, RuntimeError):
+            pass
+        self.step6_pocket.detect_btn.clicked.connect(self._detect_pockets_async)
 
         # Step 7
         self.step7_run.start_docking_requested.connect(lambda: self._run_docking(rerun_failed_only=False))
@@ -566,13 +580,13 @@ class MainWindow(QMainWindow):
                 self.advanced_splitter.setStretchFactor(0, 2)
                 self.advanced_splitter.setStretchFactor(1, 3)
                 total_w = max(900, self.advanced_splitter.width())
-                self.advanced_splitter.setSizes([max(420, int(total_w * 0.40)), max(480, int(total_w * 0.60))])
+                self.advanced_splitter.setSizes([max(340, int(total_w * 0.36)), max(480, int(total_w * 0.64))])
             else:
                 self.advanced_splitter.addWidget(self.right_inspector)
                 self.advanced_splitter.setStretchFactor(0, 3)
                 self.advanced_splitter.setStretchFactor(1, 2)
                 total_w = max(900, self.advanced_splitter.width())
-                self.advanced_splitter.setSizes([max(480, int(total_w * 0.60)), max(420, int(total_w * 0.40))])
+                self.advanced_splitter.setSizes([max(480, int(total_w * 0.64)), max(340, int(total_w * 0.36))])
             self.right_inspector.set_dock_orientation(target)
             self.right_inspector.setVisible(was_visible)
 
@@ -704,24 +718,59 @@ class MainWindow(QMainWindow):
         else:
             self.workspace_stack.setCurrentWidget(self.advanced_workspace)
             if self._advanced_steps_dirty:
-                self._sync_all_steps_from_project()
-            else:
-                self._update_header_badges()
-                self._update_step_statuses()
+                # Hydrate only the visible step immediately; other steps hydrate lazily in go_to_step()
+                self._dirty_steps = set(range(8))
+                self._hydrate_step_if_dirty(self.step_stack.currentIndex())
+                self._advanced_steps_dirty = False
+            self._update_header_badges()
+            self._update_step_statuses()
+
+    def _hydrate_step_if_dirty(self, step_index: int) -> None:
+        if step_index not in self._dirty_steps:
+            return
+        self._dirty_steps.discard(step_index)
+        if step_index == 0:
+            self.step1_project.set_project(self.project)
+        elif step_index == 1:
+            self.step2_engines.set_project(self.project)
+        elif step_index == 2:
+            self.step3_receptor.set_project(self.project)
+        elif step_index == 3:
+            self.step4_ligands.set_project(self.project)
+        elif step_index == 4:
+            self.step5_prep.set_project(self.project)
+        elif step_index == 5:
+            self.step6_pocket.set_project(self.project)
+            if self._cocrystal_names:
+                self.step6_pocket.set_cocrystal_names(self._cocrystal_names)
+        elif step_index == 6:
+            self.step7_run.refresh_from_project(self.project)
+        elif step_index == 7:
+            self.results_tab.set_project(self.project)
 
     def _on_lobby_project_created(self, project: Project, mode: str) -> None:
         self._on_project_created(project, target_mode=mode)
 
     def _on_lobby_project_opened(self, project: Project, path_str: str, mode: str) -> None:
-        self._on_project_loaded(project, sync_ui=False)
-        self._record_recent_project(project, path_str)
-        self.set_ui_mode(mode, persist=True)
-        if mode == "basic":
-            has_poses = any(l.target_poses or l.engine_poses for l in project.ligands)
-            self.basic_autopilot.go_to_screen(2 if has_poses else 0)
-        else:
-            self.go_to_step(7 if any(l.target_poses or l.engine_poses for l in project.ligands) else 0)
-        self.activity_log.append_log("success", f"Loaded project: {path_str}")
+        self.loading_overlay.show_loading(f"Opening {project.name}…", "Preparing workspace view…")
+        if QApplication.instance() is not None:
+            QApplication.processEvents()
+
+        def _finish_open() -> None:
+            try:
+                self._on_project_loaded(project, sync_ui=False)
+                self._record_recent_project(project, path_str)
+                self.set_ui_mode(mode, persist=True)
+                if mode == "basic":
+                    has_poses = any(l.target_poses or l.engine_poses for l in project.ligands)
+                    self.basic_autopilot.go_to_screen(2 if has_poses else 0)
+                else:
+                    self.go_to_step(7 if any(l.target_poses or l.engine_poses for l in project.ligands) else 0)
+                self.activity_log.append_log("success", f"Loaded project: {path_str}")
+            finally:
+                self.loading_overlay.hide_loading()
+
+        QTimer.singleShot(15, _finish_open)
 
     def go_to_step(self, index: int) -> None:
         clamped = max(0, min(self.step_stack.count() - 1, index))
@@ -731,6 +780,7 @@ class MainWindow(QMainWindow):
             self.top_header.set_ui_mode("advanced", in_lobby=False)
             self._mount_results_tab("advanced")
             self.workspace_stack.setCurrentWidget(self.advanced_workspace)
+        self._hydrate_step_if_dirty(clamped)
         self.step_stack.setCurrentIndex(clamped)
         self.stepper_rail.set_current_step(clamped)
         self.selection.set_step(clamped)
@@ -907,6 +957,7 @@ class MainWindow(QMainWindow):
         self.basic_autopilot.apply_theme(resolved)
         self.stepper_rail.apply_theme(resolved)
         self.activity_log.apply_theme(resolved)
+        self.loading_overlay.apply_theme(resolved)
         self.step1_project.apply_theme(resolved)
         self.step2_engines.apply_theme(resolved)
         self.step3_receptor.apply_theme(resolved)
@@ -1015,15 +1066,98 @@ class MainWindow(QMainWindow):
         if not p.is_file():
             QMessageBox.warning(self, "Project Not Found", f"Project file no longer exists:\n{p}")
             return
-        try:
+        self.loading_overlay.show_loading(f"Opening {p.parent.name if p.name == 'project.carbondock.json' else p.name}…", "Loading structures & results…")
+
+        def _load_bg() -> Project:
             proj = load_project(p)
-        except Exception as exc:
-            QMessageBox.critical(self, "Failed to Open Project", str(exc))
+            if proj.target is not None and proj.target.source_path:
+                tp = Path(proj.target.source_path)
+                if tp.is_file():
+                    try:
+                        StructureInfo.from_cache(tp)
+                        extract_pdb_hetnam(tp)
+                    except Exception:  # noqa: BLE001
+                        pass
+            return proj
+
+        def _done(proj: Project) -> None:
+            try:
+                self._on_project_loaded(proj, sync_ui=False)
+                self._record_recent_project(proj, p)
+                self._dirty_steps = set(range(8))
+                self.go_to_step(7)
+                self._update_header_badges()
+                self._update_step_statuses()
+                self.activity_log.append_log("success", f"Loaded project: {p}")
+            finally:
+                self.loading_overlay.hide_loading()
+
+        def _err(err: str) -> None:
+            self.loading_overlay.hide_loading()
+            QMessageBox.critical(self, "Failed to Open Project", err.splitlines()[0] if err else "Unknown error")
+
+        worker = FunctionWorker("open_recent_project", _load_bg)
+        self._running_workers.add(worker)
+        worker.signals.finished.connect(lambda proj: (self._running_workers.discard(worker), _done(proj)))
+        worker.signals.error.connect(lambda err: (self._running_workers.discard(worker), _err(err)))
+        self.thread_pool.start(worker)
+
+    def _detect_pockets_async(self) -> None:
+        proj = self.project
+        if self.step6_pocket._target_info is None or proj is None:
+            QMessageBox.warning(self, "Receptor Required", "Load a Target receptor in Step 3 first.")
             return
-        self._on_project_loaded(proj)
-        self._record_recent_project(proj, p)
-        self.go_to_step(7)
-        self.activity_log.append_log("success", f"Loaded project: {p}")
+        from carbondock.chemistry.pockets import detect_and_rank_pockets
+
+        backend = str(self.step6_pocket.backend_combo.currentData() or self.step6_pocket.backend_combo.currentText())
+        detect_pdb = self.step6_pocket._target_info.path
+        if proj.target and proj.target.prepared_pdb:
+            prep_p = Path(proj.target.prepared_pdb)
+            if prep_p.is_file():
+                detect_pdb = prep_p
+        ligs = list(proj.ligands)
+        tools = self.tools
+        self.loading_overlay.show_loading("Detecting Binding Pockets…", f"Running backend: {backend}")
+
+        def _run() -> list[Any]:
+            return detect_and_rank_pockets(detect_pdb, ligands=ligs, backend=backend, tools=tools)
+
+        def _done(pockets: list[Any]) -> None:
+            try:
+                self.step6_pocket.apply_detected_pockets(pockets)
+                self._refresh_right_inspector_for_step(5)
+            finally:
+                self.loading_overlay.hide_loading()
+
+        def _err(err_txt: str) -> None:
+            self.loading_overlay.hide_loading()
+            low = err_txt.lower()
+            missing_key: str | None = None
+            if any(tok in low for tok in ("not found", "not installed", "no module named")):
+                if backend == "p2rank" or "p2rank" in low or "prank" in low:
+                    missing_key = "p2rank"
+                elif backend == "fpocket" or "fpocket" in low:
+                    missing_key = "fpocket"
+                elif backend == "pykvfinder" or "pykvfinder" in low:
+                    missing_key = "pyKVFinder"
+            if missing_key is not None:
+                msg = QMessageBox(self)
+                msg.setIcon(QMessageBox.Icon.Warning)
+                msg.setWindowTitle("Pocket Backend Not Installed")
+                msg.setText(err_txt.splitlines()[0] if err_txt else "Backend missing.")
+                install_btn = msg.addButton("Install Now...", QMessageBox.ButtonRole.AcceptRole)
+                msg.addButton(QMessageBox.StandardButton.Cancel)
+                msg.exec()
+                if msg.clickedButton() is install_btn:
+                    self._install_component_interactive(missing_key)
+            else:
+                QMessageBox.warning(self, "Pocket Detection Failed", err_txt.splitlines()[0] if err_txt else "Unknown error")
+
+        worker = FunctionWorker("detect_pockets", _run)
+        self._running_workers.add(worker)
+        worker.signals.finished.connect(lambda pks: (self._running_workers.discard(worker), _done(pks)))
+        worker.signals.error.connect(lambda err: (self._running_workers.discard(worker), _err(err)))
+        self.thread_pool.start(worker)
 
     def _on_project_created(self, project: Project, target_mode: str | None = None) -> None:
         raw_engines = self.step2_engines.selected_engines()
@@ -1058,6 +1192,8 @@ class MainWindow(QMainWindow):
         self._advanced_steps_dirty = True
         if sync_ui:
             self._sync_all_steps_from_project()
+        else:
+            self._dirty_steps = set(range(8))
         self._record_recent_project(project)
         log_project_event("loaded", name=project.name, path=project.work_dir)
         if project.target is not None and project.target.source_path:
@@ -1076,6 +1212,7 @@ class MainWindow(QMainWindow):
             self.step6_pocket.set_cocrystal_names(self._cocrystal_names)
             self.basic_autopilot.set_cocrystal_names(self._cocrystal_names)
         self.results_tab.set_project(self.project)
+        self._dirty_steps.clear()
         self._advanced_steps_dirty = False
         self._update_header_badges()
         self._update_step_statuses()

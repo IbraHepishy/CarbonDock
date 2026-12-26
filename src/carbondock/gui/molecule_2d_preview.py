@@ -194,7 +194,7 @@ class _LigandImageDialog(QDialog):
         if not png_bytes:
             self.img_label.setText("Could not render 2D depiction.")
             return
-        img = QImage.fromData(png_bytes, "PNG")
+        img = QImage.fromData(png_bytes)
         pm = QPixmap.fromImage(img).scaled(
             760,
             520,
@@ -373,7 +373,7 @@ class LigandPreviewWidget(QFrame):
             self.meta_lbl.setText("")
             return
 
-        img = QImage.fromData(png_bytes, "PNG")
+        img = QImage.fromData(png_bytes)
         pm = QPixmap.fromImage(img).scaled(
             self._canvas_w,
             self._canvas_h,

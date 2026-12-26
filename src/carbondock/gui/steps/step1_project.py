@@ -190,7 +190,7 @@ class ProjectStepWidget(QWidget):
     def set_recent_projects(self, paths: list[str]) -> None:
         while self.recent_layout.count():
             item = self.recent_layout.takeAt(0)
-            w = item.widget()
+            w = item.widget() if item is not None else None
             if w is not None:
                 w.hide()
                 w.setParent(None)

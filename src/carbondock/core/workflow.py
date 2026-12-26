@@ -109,7 +109,6 @@ def run_headless_workflow(
 
     engines = _parse_programs_list(spec)
     program = engines[0]
-    is_consensus = len(engines) >= 2
     consensus_method = str(spec.get("consensus_method", cfg.consensus.method))
     ecr_sigma = float(spec.get("ecr_sigma", cfg.consensus.ecr_sigma))
     pose_rmsd_cutoff = float(spec.get("pose_rmsd_cutoff", cfg.consensus.pose_rmsd_cutoff))
@@ -129,7 +128,8 @@ def run_headless_workflow(
     )
     create_project_dirs(project, rename_existing=bool(spec.get("rename_existing", True)))
 
-    rec_prep_raw: dict[str, Any] = spec.get("receptor_prep") if isinstance(spec.get("receptor_prep"), dict) else {}
+    _raw_rp = spec.get("receptor_prep")
+    rec_prep_raw: dict[str, Any] = _raw_rp if isinstance(_raw_rp, dict) else {}
 
     def _rec_opt(key: str, default: Any = None) -> Any:
         if key in rec_prep_raw:

@@ -745,7 +745,13 @@ class ResultsTab(QWidget):
                 )
                 rmsd_sort_val = top_rmsd if top_rmsd is not None else (min_pose.ref_rmsd if min_pose is not None else None)
                 rmsd_tooltip = "-"
-                if top_rmsd is not None and min_pose is not None and min_pose.ref_rmsd is not None and (top_rmsd - min_pose.ref_rmsd) > 0.05:
+                if (
+                    best is not None
+                    and top_rmsd is not None
+                    and min_pose is not None
+                    and min_pose.ref_rmsd is not None
+                    and (top_rmsd - min_pose.ref_rmsd) > 0.05
+                ):
                     rmsd_txt = f"{top_rmsd:.2f} (min {min_pose.ref_rmsd:.2f})"
                     eng_tag = f" [{min_pose.engine}]" if min_pose.engine else ""
                     rmsd_tooltip = (
@@ -882,7 +888,7 @@ class ResultsTab(QWidget):
                     pose_file = Path(cand)
                     break
 
-        consensus_files: list[Path] = []
+        consensus_files: list[Path | str] = []
         if len(lig.engine_poses) >= 2:
             for eng_name in lig.engine_poses:
                 ep = lig.best_pose_for_engine(eng_name)

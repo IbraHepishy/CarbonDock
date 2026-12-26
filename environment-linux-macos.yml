@@ -26,6 +26,7 @@ dependencies:
   - lxml>=5.0
   - xlsxwriter>=3.2
   - pytest>=8.0
+  - pytest-qt>=4.4
   - pip
   - pip:
       - meeko>=0.5

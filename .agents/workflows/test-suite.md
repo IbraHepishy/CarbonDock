@@ -7,14 +7,15 @@ description: Run CarbonDock's offscreen pytest suite, optional ruff/import check
 Run the canonical local verification gate before committing or pushing.
 
 ## Steps
-1. Run the full test suite in the `carbondock` Conda environment with offscreen Qt:
-   ```bash
-   QT_QPA_PLATFORM=offscreen pytest -v
-   ```
-   *(Fast unit variant: `QT_QPA_PLATFORM=offscreen pytest -m unit -q`; concise full variant: `QT_QPA_PLATFORM=offscreen pytest -q`.)*
-2. If `ruff` is installed, run lint/syntax checks (do not fail if `ruff` is not yet installed):
+1. Run static lint and type checks:
    ```bash
    ruff check src/ tests/
+   pyright
+   ```
+2. Run the test suite in the `carbondock` Conda environment with offscreen Qt (`pytest` + `pytest-qt`):
+   ```bash
+   QT_QPA_PLATFORM=offscreen pytest -m unit -q
+   QT_QPA_PLATFORM=offscreen pytest -v
    ```
 3. Verify headless CLI imports and environment diagnostics:
    ```bash
@@ -22,4 +23,4 @@ Run the canonical local verification gate before committing or pushing.
    carbondock-cli check-env
    ```
 4. If pushing to GitHub, verify `README.md` and `Doc/` are updated to reflect any user-facing changes (standing project rule).
-5. Report exact pass/fail/skip counts, warnings, and CLI smoke output.
+5. Report exact Ruff/Pyright diagnostics, pass/fail/skip counts, warnings, and CLI smoke output.

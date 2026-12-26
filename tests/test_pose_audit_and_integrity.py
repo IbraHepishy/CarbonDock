@@ -29,14 +29,7 @@ from carbondock.core.models import (
 from carbondock.core.paths import ToolRegistry
 from carbondock.core.project_io import load_project, save_project
 from carbondock.engines.result_parser import parse_vina_pdbqt
-import contextlib
-import importlib.util
-import io
-import json
-import os
-import sys
 from unittest.mock import patch
-import zipfile
 from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
 from carbondock.analysis.pose_audit import (
     AUDIT_DISCLAIMER,
@@ -45,99 +38,15 @@ from carbondock.analysis.pose_audit import (
     compute_contact_recovery,
     format_audit_tooltip,
 )
-from carbondock.analysis.rmsd import compute_heavy_atom_rmsd
 from carbondock.chemistry.receptor_prep import (
     inspect_missing_receptor_features,
     repair_receptor_with_pdbfixer,
 )
-from carbondock.cli import main as cli_main
-from carbondock.core.cache import DockingCache, compute_docking_cache_key, sha256_file
-from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import (
     BoxMode,
     DockingBox,
-    DockingProgram,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Project,
-    Receptor,
 )
-from carbondock.core.project_db import (
-    load_project_db,
-    query_compound_lineage,
-    record_provenance,
-    save_project_db,
-)
-from carbondock.core.project_io import create_project_dirs, load_project, save_project
-from carbondock.core.repro import (
-    export_reproducibility_bundle,
-    format_citations_bibtex,
-    generate_methods_paragraph,
-    verify_reproducibility_bundle,
-)
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob
 from carbondock.analysis.evidence import build_compound_evidence
-from carbondock.analysis.prolif_service import (
-    PROLIF_TO_CANONICAL_KIND,
-    build_report_from_prolif_records,
-    reconcile_interactions,
-)
-from carbondock.core.autopilot import (
-    evaluate_autopilot_plan,
-    format_autopilot_summary,
-    is_preset_unlocked,
-)
-from carbondock.core.citations import get_citation
-from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan
-from carbondock.core.models import (
-    DockingProgram,
-    LigandDescriptors,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Project,
-    Receptor,
-)
-from carbondock.core.params import (
-    PARAMETER_REGISTRY,
-    ParameterTracker,
-    validate_parameter_value,
-)
-from carbondock.core.repro import generate_methods_paragraph
-import xml.etree.ElementTree as ET
-from carbondock.analysis.ifp_heatmap import compute_residue_frequencies, export_ifp_heatmap_svg
-from carbondock.core.config import VinaConfig
-from carbondock.core.models import (
-    BoxMode,
-    DockingBox,
-    DockingProgram,
-    LigandDescriptors,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Receptor,
-)
-from carbondock.core.project_io import load_project
-from carbondock.core.workflow import run_headless_workflow
-from carbondock.engines.smina_engine import SminaEngine
-import logging
-import urllib.error
-from carbondock.chemistry.pdb_fetch import (
-    fetch_alphafold_from_ebi,
-    is_uniprot_id,
-    normalize_uniprot_id,
-)
-from carbondock.chemistry.pockets import (
-    PocketInfo,
-    detect_and_rank_pockets,
-    detect_pockets_consensus,
-    merge_consensus_pockets,
-    parse_p2rank_output,
-)
-from carbondock.core.installer import build_install_plan, install_component
-from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -458,7 +367,6 @@ class TestPoseAuditAndIntegrity(unittest.TestCase):
         from rdkit.Chem import AllChem
         from carbondock.analysis.pose_audit import _compute_mmff_strain, audit_pose
         from carbondock.chemistry.ligand_prep import prepare_ligand
-        from carbondock.chemistry.pose_reconstruct import compute_inchikey
         from carbondock.core.paths import ToolRegistry
 
         with tempfile.TemporaryDirectory() as tmp:

@@ -300,7 +300,11 @@ class AD4Engine(DockingEngine):
                     break
                 continue
 
-            def _run_one_ad4(gj: DockingJob) -> DockingOutcome:
+            def _run_one_ad4(
+                gj: DockingJob,
+                _shared_grid_dir: Path = shared_grid_dir,
+                _rec_in_grid: Path = rec_in_grid,
+            ) -> DockingOutcome:
                 if self.cancel_event.is_set():
                     return DockingOutcome(
                         ligand_id=gj.ligand.id,
@@ -317,11 +321,11 @@ class AD4Engine(DockingEngine):
                     lig_copy = gj.output_dir / gj.ligand.prepared_pdbqt.name
                     if gj.ligand.prepared_pdbqt.resolve() != lig_copy.resolve():
                         shutil.copy2(gj.ligand.prepared_pdbqt, lig_copy)
-                    for map_file in shared_grid_dir.glob(f"{rec_in_grid.stem}.*"):
+                    for map_file in _shared_grid_dir.glob(f"{_rec_in_grid.stem}.*"):
                         dest_map = gj.output_dir / map_file.name
                         if not dest_map.exists():
                             shutil.copy2(map_file, dest_map)
-                    for dat_file in shared_grid_dir.glob("*.dat"):
+                    for dat_file in _shared_grid_dir.glob("*.dat"):
                         dest_dat = gj.output_dir / dat_file.name
                         if not dest_dat.exists():
                             shutil.copy2(dat_file, dest_dat)
@@ -329,7 +333,7 @@ class AD4Engine(DockingEngine):
                     lig_types = extract_pdbqt_atom_types(lig_copy)
                     param_file = self.parameter_file or (self.tools.find_ad4zn_dat() if self.is_zn else None)
                     write_dpf(
-                        rec_in_grid,
+                        _rec_in_grid,
                         lig_copy,
                         lig_types,
                         dpf_path,

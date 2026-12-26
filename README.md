@@ -126,9 +126,14 @@ See **[Doc/GUI_GUIDE.md](Doc/GUI_GUIDE.md)** and **[Doc/CLI_GUIDE.md](Doc/CLI_GU
 ---
 
 ## Testing & Building Installers (Maintainers)
-Run the test suite with `pytest`:
+Run linting, static type checks, and the test suite (`pytest` + `pytest-qt`):
 ```bash
-pytest -v
+ruff check src/ tests/
+pyright
+QT_QPA_PLATFORM=offscreen pytest -m unit -q   # fast unit tier
+QT_QPA_PLATFORM=offscreen pytest -v           # full suite + qtbot GUI tests
+# Optional on-demand coverage audit (scientific modules only — not a CI % gate):
+QT_QPA_PLATFORM=offscreen pytest -m unit --cov=carbondock.chemistry --cov=carbondock.analysis --cov=carbondock.core --cov-report=term-missing
 ```
 Build a native full-stack installer with Conda `constructor`:
 ```bash

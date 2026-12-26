@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import ast
-import io
-import logging
 import os
 from pathlib import Path
 import sys
@@ -14,12 +12,6 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication
 from carbondock.core.config import CarbonDockConfig
-from carbondock.core.logging_setup import (
-    configure_terminal_logging,
-    log_project_event,
-    log_shutdown,
-    log_startup_environment,
-)
 from carbondock.gui.icons import _KEEP_COLOR, ThemedIconEngine, themed_icon
 from carbondock.gui.selection_store import SelectionStore
 from carbondock.gui.theme import (
@@ -32,63 +24,20 @@ from carbondock.gui.theme import (
 from carbondock.gui.viewer_3d import build_3dmol_html
 import importlib.util
 import subprocess
-import json
 import tempfile
-import urllib.error
-from carbondock.chemistry import pdb_fetch
-from carbondock.chemistry.pdb_fetch import (
-    extract_pdb_hetnam,
-    fetch_ccd_ligand_name,
-    resolve_cocrystal_name,
-)
-from carbondock.core.autopilot import evaluate_autopilot_plan, format_autopilot_summary
 from carbondock.core.models import (
-    BoxMode,
     LigandItem,
     PoseResult,
     Project,
     Receptor,
 )
-from carbondock.core.project_io import create_project_dirs
-from carbondock.analysis.evidence import build_compound_evidence
-from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
-from carbondock.analysis.prolif_service import (
-    PROLIF_TO_CANONICAL_KIND,
-    build_report_from_prolif_records,
-    reconcile_interactions,
-)
-from carbondock.core.autopilot import (
-    evaluate_autopilot_plan,
-    format_autopilot_summary,
-    is_preset_unlocked,
-)
-from carbondock.core.citations import get_citation
 from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan
 from carbondock.core.models import (
     DockingProgram,
     LigandDescriptors,
-    LigandItem,
     LigandStatus,
-    PoseResult,
-    Project,
-    Receptor,
-)
-from carbondock.core.params import (
-    PARAMETER_REGISTRY,
-    ParameterTracker,
-    validate_parameter_value,
 )
 from carbondock.core.paths import ToolRegistry
-from carbondock.core.project_io import load_project, save_project
-from carbondock.core.repro import generate_methods_paragraph
-import sqlite3
-import threading
-from carbondock.chemistry import filters
-from carbondock.chemistry.structure import StructureInfo
-from carbondock.core.models import DockingBox, LigandItem, Receptor
-from carbondock.core.project_db import init_project_db
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -502,7 +451,6 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
             env.close()
 
     def test_webengine_abi_import_error_falls_back_cleanly(self) -> None:
-        from unittest.mock import patch
         from PySide6.QtWidgets import QApplication
         import carbondock.gui.viewer_3d as v3d
 
@@ -567,3 +515,22 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_qtbot_selection_store_signal_and_activity_log_click(qtbot) -> None:
+    """Exercise SelectionStore signal delivery and ActivityLogBar toggle via pytest-qt."""
+    from PySide6.QtCore import Qt
+    from carbondock.gui.activity_log import ActivityLogBar
+
+    store = SelectionStore()
+    with qtbot.waitSignal(store.ligand_changed, timeout=1000) as blocker:
+        store.set_ligand("LIG_QTBOT")
+    assert blocker.args == ["LIG_QTBOT"]
+
+    bar = ActivityLogBar()
+    qtbot.addWidget(bar)
+    assert not bar.is_expanded
+    qtbot.mouseClick(bar.expand_btn, Qt.MouseButton.LeftButton)
+    assert bar.is_expanded
+    qtbot.mouseClick(bar.expand_btn, Qt.MouseButton.LeftButton)
+    assert not bar.is_expanded

@@ -457,7 +457,7 @@ class ReceptorStepWidget(QWidget):
         self._target_info = None
         while self.chains_container.count():
             item = self.chains_container.takeAt(0)
-            w = item.widget()
+            w = item.widget() if item is not None else None
             if w is not None:
                 w.hide()
                 w.setParent(None)
@@ -640,7 +640,8 @@ class ReceptorStepWidget(QWidget):
             if coords:
                 return coords
         if self._project and self._project.target_box and self._project.target_box.center is not None:
-            return [tuple(self._project.target_box.center)]
+            cx, cy, cz = self._project.target_box.center
+            return [(float(cx), float(cy), float(cz))]
         return []
 
     def _update_health_and_waters(self) -> None:

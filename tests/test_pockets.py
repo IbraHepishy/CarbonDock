@@ -22,28 +22,14 @@ from carbondock.chemistry.pockets import (
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.cli import main as cli_main
 from carbondock.core.models import BoxMode, DockingBox, LigandDescriptors, LigandItem
-import contextlib
-import io
-import json
 import logging
-import os
-import urllib.error
-from carbondock.chemistry.pdb_fetch import (
-    fetch_alphafold_from_ebi,
-    is_uniprot_id,
-    normalize_uniprot_id,
-)
 from carbondock.chemistry.pockets import (
-    PocketInfo,
     detect_and_rank_pockets,
     detect_pockets_consensus,
     merge_consensus_pockets,
     parse_p2rank_output,
 )
-from carbondock.core.citations import get_citation
-from carbondock.core.config import CarbonDockConfig
-from carbondock.core.installer import build_install_plan, install_component
-from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
+from carbondock.core.paths import ToolRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

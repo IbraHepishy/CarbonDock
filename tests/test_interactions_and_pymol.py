@@ -36,78 +36,19 @@ from carbondock.core.models import (
     Project,
     Receptor,
 )
-import importlib.util
 import os
-from carbondock.analysis.evidence import build_compound_evidence
 from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
 from carbondock.analysis.prolif_service import (
     PROLIF_TO_CANONICAL_KIND,
     build_report_from_prolif_records,
     reconcile_interactions,
 )
-from carbondock.core.autopilot import (
-    evaluate_autopilot_plan,
-    format_autopilot_summary,
-    is_preset_unlocked,
-)
 from carbondock.core.citations import get_citation
-from carbondock.core.config import CarbonDockConfig
 from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan
-from carbondock.core.models import (
-    DockingProgram,
-    LigandDescriptors,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Project,
-    Receptor,
-)
-from carbondock.core.params import (
-    PARAMETER_REGISTRY,
-    ParameterTracker,
-    validate_parameter_value,
-)
 from carbondock.core.paths import ToolRegistry
-from carbondock.core.project_io import load_project, save_project
-from carbondock.core.repro import generate_methods_paragraph
 import xml.etree.ElementTree as ET
 from carbondock.analysis.ifp_heatmap import compute_residue_frequencies, export_ifp_heatmap_svg
-from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd, compute_heavy_atom_rmsd
-from carbondock.core.config import VinaConfig
-from carbondock.core.models import (
-    BoxMode,
-    DockingBox,
-    DockingProgram,
-    LigandDescriptors,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Receptor,
-)
-from carbondock.core.project_io import load_project
-from carbondock.core.workflow import run_headless_workflow
-from carbondock.engines.base import DockingJob
-from carbondock.engines.smina_engine import SminaEngine
-import contextlib
-import io
-import logging
 import sys
-import urllib.error
-from carbondock.chemistry.pdb_fetch import (
-    fetch_alphafold_from_ebi,
-    is_uniprot_id,
-    normalize_uniprot_id,
-)
-from carbondock.chemistry.pockets import (
-    PocketInfo,
-    detect_and_rank_pockets,
-    detect_pockets_consensus,
-    merge_consensus_pockets,
-    parse_p2rank_output,
-)
-from carbondock.cli import main as cli_main
-from carbondock.core.installer import build_install_plan, install_component
-from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

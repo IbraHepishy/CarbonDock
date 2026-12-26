@@ -44,6 +44,14 @@ jobs:
         run: |
           mamba install -y -c conda-forge "vina>=1.2.5"
 
+      - name: Run static checks (Ruff & Pyright)
+        if: runner.os == 'Linux'
+        shell: bash -el {0}
+        run: |
+          pip install -q "ruff>=0.6" "pyright>=1.1.380"
+          ruff check src/ tests/
+          pyright
+
       - name: Run test suite
         shell: bash -el {0}
         env:

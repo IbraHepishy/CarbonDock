@@ -1130,7 +1130,9 @@ def apply_theme(target: QApplication | QWidget, theme_name: str | None, *, force
     resolved = normalize_theme(theme_name)
     register_bundled_fonts()
     app = QApplication.instance()
-    active_target = target if isinstance(target, QApplication) else app
+    active_target: QApplication | QWidget | None = (
+        target if isinstance(target, QApplication) else (app if isinstance(app, QApplication) else None)
+    )
     if (
         not force
         and active_target is not None

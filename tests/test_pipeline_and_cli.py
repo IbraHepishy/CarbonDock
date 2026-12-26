@@ -33,73 +33,18 @@ from carbondock.engines.ad4_engine import AD4Engine
 from carbondock.engines.base import DockingOutcome
 from carbondock.engines.smina_engine import SminaEngine
 from carbondock.engines.vina_engine import VinaEngine
-import importlib.util
-import os
-from carbondock.analysis.evidence import build_compound_evidence
-from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
-from carbondock.analysis.prolif_service import (
-    PROLIF_TO_CANONICAL_KIND,
-    build_report_from_prolif_records,
-    reconcile_interactions,
-)
 from carbondock.core.autopilot import (
     evaluate_autopilot_plan,
     format_autopilot_summary,
     is_preset_unlocked,
 )
-from carbondock.core.citations import get_citation
-from carbondock.core.installer import INSTALLABLE_KEYS, build_install_plan
 from carbondock.core.models import (
-    DockingProgram,
     LigandDescriptors,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Project,
-    Receptor,
-)
-from carbondock.core.params import (
-    PARAMETER_REGISTRY,
-    ParameterTracker,
-    validate_parameter_value,
-)
-from carbondock.core.project_io import load_project, save_project
-from carbondock.core.repro import generate_methods_paragraph
-import json
-import xml.etree.ElementTree as ET
-from carbondock.analysis.ifp_heatmap import compute_residue_frequencies, export_ifp_heatmap_svg
-from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd, compute_heavy_atom_rmsd
-from carbondock.chemistry.structure import StructureInfo
-from carbondock.core.config import VinaConfig
-from carbondock.core.models import (
-    BoxMode,
-    DockingBox,
-    DockingProgram,
-    LigandDescriptors,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Receptor,
 )
 from carbondock.core.project_io import load_project
+import json
+from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.workflow import run_headless_workflow
-from carbondock.engines.base import DockingJob
-from unittest.mock import patch
-import urllib.error
-from carbondock.chemistry import pdb_fetch
-from carbondock.chemistry.pdb_fetch import (
-    extract_pdb_hetnam,
-    fetch_ccd_ligand_name,
-    resolve_cocrystal_name,
-)
-from carbondock.core.autopilot import evaluate_autopilot_plan, format_autopilot_summary
-from carbondock.core.models import (
-    BoxMode,
-    LigandItem,
-    PoseResult,
-    Project,
-    Receptor,
-)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

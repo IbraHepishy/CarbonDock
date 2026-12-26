@@ -40,14 +40,16 @@ Use this skill to keep CarbonDock's test suite expressively named by domain, con
    - **Consolidation Hygiene**:
      - Combine related small modules (`<=2` tests) into cohesive domain files instead of scattering one-off test files.
      - Keep modules focused and readable (`~250-900` LOC); verify exact test count before and after any merge so zero tests are silently dropped.
-   - **Eliminate Qt zombie widget leaks**:
-     - Always pair `win.close()` with `win.deleteLater(); app.processEvents()`.
+   - **Eliminate Qt zombie widget leaks & simulate real events**:
+     - For new interactive GUI tests, prefer **`pytest-qt`** (`qtbot.addWidget(...)`, `qtbot.mouseClick(...)`, `qtbot.keyClicks(...)`, `qtbot.waitSignal(...)`) so widgets clean up cleanly and async Qt signals never freeze the event loop.
+     - For `unittest.TestCase` GUI tests, always pair `win.close()` with `win.deleteLater(); app.processEvents()`.
      - Keep the `autouse=True` `_cleanup_qt_top_level_widgets()` fixture in `tests/conftest.py` lazy-import-safe (check `"PySide6.QtWidgets" in sys.modules` *after* `yield` too).
    - **Deduplicate heavy chemistry & `MainWindow` runs**:
      - Use compact synthetic PDBs for plumbing/flag/CLI-chain tests; reserve full `4uwh.pdb` / `hFTase.pdb` runs for dedicated integration tests.
      - Never spin up a full `MainWindow` when a single widget (`ResultsTab`), pipeline helper, or AST regression check tests the invariant faster.
    - **Protect scientific & CI invariants**:
      - Preserve bond-order round-trips, 8-level identity, Pose Audit, `.resolve()` temp paths, `StructureInfo` residue assertions (never raw PDB numeric substrings), deterministic SQLite close, and Windows `.bat` stubs.
+     - Use **`pytest-cov`** on demand only for scientific modules (`pytest -m unit --cov=carbondock.chemistry --cov=carbondock.analysis --cov=carbondock.core --cov-report=term-missing`), never as a global CI `%` gate.
 
 4. **Verify after optimizing or reorganizing**
    - `QT_QPA_PLATFORM=offscreen pytest -m unit -q`

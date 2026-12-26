@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import csv
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,7 +50,7 @@ def _unique_name(candidate: str, seen: set[str]) -> str:
     return unique
 
 
-def _expand_inputs(inputs: list[Path | str]) -> list[Path]:
+def _expand_inputs(inputs: Sequence[Path | str]) -> list[Path]:
     files: list[Path] = []
     for raw in inputs:
         p = Path(raw)
@@ -352,7 +353,7 @@ def validate_ligand_file(
 
 
 def ingest_ligands(
-    inputs: list[Path | str],
+    inputs: Sequence[Path | str],
     output_dir: Path | str,
     smiles_col: str = "smiles",
     name_col: str = "name",

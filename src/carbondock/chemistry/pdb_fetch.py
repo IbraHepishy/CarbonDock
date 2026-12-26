@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+from typing import Any
 import urllib.error
 import urllib.request
 
@@ -313,7 +314,8 @@ def _pick_ccd_display_name(payload: dict) -> str:
             name = str(entry.get("name") or "").strip()
             if name:
                 synonyms.append(name)
-    chem_comp = payload.get("chem_comp") if isinstance(payload.get("chem_comp"), dict) else {}
+    _raw_cc = payload.get("chem_comp")
+    chem_comp: dict[str, Any] = _raw_cc if isinstance(_raw_cc, dict) else {}
     raw_pdbx_syn = chem_comp.get("pdbx_synonyms")
     if isinstance(raw_pdbx_syn, str) and raw_pdbx_syn.strip():
         for tok in re.split(r"[;,]", raw_pdbx_syn):

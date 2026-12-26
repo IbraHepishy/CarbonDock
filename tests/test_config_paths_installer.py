@@ -9,75 +9,13 @@ from carbondock.core.config import CarbonDockConfig, get_default_config_path
 from carbondock.core.paths import ToolRegistry, check_python_dependencies
 import importlib.util
 import sys
-import types
 from unittest.mock import patch
 from carbondock.cli import main as cli_main
-from carbondock.core.config import CarbonDockConfig
-from carbondock.core.models import DockingBox, LigandDescriptors, LigandItem, Receptor
-from carbondock.core.paths import ToolRegistry
-from carbondock.engines.base import DockingJob
-from carbondock.engines.vina_engine import VinaEngine
 import contextlib
 import io
-import json
-import logging
-import os
-import urllib.error
-from carbondock.chemistry.pdb_fetch import (
-    fetch_alphafold_from_ebi,
-    is_uniprot_id,
-    normalize_uniprot_id,
-)
-from carbondock.chemistry.pockets import (
-    PocketInfo,
-    detect_and_rank_pockets,
-    detect_pockets_consensus,
-    merge_consensus_pockets,
-    parse_p2rank_output,
-)
-from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.citations import get_citation
 from carbondock.core.installer import build_install_plan, install_component
-from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
-import zipfile
-from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
-from carbondock.analysis.pose_audit import (
-    AUDIT_DISCLAIMER,
-    audit_pose,
-    audit_project_poses,
-    compute_contact_recovery,
-    format_audit_tooltip,
-)
-from carbondock.analysis.rmsd import compute_heavy_atom_rmsd
-from carbondock.chemistry.receptor_prep import (
-    inspect_missing_receptor_features,
-    repair_receptor_with_pdbfixer,
-)
-from carbondock.core.cache import DockingCache, compute_docking_cache_key, sha256_file
-from carbondock.core.models import (
-    BoxMode,
-    DockingBox,
-    DockingProgram,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Project,
-    Receptor,
-)
-from carbondock.core.project_db import (
-    load_project_db,
-    query_compound_lineage,
-    record_provenance,
-    save_project_db,
-)
-from carbondock.core.project_io import create_project_dirs, load_project, save_project
-from carbondock.core.repro import (
-    export_reproducibility_bundle,
-    format_citations_bibtex,
-    generate_methods_paragraph,
-    verify_reproducibility_bundle,
-)
-from carbondock.engines.ad4_engine import AD4Engine
+from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

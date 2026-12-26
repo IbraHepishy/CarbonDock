@@ -171,6 +171,7 @@ class VinaEngine(DockingEngine):
                 )
 
             assert job.box.center is not None and job.box.size is not None
+            assert job.receptor.prepared_pdbqt is not None
             cx, cy, cz = job.box.center
             sx, sy, sz = job.box.size
             map_key = (

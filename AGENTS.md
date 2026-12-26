@@ -29,7 +29,7 @@ src/carbondock/
               selection_store, theme, workers, icons
   data/       3Dmol-min.js (BSD-3-Clause), AD4Zn.dat, fonts/ (IBM Plex), icons & SVG assets
   cli.py      Headless CLI entry point (carbondock-cli)
-tests/        16 domain pytest modules (150 passing tests; offscreen Qt compatible)
+tests/        16 domain pytest modules (150+ passing tests; offscreen Qt + pytest-qt)
 benchmarks/   run_redock_benchmark.py (separate from unit tests)
 Doc/          User guides (GUI_GUIDE.md, CLI_GUIDE.md), tutorials, LICENCES/
 docs/         DESIGN.md, ADRs (docs/adr/), and Antigravity setup (docs/antigravity-setup.md)
@@ -38,7 +38,10 @@ docs/         DESIGN.md, ADRs (docs/adr/), and Antigravity setup (docs/antigravi
 ## Canonical Commands (`carbondock` Conda Env)
 
 ```bash
-QT_QPA_PLATFORM=offscreen pytest -v          # Full test suite (offscreen Qt)
+QT_QPA_PLATFORM=offscreen pytest -v          # Full test suite (offscreen Qt + pytest-qt)
+QT_QPA_PLATFORM=offscreen pytest -m unit -q  # Fast headless unit tier (<6s)
+ruff check src/ tests/                       # Fast lint & bug check (E4,E7,E9,F,B023)
+pyright                                      # Static type check (src/carbondock, basic mode)
 carbondock                                   # Launch GUI (or: python -m carbondock)
 carbondock-cli --help                        # Headless CLI checks
 carbondock-cli run <workflow.json>           # Run headless workflow

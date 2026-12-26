@@ -20,41 +20,9 @@ from carbondock.chemistry.structure import (
 )
 from carbondock.core.models import LigandDescriptors, LigandStatus, Project
 from carbondock.core.paths import ToolRegistry
-import contextlib
-import importlib.util
-import io
-import json
-import logging
-import os
-import sys
 from unittest.mock import patch
-import urllib.error
-from carbondock.chemistry.pdb_fetch import (
-    fetch_alphafold_from_ebi,
-    is_uniprot_id,
-    normalize_uniprot_id,
-)
-from carbondock.chemistry.pockets import (
-    PocketInfo,
-    detect_and_rank_pockets,
-    detect_pockets_consensus,
-    merge_consensus_pockets,
-    parse_p2rank_output,
-)
-from carbondock.chemistry.structure import StructureInfo
-from carbondock.cli import main as cli_main
-from carbondock.core.citations import get_citation
-from carbondock.core.config import CarbonDockConfig
-from carbondock.core.installer import build_install_plan, install_component
-from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
-import ast
-import sqlite3
-import threading
 from carbondock.chemistry import filters
-from carbondock.core.models import DockingBox, LigandItem, Receptor
-from carbondock.core.project_db import init_project_db
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob
+from carbondock.core.models import LigandItem, Receptor
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -488,7 +456,7 @@ SMALL
 
     def test_ligand_prep_records_meeko_and_fallback_backend(self) -> None:
         from carbondock.chemistry.ligand_prep import prepare_ligand
-        from carbondock.core.models import LigandItem, LigandStatus, Project
+        from carbondock.core.models import LigandStatus, Project
         from carbondock.core.runner import TaskResult
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -534,7 +502,7 @@ SMALL
     def test_dimorphite_protonation_and_receptor_logs(self) -> None:
         from carbondock.chemistry.ligand_prep import prepare_ligand
         from carbondock.chemistry.receptor_prep import prepare_receptor
-        from carbondock.core.models import LigandItem, LigandStatus, Project, Receptor
+        from carbondock.core.models import LigandStatus, Project
         from carbondock.core.runner import TaskResult
 
         with tempfile.TemporaryDirectory() as tmp:

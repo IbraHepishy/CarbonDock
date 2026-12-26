@@ -9,21 +9,9 @@ import tempfile
 import threading
 import unittest
 from carbondock.core.runner import BatchExecutor, TaskRunner, TaskSpec
-import json
 from unittest.mock import patch
-import urllib.error
-from carbondock.chemistry import pdb_fetch
-from carbondock.chemistry.pdb_fetch import (
-    extract_pdb_hetnam,
-    fetch_ccd_ligand_name,
-    resolve_cocrystal_name,
-)
-from carbondock.core.autopilot import evaluate_autopilot_plan, format_autopilot_summary
-from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import (
-    BoxMode,
     LigandItem,
-    PoseResult,
     Project,
     Receptor,
 )

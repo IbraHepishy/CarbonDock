@@ -189,8 +189,10 @@ def _series_summary_rows(project: Project, reports: list[PLIPReport]) -> list[di
         best_ref_rmsd = min(rmsds) if rmsds else None
 
         audit = best.audit if (best is not None and isinstance(best.audit, dict)) else {}
-        strain_info = audit.get("conformational_strain") if isinstance(audit.get("conformational_strain"), dict) else {}
-        bme_info = audit.get("binding_mode_evidence") if isinstance(audit.get("binding_mode_evidence"), dict) else {}
+        _raw_strain = audit.get("conformational_strain")
+        strain_info: dict[str, Any] = _raw_strain if isinstance(_raw_strain, dict) else {}
+        _raw_bme = audit.get("binding_mode_evidence")
+        bme_info: dict[str, Any] = _raw_bme if isinstance(_raw_bme, dict) else {}
 
         offtarget_delta = (
             compute_score_gap(best.affinity_kcal, best_off.affinity_kcal)

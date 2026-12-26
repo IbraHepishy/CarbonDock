@@ -135,7 +135,7 @@ class ThemedIconEngine(QIconEngine):
 
     def _resolve_color(self, mode: QIcon.Mode, state: QIcon.State) -> QColor:
         app = QApplication.instance()
-        pal = app.palette() if app is not None else QPalette()
+        pal = app.palette() if isinstance(app, QApplication) else QPalette()
         if mode == QIcon.Mode.Selected or state == QIcon.State.On:
             color = QColor(pal.color(QPalette.ColorRole.HighlightedText))
         elif self._color_role is not None:

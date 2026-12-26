@@ -2,20 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-import urllib.error
-from carbondock.chemistry import pdb_fetch
-from carbondock.chemistry.pdb_fetch import (
-    extract_pdb_hetnam,
-    fetch_ccd_ligand_name,
-    resolve_cocrystal_name,
-)
-from carbondock.core.autopilot import evaluate_autopilot_plan, format_autopilot_summary
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import (
     BoxMode,
@@ -364,3 +355,24 @@ class TestGuiDualModeAutopilot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_qtbot_start_lobby_mode_toggle_and_project_input(qtbot, tmp_path) -> None:
+    """Simulate real clicks and typing in StartLobbyWidget via pytest-qt."""
+    from PySide6.QtCore import Qt
+    from carbondock.gui.start_lobby import StartLobbyWidget
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "basic"
+    cfg.ui.default_project_dir = str(tmp_path)
+    lobby = StartLobbyWidget(cfg)
+    qtbot.addWidget(lobby)
+    lobby.show()
+
+    with qtbot.waitSignal(lobby.mode_preference_changed, timeout=1000) as blocker:
+        qtbot.mouseClick(lobby.advanced_card, Qt.MouseButton.LeftButton)
+    assert blocker.args == ["advanced"]
+
+    lobby.project_name_edit.clear()
+    qtbot.keyClicks(lobby.project_name_edit, "egfr_qtbot")
+    assert lobby.project_name_edit.text() == "egfr_qtbot"

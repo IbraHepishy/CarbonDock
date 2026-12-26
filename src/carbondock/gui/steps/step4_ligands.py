@@ -11,12 +11,9 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -33,7 +30,6 @@ from PySide6.QtWidgets import (
 )
 
 from carbondock.chemistry.filters import (
-    FilterCriteria,
     annotate_tanimoto_vs_reference,
     compute_descriptors,
     evaluate_filter,

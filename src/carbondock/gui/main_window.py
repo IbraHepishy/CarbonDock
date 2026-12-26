@@ -47,7 +47,7 @@ from carbondock.chemistry.pdb_fetch import (
 )
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.autopilot import evaluate_autopilot_plan
-from carbondock.core.config import CarbonDockConfig
+from carbondock.core.config import CarbonDockConfig, VinaConfig
 from carbondock.core.installer import build_install_plan
 from carbondock.core.logging_setup import log_project_event
 from carbondock.core.models import (
@@ -55,6 +55,7 @@ from carbondock.core.models import (
     DockingBox,
     DockingMode,
     DockingProgram,
+    LigandItem,
     LigandStatus,
     PoseResult,
     Project,
@@ -533,7 +534,8 @@ class MainWindow(QMainWindow):
         self._apply_ui_theme(next_theme)
 
     def _apply_ui_theme(self, theme_name: str) -> None:
-        resolved = apply_theme(QApplication.instance() or self, theme_name)
+        app = QApplication.instance()
+        resolved = apply_theme(app if isinstance(app, QApplication) else self, theme_name)
         self.top_header.apply_theme(resolved)
         self.start_lobby.apply_theme(resolved)
         self.basic_autopilot.apply_theme(resolved)
@@ -880,11 +882,10 @@ class MainWindow(QMainWindow):
         engine_impls: list[tuple[DockingProgram, Any]] = []
         for eng in engines:
             eng_impl = self._build_engine_for(eng, proj)
-            if hasattr(eng_impl, "config"):
-                if hasattr(eng_impl.config, "exhaustiveness"):
-                    eng_impl.config.exhaustiveness = exhaust
-                if hasattr(eng_impl.config, "num_poses"):
-                    eng_impl.config.num_poses = num_poses
+            eng_cfg = getattr(eng_impl, "config", None)
+            if isinstance(eng_cfg, VinaConfig):
+                eng_cfg.exhaustiveness = exhaust
+                eng_cfg.num_poses = num_poses
             engine_impls.append((eng, eng_impl))
 
         # Respect any user-selected co-crystal box already set on the project.
@@ -1321,7 +1322,6 @@ class MainWindow(QMainWindow):
             return
 
         self._cancel_event.clear()
-        is_consensus = len(engines) >= 2
         eng_summary = ", ".join(e.value for e in engines)
         self.step7_run.set_running(True, f"Running {eng_summary} on {len(candidates)} ligand(s)...")
         self.stepper_rail.set_step_status(6, "running", "Docking...")
@@ -1500,7 +1500,7 @@ class MainWindow(QMainWindow):
         if not self._ensure_tools(["pymol"]):
             return
         rec_pdb = proj.target.prepared_pdb or proj.target.source_path
-        pose_paths = [p.pdb_path for p in poses if p.pdb_path and Path(p.pdb_path).is_file()]
+        pose_paths: list[Path | str] = [p.pdb_path for p in poses if p.pdb_path and Path(p.pdb_path).is_file()]
         if not pose_paths:
             QMessageBox.warning(self, "No Poses", "No pose PDB files found to open in PyMOL.")
             return
@@ -1516,7 +1516,7 @@ class MainWindow(QMainWindow):
             return
         if not self._ensure_tools(["pymol"]):
             return
-        engine_pose_paths: dict[str, Path] = {}
+        engine_pose_paths: dict[str, Path | str] = {}
         for eng_name in ligand.engine_poses:
             best = ligand.best_pose_for_engine(eng_name)
             if best is not None and best.pdb_path and Path(best.pdb_path).is_file():

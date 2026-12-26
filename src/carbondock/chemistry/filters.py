@@ -8,11 +8,11 @@ import os
 from pathlib import Path
 import subprocess
 
-logger = logging.getLogger(__name__)
-
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.models import LigandDescriptors
 from carbondock.core.paths import ToolRegistry
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass

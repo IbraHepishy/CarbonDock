@@ -38,7 +38,7 @@ from carbondock.core.models import (
 )
 from carbondock.core.paths import ToolRegistry
 from carbondock.core.project_io import save_project
-from carbondock.core.runner import TaskRunner
+from carbondock.core.runner import OutputCallback, TaskRunner
 from carbondock.engines.ad4_engine import AD4Engine
 from carbondock.engines.base import DockingJob, DockingOutcome
 from carbondock.engines.gnina_engine import GninaEngine
@@ -68,7 +68,7 @@ class PipelineCallbacks:
     on_log: Callable[[str, str], None] | None = None
     on_progress: Callable[[int, int, str], None] | None = None
     on_stage: Callable[[int, str, str], None] | None = None
-    on_process_output: Callable[[str], None] | None = None
+    on_process_output: OutputCallback | None = None
     on_runner_created: Callable[[TaskRunner], None] | None = None
     on_runner_finished: Callable[[TaskRunner], None] | None = None
 
@@ -113,7 +113,7 @@ def build_docking_engine(
     para_file: Path | None = None,
     tools: ToolRegistry | None = None,
     cancel_event: threading.Event | None = None,
-    on_output: Callable[[str], None] | None = None,
+    on_output: OutputCallback | None = None,
     vina_override: VinaConfig | None = None,
     smina_override: SminaConfig | None = None,
     gnina_override: GninaConfig | None = None,
@@ -422,7 +422,7 @@ def resolve_project_box(
             mode=BoxMode.HETERO,
             selection=chosen_het_sel,
             center=(cx, cy, cz),
-            size=(eff_default_size,) * 3,
+            size=(eff_default_size, eff_default_size, eff_default_size),
         )
         label = chosen_het_sel
     else:
@@ -447,7 +447,7 @@ def resolve_project_box(
             )
             label = top_p.pocket_id
         else:
-            auto_base = DockingBox(mode=BoxMode.AUTOMATIC, size=(eff_default_size,) * 3)
+            auto_base = DockingBox(mode=BoxMode.AUTOMATIC, size=(eff_default_size, eff_default_size, eff_default_size))
             box_map = compute_series_box(
                 info,
                 auto_base,
@@ -461,7 +461,7 @@ def resolve_project_box(
                 DockingBox(
                     mode=BoxMode.AUTOMATIC,
                     center=info.geometric_center(),
-                    size=(eff_default_size,) * 3,
+                    size=(eff_default_size, eff_default_size, eff_default_size),
                 ),
             )
             label = box.selection or "Auto-Pocket"
@@ -918,11 +918,9 @@ def run_autopilot_pipeline(
                 cancel_event=ev,
                 on_output=cb.on_process_output,
             )
-            if hasattr(impl, "config"):
-                if hasattr(impl.config, "exhaustiveness"):
-                    impl.config.exhaustiveness = int(exhaustiveness)
-                if hasattr(impl.config, "num_poses"):
-                    impl.config.num_poses = int(num_poses)
+            if isinstance(impl.config, VinaConfig):
+                impl.config.exhaustiveness = int(exhaustiveness)
+                impl.config.num_poses = int(num_poses)
             eff_impls.append((eng, impl))
     else:
         eff_impls = list(engine_impls)

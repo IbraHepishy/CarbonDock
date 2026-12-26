@@ -12,74 +12,27 @@ from carbondock.engines.base import DockingJob
 from carbondock.engines.result_parser import parse_ad4_dlg, parse_vina_pdbqt, parse_vina_score_log
 from carbondock.engines.vina_engine import VinaEngine
 from carbondock.engines.zinc_pseudo import add_zinc_pseudoatoms
-import json
-import xml.etree.ElementTree as ET
-from carbondock.analysis.ifp_heatmap import compute_residue_frequencies, export_ifp_heatmap_svg
-from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
-from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd, compute_heavy_atom_rmsd
-from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.models import (
-    BoxMode,
-    DockingBox,
     DockingProgram,
-    LigandDescriptors,
-    LigandItem,
     LigandStatus,
     PoseResult,
-    Receptor,
 )
 from carbondock.core.paths import ToolRegistry
-from carbondock.core.project_io import load_project
-from carbondock.core.workflow import run_headless_workflow
 from carbondock.engines.smina_engine import SminaEngine
 import importlib.util
 import sys
 import types
 from unittest.mock import patch
 from carbondock.cli import main as cli_main
-from carbondock.core.config import CarbonDockConfig
-from carbondock.core.models import DockingBox, LigandDescriptors, LigandItem, Receptor
-import ast
-import sqlite3
 import threading
-from carbondock.chemistry import filters
-from carbondock.core.models import DockingBox, LigandItem, Receptor
-from carbondock.core.project_db import init_project_db
 from carbondock.engines.ad4_engine import AD4Engine
 import contextlib
 import io
-import os
 import zipfile
-from carbondock.analysis.pose_audit import (
-    AUDIT_DISCLAIMER,
-    audit_pose,
-    audit_project_poses,
-    compute_contact_recovery,
-    format_audit_tooltip,
-)
-from carbondock.analysis.rmsd import compute_heavy_atom_rmsd
-from carbondock.chemistry.receptor_prep import (
-    inspect_missing_receptor_features,
-    repair_receptor_with_pdbfixer,
-)
-from carbondock.core.cache import DockingCache, compute_docking_cache_key, sha256_file
 from carbondock.core.models import (
-    BoxMode,
-    DockingBox,
-    DockingProgram,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
     Project,
-    Receptor,
 )
-from carbondock.core.project_db import (
-    load_project_db,
-    query_compound_lineage,
-    record_provenance,
-    save_project_db,
-)
-from carbondock.core.project_io import create_project_dirs, load_project, save_project
+from carbondock.core.project_io import create_project_dirs, save_project
 from carbondock.core.repro import (
     export_reproducibility_bundle,
     format_citations_bibtex,

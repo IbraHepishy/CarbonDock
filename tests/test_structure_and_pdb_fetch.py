@@ -10,31 +10,12 @@ from unittest.mock import patch
 import urllib.error
 from carbondock.chemistry.pdb_fetch import fetch_pdb_from_rcsb, is_pdb_code, normalize_pdb_code
 from carbondock.core.workflow import _resolve_receptor_source
-import contextlib
-import importlib.util
-import io
 import json
-import logging
-import os
-import sys
 from carbondock.chemistry.pdb_fetch import (
     fetch_alphafold_from_ebi,
     is_uniprot_id,
     normalize_uniprot_id,
 )
-from carbondock.chemistry.pockets import (
-    PocketInfo,
-    detect_and_rank_pockets,
-    detect_pockets_consensus,
-    merge_consensus_pockets,
-    parse_p2rank_output,
-)
-from carbondock.chemistry.structure import StructureInfo
-from carbondock.cli import main as cli_main
-from carbondock.core.citations import get_citation
-from carbondock.core.config import CarbonDockConfig
-from carbondock.core.installer import build_install_plan, install_component
-from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
 from carbondock.chemistry import pdb_fetch
 from carbondock.chemistry.pdb_fetch import (
     extract_pdb_hetnam,
@@ -44,21 +25,9 @@ from carbondock.chemistry.pdb_fetch import (
 from carbondock.core.autopilot import evaluate_autopilot_plan, format_autopilot_summary
 from carbondock.core.models import (
     BoxMode,
-    LigandItem,
-    PoseResult,
     Project,
     Receptor,
 )
-from carbondock.core.project_io import create_project_dirs
-import ast
-import sqlite3
-import threading
-from carbondock.chemistry import filters
-from carbondock.core.models import DockingBox, LigandItem, Receptor
-from carbondock.core.paths import ToolRegistry
-from carbondock.core.project_db import init_project_db
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

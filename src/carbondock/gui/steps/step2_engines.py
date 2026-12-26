@@ -28,9 +28,8 @@ from PySide6.QtWidgets import (
 from carbondock.core.config import AD4Config, CarbonDockConfig, GninaConfig, SminaConfig, VinaConfig
 from carbondock.core.models import DockingProgram, Project
 from carbondock.core.paths import ToolRegistry, has_python_vina
-from carbondock.gui.icons import svg_icon
 from carbondock.gui.step_settings import CollapsibleSettingsPanel
-from carbondock.gui.theme import get_palette, normalize_theme, repolish
+from carbondock.gui.theme import normalize_theme, repolish
 
 
 _ENGINE_META: tuple[tuple[DockingProgram, str, str, str], ...] = (

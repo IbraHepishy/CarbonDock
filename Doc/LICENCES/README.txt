@@ -27,3 +27,10 @@ Optional External Engines & Planned Plugins (Not Bundled in Base Installer)
 - spyrmsd (MIT) — permissive, GPLv3-compatible (optional plugin)
 - P2Rank (MIT) — optional external plugin via ToolRegistry (requires user-provided Java)
 - admet-ai (MIT) — optional isolated plugin environment; NOTE: DrugBank reference statistics distributed separately by ADMET-AI are NOT bundled with CarbonDock default builds due to separate licensing terms.
+
+Development & QA Tools (Not Bundled in Installers)
+- pytest (MIT) — automated test runner
+- pytest-qt (MIT) — Qt event-loop and widget interaction testing plugin
+- pytest-cov (MIT) — on-demand coverage reporting for scientific modules
+- Ruff (MIT) — linter and formatter
+- Pyright (MIT) — static type checker

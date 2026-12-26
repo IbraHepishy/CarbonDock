@@ -172,9 +172,9 @@ def save_project_db(project: Project, db_path: Path | str | None = None) -> Path
                 ),
             )
 
-            def _insert_pose(pose: Any, engine_label: str, is_off: int) -> None:
+            def _insert_pose(pose: Any, engine_label: str, is_off: int, lig_id: str) -> None:
                 eng_key = engine_label or pose.engine or ""
-                uid = f"{lig.id}:{eng_key or 'default'}:{'off' if is_off else 'tgt'}:{pose.pose_id}"
+                uid = f"{lig_id}:{eng_key or 'default'}:{'off' if is_off else 'tgt'}:{pose.pose_id}"
                 audit_dict = pose.audit if isinstance(pose.audit, dict) else {}
                 conn.execute(
                     """
@@ -186,7 +186,7 @@ def save_project_db(project: Project, db_path: Path | str | None = None) -> Path
                     """,
                     (
                         uid,
-                        lig.id,
+                        lig_id,
                         eng_key,
                         int(pose.pose_id),
                         is_off,
@@ -201,15 +201,15 @@ def save_project_db(project: Project, db_path: Path | str | None = None) -> Path
                 )
 
             for p in lig.target_poses:
-                _insert_pose(p, p.engine, 0)
+                _insert_pose(p, p.engine, 0, lig.id)
             for p in lig.offtarget_poses:
-                _insert_pose(p, p.engine, 1)
+                _insert_pose(p, p.engine, 1, lig.id)
             for ek, plist in lig.engine_poses.items():
                 for p in plist:
-                    _insert_pose(p, ek, 0)
+                    _insert_pose(p, ek, 0, lig.id)
             for ek, plist in lig.offtarget_engine_poses.items():
                 for p in plist:
-                    _insert_pose(p, ek, 1)
+                    _insert_pose(p, ek, 1, lig.id)
 
         conn.execute(
             "INSERT INTO provenance (timestamp, event, detail_json) VALUES (?, ?, ?)",

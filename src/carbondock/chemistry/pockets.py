@@ -35,6 +35,32 @@ from carbondock.chemistry.pocket_backends import (
 from carbondock.core.models import LigandItem, LigandStatus
 from carbondock.core.paths import ToolRegistry
 
+__all__ = [
+    "PocketInfo",
+    "_PYKVFINDER_SUBPROCESS_SCRIPT",
+    "_PyKVFinderDictNoiseFilter",
+    "_coords_stats",
+    "_format_residue_label",
+    "_is_mocked_pykvfinder",
+    "_iter_cavity_voxel_indices",
+    "_optimal_box_edge",
+    "_run_pykvfinder_in_subprocess",
+    "_unit_vec",
+    "_write_heavy_atom_pdb_for_pykvfinder",
+    "detect_and_rank_pockets",
+    "detect_pockets_builtin",
+    "detect_pockets_consensus",
+    "detect_pockets_fpocket",
+    "detect_pockets_p2rank",
+    "detect_pockets_pykvfinder",
+    "estimate_ligand_volume",
+    "has_pykvfinder",
+    "merge_consensus_pockets",
+    "parse_fpocket_output",
+    "parse_p2rank_output",
+    "score_pocket_for_ligand",
+]
+
 
 def estimate_ligand_volume(heavy_atoms: int = 0, radius_of_gyration: float = 0.0) -> float:
     """Estimate ligand molecular volume in A^3 from heavy-atom count or radius of gyration."""

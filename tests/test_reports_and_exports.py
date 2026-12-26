@@ -27,55 +27,8 @@ from carbondock.core.models import (
     Receptor,
 )
 from carbondock.core.project_io import save_project
-import contextlib
-import importlib.util
-import io
-import json
-import os
-import sys
-from unittest.mock import patch
 import zipfile
 from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
-from carbondock.analysis.pose_audit import (
-    AUDIT_DISCLAIMER,
-    audit_pose,
-    audit_project_poses,
-    compute_contact_recovery,
-    format_audit_tooltip,
-)
-from carbondock.analysis.rmsd import compute_heavy_atom_rmsd
-from carbondock.chemistry.receptor_prep import (
-    inspect_missing_receptor_features,
-    repair_receptor_with_pdbfixer,
-)
-from carbondock.core.cache import DockingCache, compute_docking_cache_key, sha256_file
-from carbondock.core.config import CarbonDockConfig
-from carbondock.core.models import (
-    BoxMode,
-    DockingBox,
-    DockingProgram,
-    LigandItem,
-    LigandStatus,
-    PoseResult,
-    Project,
-    Receptor,
-)
-from carbondock.core.paths import ToolRegistry
-from carbondock.core.project_db import (
-    load_project_db,
-    query_compound_lineage,
-    record_provenance,
-    save_project_db,
-)
-from carbondock.core.project_io import create_project_dirs, load_project, save_project
-from carbondock.core.repro import (
-    export_reproducibility_bundle,
-    format_citations_bibtex,
-    generate_methods_paragraph,
-    verify_reproducibility_bundle,
-)
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -208,7 +161,6 @@ class TestReportsAndExports(unittest.TestCase):
     def test_export_series_xlsx_four_clean_sheets(self) -> None:
         import xml.etree.ElementTree as ET
         from carbondock.analysis.plip_export import export_series_csv, export_series_xlsx
-        from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
         from carbondock.analysis.plip_service import _has_xlsxwriter
         from carbondock.core.models import LigandDescriptors
 

@@ -2,56 +2,21 @@
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import os
 from pathlib import Path
-import subprocess
-import sys
 import unittest
-import contextlib
-import io
-import json
-import logging
 import tempfile
 from unittest.mock import patch
-import urllib.error
-from carbondock.chemistry.pdb_fetch import (
-    fetch_alphafold_from_ebi,
-    is_uniprot_id,
-    normalize_uniprot_id,
-)
-from carbondock.chemistry.pockets import (
-    PocketInfo,
-    detect_and_rank_pockets,
-    detect_pockets_consensus,
-    merge_consensus_pockets,
-    parse_p2rank_output,
-)
 from carbondock.chemistry.structure import StructureInfo
-from carbondock.cli import main as cli_main
-from carbondock.core.citations import get_citation
 from carbondock.core.config import CarbonDockConfig
-from carbondock.core.installer import build_install_plan, install_component
-from carbondock.core.paths import KNOWN_TOOLS, _PYTHON_DEPS, ToolRegistry
-import zipfile
-from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
-from carbondock.analysis.pose_audit import (
-    AUDIT_DISCLAIMER,
-    audit_pose,
-    audit_project_poses,
-    compute_contact_recovery,
-    format_audit_tooltip,
-)
-from carbondock.analysis.rmsd import compute_heavy_atom_rmsd
+from carbondock.core.installer import build_install_plan
+from carbondock.core.paths import ToolRegistry
 from carbondock.chemistry.receptor_prep import (
     inspect_missing_receptor_features,
-    repair_receptor_with_pdbfixer,
 )
-from carbondock.core.cache import DockingCache, compute_docking_cache_key, sha256_file
 from carbondock.core.models import (
     BoxMode,
-    DockingBox,
     DockingProgram,
     LigandItem,
     LigandStatus,
@@ -59,22 +24,7 @@ from carbondock.core.models import (
     Project,
     Receptor,
 )
-from carbondock.core.paths import ToolRegistry
-from carbondock.core.project_db import (
-    load_project_db,
-    query_compound_lineage,
-    record_provenance,
-    save_project_db,
-)
 from carbondock.core.project_io import create_project_dirs, load_project, save_project
-from carbondock.core.repro import (
-    export_reproducibility_bundle,
-    format_citations_bibtex,
-    generate_methods_paragraph,
-    verify_reproducibility_bundle,
-)
-from carbondock.engines.ad4_engine import AD4Engine
-from carbondock.engines.base import DockingJob
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -312,16 +262,13 @@ class TestGuiWorkbench(unittest.TestCase):
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
-        from carbondock.chemistry.structure import StructureInfo
         from carbondock.core.models import (
-            BoxMode,
             DockingProgram,
             LigandItem,
             LigandStatus,
             PoseResult,
             Project,
         )
-        from carbondock.core.project_io import create_project_dirs, load_project, save_project
         from carbondock.gui.main_window import MainWindow
 
         app = QApplication.instance() or QApplication([])
@@ -553,7 +500,6 @@ class TestGuiWorkbench(unittest.TestCase):
     def test_ad4_missing_autogrid_settings_sidebar_and_env_tabs(self) -> None:
         import threading
         from PySide6.QtWidgets import QApplication
-        from carbondock.core.models import DockingProgram
         from carbondock.gui.main_window import _EnvironmentTab, _InstallProgressDialog
         from carbondock.gui.settings_panel import SettingsTab
         from carbondock.gui.steps.step2_engines import EnginesStepWidget
@@ -773,7 +719,6 @@ class TestGuiWorkbench(unittest.TestCase):
             dlg_prog.close()
 
     def test_pocket_proximity_receptor_health_and_step3_gui(self) -> None:
-        from carbondock.chemistry.receptor_prep import inspect_missing_receptor_features
         from carbondock.chemistry.structure import StructureInfo
 
         def _atom_line(rec: str, serial: int, name: str, res: str, ch: str, seq: int, x: float, y: float, z: float, elem: str) -> str:

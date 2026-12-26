@@ -117,10 +117,10 @@ class EvidenceProfileWidget(QWidget):
         self.reasons_lbl.hide()
         root.addWidget(self.reasons_lbl)
 
-        self.scroll = QScrollArea(self)
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.cards_host = QWidget(self.scroll)
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.cards_host = QWidget(self.scroll_area)
         self.cards_layout = QVBoxLayout(self.cards_host)
         self.cards_layout.setContentsMargins(0, 0, 4, 0)
         self.cards_layout.setSpacing(6)
@@ -133,8 +133,8 @@ class EvidenceProfileWidget(QWidget):
         self.empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.cards_layout.addWidget(self.empty_lbl)
         self.cards_layout.addStretch(1)
-        self.scroll.setWidget(self.cards_host)
-        root.addWidget(self.scroll, 1)
+        self.scroll_area.setWidget(self.cards_host)
+        root.addWidget(self.scroll_area, 1)
 
         self.disclaimer_lbl = QLabel(EVIDENCE_DISCLAIMER, self)
         self.disclaimer_lbl.setWordWrap(True)
@@ -146,7 +146,7 @@ class EvidenceProfileWidget(QWidget):
         self._cards.clear()
         while self.cards_layout.count():
             item = self.cards_layout.takeAt(0)
-            w = item.widget()
+            w = item.widget() if item is not None else None
             if w is not None and w is not self.empty_lbl:
                 w.hide()
                 w.setParent(None)

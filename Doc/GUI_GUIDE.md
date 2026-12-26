@@ -1,6 +1,6 @@
 # CarbonDock GUI User Guide
 
-A practical, step-by-step manual for running trustworthy single-engine and multi-engine consensus docking studies with the **CarbonDock** desktop application (`v1.1.0`).
+A practical, step-by-step manual for running trustworthy single-engine and multi-engine consensus docking studies with the **CarbonDock** desktop application (`v1.2.0`).
 
 ---
 

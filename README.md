@@ -1,6 +1,6 @@
 # CarbonDock
 
-**CarbonDock (`v1.1.0` / `v2.0` dev)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** local-first Medicinal Chemistry Docking & Analysis Workbench supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring a **Start Lobby + Dual UI** (**Basic Autopilot** 3-screen workflow & **Advanced** 8-step Workbench) over one declarative `PARAMETER_REGISTRY`, **offline bundled `3Dmol.js` v3.0.0 viewer**, **co-crystal default pocket with RCSB CCD chemical name lookup**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **6-Dimension Compound Evidence Profile**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP / optional ProLIF profiling with 4-sheet `.xlsx` & offline HTML reports**, and **verifiable `.carbondock.zip` reproducibility bundles**.
+**CarbonDock (`v1.2.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ & **PySide6** local-first Medicinal Chemistry Docking & Analysis Workbench supporting **AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, and **GNINA** — featuring a **Start Lobby + Dual UI** (**Basic Autopilot** 3-screen workflow & **Advanced** 8-step Workbench) over one declarative `PARAMETER_REGISTRY`, **offline bundled `3Dmol.js` v3.0.0 viewer**, **co-crystal default pocket with RCSB CCD chemical name lookup**, **SQLite `.cdock` project storage with SHA-256 caching**, **5-layer Pose Audit & Redock Gate**, **6-Dimension Compound Evidence Profile**, **consensus pocket detection (`pyKVFinder` + `fpocket`) & standalone `P2Rank` plugin**, **native in-process PLIP / optional ProLIF profiling with 4-sheet `.xlsx` & offline HTML reports**, and **verifiable `.carbondock.zip` reproducibility bundles**.
 
 ---
 
@@ -49,7 +49,7 @@
 ## Documentation & Guides
 - **[Desktop GUI User Guide](Doc/GUI_GUIDE.md)** — Complete step-by-step manual for all 8 guided steps, settings, Environment/Plugins, Pose Audit, exports, and troubleshooting.
 - **[CLI User Guide (`carbondock-cli`)](Doc/CLI_GUIDE.md)** — All 16 subcommands, `workflow.json` schemas, reproducibility bundles, and Gate 1.5 benchmarks.
-- **[Release Notes / Changelog](CHANGELOG.md)** — Detailed summary of what's new in `v1.1.0` and earlier releases.
+- **[Release Notes / Changelog](CHANGELOG.md)** — Detailed summary of what's new in `v1.2.0` and earlier releases.
 - **[CarbonDock Manual Index](Doc/README.md)**
 - **[Step-by-Step Tutorials (I–VI)](Doc/Tutorials/README.md)**
 
@@ -119,7 +119,7 @@ See **[Doc/GUI_GUIDE.md](Doc/GUI_GUIDE.md)** and **[Doc/CLI_GUIDE.md](Doc/CLI_GU
 ├── Doc/                  # GUI guide, CLI guide, manual, tutorials & sample data
 ├── environment.yml       # Cross-platform Conda environment (Win/Linux/macOS)
 ├── environment-linux-macos.yml
-└── pyproject.toml        # Package metadata (v1.1.0) and entry points
+└── pyproject.toml        # Package metadata (v1.2.0) and entry points
 ```
 
 ---

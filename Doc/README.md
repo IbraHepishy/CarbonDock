@@ -1,6 +1,6 @@
 # CarbonDock User Manual
 
-**CarbonDock (`v1.1.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ / PySide6 molecular docking, validation, consensus, and protein-ligand interaction profiling suite distributed under the GNU GPLv3 ([LICENSE.txt](../LICENSE.txt)).
+**CarbonDock (`v1.2.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ / PySide6 molecular docking, validation, consensus, and protein-ligand interaction profiling suite distributed under the GNU GPLv3 ([LICENSE.txt](../LICENSE.txt)).
 
 ---
 

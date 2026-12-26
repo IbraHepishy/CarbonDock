@@ -2,7 +2,7 @@
 
 All notable changes to **CarbonDock** are documented in this file.
 
-## [Unreleased — v2.0 Development]
+## [v1.2.0] — 2026-12-26
 
 ### Added (Phase 2A + Phase 2B)
 - **Start Lobby & Basic (Autopilot) Dual-UI (`gui/start_lobby.py`, `gui/basic_autopilot.py`):** Clean startup landing page to pick project folder and `Basic | Advanced` mode (remembered via `UIConfig.ui_mode`), 3-screen Autopilot workflow (`Setup & Preset` → `Live Run` → `Results & Evidence`), persistent header mode switch, and shared single `ResultsTab` instance.
@@ -10,6 +10,11 @@ All notable changes to **CarbonDock** are documented in this file.
 - **Declarative `PARAMETER_REGISTRY` & Autopilot Decision Engine (`core/params.py`, `core/autopilot.py`):** Single source of truth driving Basic presets (`quick_screen`, `balanced`, Redock-Gate-locked `protocol_validated`), Advanced Workbench, and provenance logs.
 - **Offline Bundled `3Dmol.js` v3.0.0 Viewer (`gui/viewer_3d.py`, `data/3Dmol-min.js`):** Always visible in Step 8 Advanced Mode, toggleable (starts hidden) in Basic Autopilot Screen 3; loads via `QUrl.fromLocalFile` `baseUrl` with ABI-safe WebEngine probe and `Open 3D in Browser` fallback; `qt6-webengine` bundled by default in Conda/constructor specs.
 - **6-Dimension Compound Evidence Profile & Optional `ProLIF` Backend (`analysis/evidence.py`, `gui/evidence_panel.py`, `analysis/prolif_service.py`).**
+
+### Improved (Stability, Performance & Architecture)
+- **Unified Headless Pipeline (`core/pipeline.py`):** Shared orchestration layer driving Basic Autopilot, Advanced Workbench (Steps 5 & 7), `carbondock-cli run` (now with SHA-256 `use_cache` and 5-layer Pose Audit enabled by default), and `benchmarks/run_redock_benchmark.py` (now supporting all 5 engines).
+- **Stability, Cancellation & Caching:** Main-thread widget snapshotting before background docking tasks, POSIX process-group cancellation with AutoDock4 sequential/parallel cancel checks, `StructureInfo.from_cache()` LRU cache, 5 SQLite `.cdock` indexes, and `filters.py` debug logging.
+- **Cohesive Modular Splits:** Extracted `gui/about_dialog.py`, `gui/environment_dialog.py`, `chemistry/ligand_ingest.py`, `chemistry/pocket_backends.py`, and `chemistry/structure_io.py` with 100% backward-compatible re-exports (`144` passing `pytest` tests).
 
 ## [v1.1.0] — 2026-12-25
 

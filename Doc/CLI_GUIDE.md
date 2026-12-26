@@ -1,6 +1,6 @@
 # CarbonDock CLI User Guide (`carbondock-cli`)
 
-Complete command-line reference for headless batch docking, automation, HPC execution, structure preparation, pocket detection, pose validation, reporting, and reproducibility verification (`v1.1.0`).
+Complete command-line reference for headless batch docking, automation, HPC execution, structure preparation, pocket detection, pose validation, reporting, and reproducibility verification (`v1.2.0`).
 
 ---
 

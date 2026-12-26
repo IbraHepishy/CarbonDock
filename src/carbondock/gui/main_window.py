@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -174,8 +175,6 @@ class MainWindow(QMainWindow):
         self.workspace_stack = QStackedWidget(self.main_splitter)
         self.workspace_stack.setObjectName("workspace_stack")
         self.workspace_stack.setMinimumHeight(180)
-        from PySide6.QtWidgets import QSizePolicy
-
         self.workspace_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
 
         # Page 0: Start Lobby
@@ -197,11 +196,15 @@ class MainWindow(QMainWindow):
         ws_lay.addWidget(self.stepper_rail)
 
         content_col = QWidget(self.advanced_workspace)
+        content_col.setMinimumWidth(480)
+        content_col.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         c_lay = QVBoxLayout(content_col)
         c_lay.setContentsMargins(0, 0, 0, 0)
         c_lay.setSpacing(0)
 
         self.step_stack = QStackedWidget(content_col)
+        self.step_stack.setMinimumWidth(0)
+        self.step_stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.step1_project = ProjectStepWidget(self.config, self.step_stack)
         self.step2_engines = EnginesStepWidget(self.config, self.tools, self.step_stack)
         self.step3_receptor = ReceptorStepWidget(self.config, self.step_stack)
@@ -264,6 +267,7 @@ class MainWindow(QMainWindow):
         self.advanced_splitter.addWidget(content_col)
 
         self.right_inspector = RightMolecularInspector(self.advanced_splitter)
+        self.right_inspector.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         self.advanced_splitter.addWidget(self.right_inspector)
         self.advanced_splitter.setStretchFactor(0, 3)
         self.advanced_splitter.setStretchFactor(1, 2)

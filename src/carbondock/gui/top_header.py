@@ -27,6 +27,8 @@ class TopHeaderBar(QFrame):
         self.setObjectName("top_header_bar")
         self.setProperty("top_header", True)
         self.setFixedHeight(42)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._theme = "light"
         self._ui_mode = "basic"
         self._in_lobby = True

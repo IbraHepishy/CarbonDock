@@ -122,16 +122,17 @@ def _rdkit_embed_3d_sdf(
             strip_salts=strip_salts,
             standardize_tautomers=standardize_tautomers,
         )
+        allchem: Any = AllChem
         mol = Chem.AddHs(mol)
-        params = AllChem.ETKDGv3()
+        params = allchem.ETKDGv3()
         params.randomSeed = 42
-        if AllChem.EmbedMolecule(mol, params) != 0:
-            if AllChem.EmbedMolecule(mol, useRandomCoords=True) != 0:
+        if allchem.EmbedMolecule(mol, params) != 0:
+            if allchem.EmbedMolecule(mol, useRandomCoords=True) != 0:
                 return False
-        if AllChem.MMFFHasAllMoleculeParams(mol):
-            AllChem.MMFFOptimizeMolecule(mol)
+        if allchem.MMFFHasAllMoleculeParams(mol):
+            allchem.MMFFOptimizeMolecule(mol)
         else:
-            AllChem.UFFOptimizeMolecule(mol)
+            allchem.UFFOptimizeMolecule(mol)
 
         writer = Chem.SDWriter(str(out_sdf))
         writer.write(mol)
@@ -248,8 +249,9 @@ def _protonate_smiles_dimorphite(smiles: str, ph: float) -> tuple[str | None, st
             if variants and variants[0]:
                 return str(variants[0]).strip(), None
             return None, "dimorphite-dl returned no protonation variants"
-        if hasattr(dimorphite_dl, "DimorphiteDL"):
-            dl = dimorphite_dl.DimorphiteDL(min_ph=ph_min, max_ph=ph_max, max_variants=1)
+        dl_cls = getattr(dimorphite_dl, "DimorphiteDL", None)
+        if dl_cls is not None:
+            dl = dl_cls(min_ph=ph_min, max_ph=ph_max, max_variants=1)
             variants = dl.protonate(smiles.strip())
             if variants and variants[0]:
                 return str(variants[0]).strip(), None

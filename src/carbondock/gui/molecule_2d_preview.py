@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import tempfile
+from typing import Any
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
@@ -387,8 +388,9 @@ class LigandPreviewWidget(QFrame):
             Qt.TransformationMode.SmoothTransformation,
         )
         formula = rdMolDescriptors.CalcMolFormula(mol_clean) if rdMolDescriptors is not None else ""
-        mw = Descriptors.MolWt(mol_clean) if Descriptors is not None else 0.0
-        logp = Descriptors.MolLogP(mol_clean) if Descriptors is not None else 0.0
+        desc_mod: Any = Descriptors
+        mw = desc_mod.MolWt(mol_clean) if desc_mod is not None else 0.0
+        logp = desc_mod.MolLogP(mol_clean) if desc_mod is not None else 0.0
         hbd = rdMolDescriptors.CalcNumHBD(mol_clean) if rdMolDescriptors is not None else 0
         hba = rdMolDescriptors.CalcNumHBA(mol_clean) if rdMolDescriptors is not None else 0
         meta = f"MW {mw:.1f}  •  LogP {logp:.2f}\n{formula}  •  HBD {hbd}  •  HBA {hba}"

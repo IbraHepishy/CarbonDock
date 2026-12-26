@@ -105,8 +105,9 @@ def _load_pose_rdkit_mol(pose_path: Path):
         from rdkit import Chem, RDLogger
     except ImportError:
         return None
-    RDLogger.DisableLog("rdApp.warning")
-    RDLogger.DisableLog("rdApp.error")
+    rd_logger: Any = RDLogger
+    rd_logger.DisableLog("rdApp.warning")
+    rd_logger.DisableLog("rdApp.error")
     try:
         ext = pose_path.suffix.lower()
         if ext in {".sdf", ".sd", ".mol"}:
@@ -116,8 +117,8 @@ def _load_pose_rdkit_mol(pose_path: Path):
     except Exception:  # noqa: BLE001
         return None
     finally:
-        RDLogger.EnableLog("rdApp.warning")
-        RDLogger.EnableLog("rdApp.error")
+        rd_logger.EnableLog("rdApp.warning")
+        rd_logger.EnableLog("rdApp.error")
     return None
 
 
@@ -135,17 +136,18 @@ def _compute_mmff_strain(pose_path: Path) -> dict[str, Any]:
         from rdkit import Chem
         from rdkit.Chem import AllChem
 
+        allchem: Any = AllChem
         work = Chem.AddHs(Chem.Mol(mol), addCoords=True)
-        if not AllChem.MMFFHasAllMoleculeParams(work):
+        if not allchem.MMFFHasAllMoleculeParams(work):
             return {
                 "strain_kcal": None,
                 "basis": "MMFF94s",
                 "elevated": False,
                 "note": "MMFF94s parameters unavailable for this chemotype.",
             }
-        props = AllChem.MMFFGetMoleculeProperties(work, mmffVariant="MMFF94s")
+        props = allchem.MMFFGetMoleculeProperties(work, mmffVariant="MMFF94s")
         bound_mol = Chem.Mol(work)
-        ff_bound = AllChem.MMFFGetMoleculeForceField(bound_mol, props)
+        ff_bound = allchem.MMFFGetMoleculeForceField(bound_mol, props)
         if ff_bound is None:
             return {
                 "strain_kcal": None,
@@ -159,7 +161,7 @@ def _compute_mmff_strain(pose_path: Path) -> dict[str, Any]:
             if atom.GetAtomicNum() > 1:
                 ff_bound.MMFFAddPositionConstraint(atom.GetIdx(), 0.05, 100.0)
         ff_bound.Minimize(maxIts=200)
-        ff_bound_eval = AllChem.MMFFGetMoleculeForceField(bound_mol, props)
+        ff_bound_eval = allchem.MMFFGetMoleculeForceField(bound_mol, props)
         if ff_bound_eval is None:
             return {
                 "strain_kcal": None,
@@ -169,7 +171,7 @@ def _compute_mmff_strain(pose_path: Path) -> dict[str, Any]:
             }
         e_bound = float(ff_bound_eval.CalcEnergy())
         relaxed = Chem.Mol(bound_mol)
-        ff_rel = AllChem.MMFFGetMoleculeForceField(relaxed, props)
+        ff_rel = allchem.MMFFGetMoleculeForceField(relaxed, props)
         if ff_rel is None:
             return {
                 "strain_kcal": None,

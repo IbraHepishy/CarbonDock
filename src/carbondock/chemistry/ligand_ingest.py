@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import shutil
+from typing import Any
 
 from carbondock.chemistry.filters import compute_descriptors
 from carbondock.chemistry.pose_reconstruct import compute_inchikey
@@ -637,11 +638,12 @@ def parse_pasted_smiles(
             continue
 
         if has_rdkit and Chem is not None and RDLogger is not None:
-            RDLogger.DisableLog("rdApp.error")
+            rd_logger: Any = RDLogger
+            rd_logger.DisableLog("rdApp.error")
             try:
                 mol = Chem.MolFromSmiles(smi)
             finally:
-                RDLogger.EnableLog("rdApp.error")
+                rd_logger.EnableLog("rdApp.error")
             if mol is None:
                 entries.append(
                     ParsedSmilesEntry(

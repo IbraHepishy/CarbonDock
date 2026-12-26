@@ -41,8 +41,9 @@ def compute_inchikey(smiles: str | None = None, mol_path: Path | str | None = No
         return ""
 
     mol = None
-    RDLogger.DisableLog("rdApp.warning")
-    RDLogger.DisableLog("rdApp.error")
+    rd_logger: Any = RDLogger
+    rd_logger.DisableLog("rdApp.warning")
+    rd_logger.DisableLog("rdApp.error")
     try:
         if smiles:
             mol = Chem.MolFromSmiles(smiles.strip())
@@ -62,8 +63,8 @@ def compute_inchikey(smiles: str | None = None, mol_path: Path | str | None = No
     except Exception:  # noqa: BLE001
         return ""
     finally:
-        RDLogger.EnableLog("rdApp.warning")
-        RDLogger.EnableLog("rdApp.error")
+        rd_logger.EnableLog("rdApp.warning")
+        rd_logger.EnableLog("rdApp.error")
 
 
 def format_conect_lines(bonds: list[tuple[int, int]]) -> list[str]:
@@ -261,7 +262,8 @@ def reconstruct_pose_with_bond_orders(
     except ImportError:
         return None, False
 
-    RDLogger.DisableLog("rdApp.warning")
+    rd_logger: Any = RDLogger
+    rd_logger.DisableLog("rdApp.warning")
     try:
         mol = _try_meeko_reconstruct(raw_pdbqt_block)
 
@@ -272,7 +274,7 @@ def reconstruct_pose_with_bond_orders(
                 if tmpl is not None:
                     mol = _map_pose_onto_template_mol(pose_atoms, tmpl)
     finally:
-        RDLogger.EnableLog("rdApp.warning")
+        rd_logger.EnableLog("rdApp.warning")
 
     if mol is None:
         return None, False

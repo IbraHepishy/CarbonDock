@@ -19,7 +19,8 @@ def _load_rdkit_heavy(path: Path):
 
     ext = path.suffix.lower()
     mol = None
-    RDLogger.DisableLog("rdApp.warning")
+    rd_logger: Any = RDLogger
+    rd_logger.DisableLog("rdApp.warning")
     try:
         if ext == ".pdb":
             mol = Chem.MolFromPDBFile(str(path), removeHs=True)
@@ -29,7 +30,7 @@ def _load_rdkit_heavy(path: Path):
             raw = path.read_text(encoding="utf-8", errors="replace")
             mol = Chem.MolFromMol2Block(_normalize_mol2_text(raw), removeHs=True)
     finally:
-        RDLogger.EnableLog("rdApp.warning")
+        rd_logger.EnableLog("rdApp.warning")
     return mol
 
 
@@ -172,7 +173,8 @@ def compute_heavy_atom_rmsd(reference_path: Path | str, pose_path: Path | str) -
             from rdkit import RDLogger
             from rdkit.Chem import AllChem, rdMolAlign
 
-            RDLogger.DisableLog("rdApp.warning")
+            rd_logger: Any = RDLogger
+            rd_logger.DisableLog("rdApp.warning")
             try:
                 try:
                     return float(rdMolAlign.CalcRMS(ref_mol, pose_mol))
@@ -180,7 +182,7 @@ def compute_heavy_atom_rmsd(reference_path: Path | str, pose_path: Path | str) -
                     assigned = AllChem.AssignBondOrdersFromTemplate(ref_mol, pose_mol)
                     return float(rdMolAlign.CalcRMS(ref_mol, assigned))
             finally:
-                RDLogger.EnableLog("rdApp.warning")
+                rd_logger.EnableLog("rdApp.warning")
         except Exception:  # noqa: BLE001
             pass
 

@@ -371,11 +371,11 @@ def export_report_xlsx(report: PLIPReport, output_path: Path | str) -> Path:
     try:
         ws = workbook.add_worksheet("Report")
         fmt = _xlsx_formats(workbook)
-        ws.set_column("A:A", 24)
-        ws.set_column("B:B", 16)
-        ws.set_column("C:C", 20)
-        ws.set_column("D:D", 16)
-        ws.set_column("E:E", 24)
+        ws.set_column(0, 0, 24)
+        ws.set_column(1, 1, 16)
+        ws.set_column(2, 2, 20)
+        ws.set_column(3, 3, 16)
+        ws.set_column(4, 4, 24)
 
         row = 0
         ws.merge_range(row, 0, row, 4, "PLIP Analysis Report", fmt["header"])

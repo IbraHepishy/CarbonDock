@@ -7,6 +7,7 @@ import logging
 import os
 from pathlib import Path
 import subprocess
+from typing import Any
 
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.models import LigandDescriptors
@@ -81,7 +82,8 @@ def _morgan_fp(mol):
     except Exception:  # noqa: BLE001
         from rdkit.Chem import AllChem
 
-        return AllChem.GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)
+        allchem: Any = AllChem
+        return allchem.GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)
 
 
 def compute_tanimoto_similarity(
@@ -353,11 +355,12 @@ def _load_rdkit_mol(ligand_path: Path | None, smiles: str | None, obabel_bin: Pa
                     return mol
             raw_text = ligand_path.read_text(encoding="utf-8", errors="replace")
             normalized = _normalize_mol2_text(raw_text)
-            RDLogger.DisableLog("rdApp.warning")
+            rd_logger: Any = RDLogger
+            rd_logger.DisableLog("rdApp.warning")
             try:
                 return Chem.MolFromMol2Block(normalized, removeHs=False)
             finally:
-                RDLogger.EnableLog("rdApp.warning")
+                rd_logger.EnableLog("rdApp.warning")
 
         if ext in {".smi", ".smiles"}:
             first = ligand_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()
@@ -417,14 +420,16 @@ def compute_descriptors(
             from rdkit import Chem
             from rdkit.Chem import Descriptors, Lipinski, QED, rdMolDescriptors
 
+            desc_mod: Any = Descriptors
+            lipinski_mod: Any = Lipinski
             no_h = Chem_remove_hs(mol)
             neutral = _neutralize_mol(no_h)
-            mw = float(Descriptors.MolWt(neutral))
-            logp = float(Descriptors.MolLogP(neutral))
-            hbd = int(Lipinski.NumHDonors(neutral))
-            hba = int(Lipinski.NumHAcceptors(neutral))
+            mw = float(desc_mod.MolWt(neutral))
+            logp = float(desc_mod.MolLogP(neutral))
+            hbd = int(lipinski_mod.NumHDonors(neutral))
+            hba = int(lipinski_mod.NumHAcceptors(neutral))
             tpsa = float(rdMolDescriptors.CalcTPSA(neutral))
-            rot_bonds = int(Lipinski.NumRotatableBonds(neutral))
+            rot_bonds = int(lipinski_mod.NumRotatableBonds(neutral))
             heavy_atoms = int(neutral.GetNumHeavyAtoms())
 
             violations = 0

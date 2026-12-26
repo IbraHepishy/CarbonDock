@@ -68,7 +68,8 @@ def _cif_text_to_pdb(cif_text: str, code: str, out_pdb: Path) -> bool:
             pass
 
         try:
-            from Bio.PDB import MMCIFParser, PDBIO
+            from Bio.PDB.MMCIFParser import MMCIFParser
+            from Bio.PDB.PDBIO import PDBIO
         except ImportError:
             return False
 

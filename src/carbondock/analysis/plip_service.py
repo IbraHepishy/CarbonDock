@@ -94,9 +94,10 @@ class PLIPService:
 
             streport = StructureReport(mol, outputprefix="report")
             xml_text = ""
-            if hasattr(streport, "get_xml"):
+            get_xml = getattr(streport, "get_xml", None)
+            if callable(get_xml):
                 try:
-                    xml_text = _decode_xml(streport.get_xml())
+                    xml_text = _decode_xml(get_xml())
                 except Exception:  # noqa: BLE001
                     xml_text = ""
 

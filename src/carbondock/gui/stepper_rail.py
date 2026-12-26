@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtGui import QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QWidget,
 )
 
@@ -213,6 +214,7 @@ class StepperRail(QFrame):
         self._theme = "light"
         self.setFixedHeight(self.BAR_HEIGHT)
         self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 4, 12, 4)
@@ -257,15 +259,25 @@ class StepperRail(QFrame):
         self.set_current_step(0)
         self.apply_theme("light")
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # type: ignore[override]
-        super().resizeEvent(event)
-        should_compact = self.width() < 1360
+    def _sync_compact_mode(self) -> None:
+        w = self.width()
+        if w <= 0:
+            return
+        should_compact = w < 1360
         if should_compact != self._compact:
             self._compact = should_compact
             for row in self.rows:
                 row.set_compact(should_compact)
             for chev in self._chevrons:
                 chev.setVisible(not should_compact and not self._collapsed)
+
+    def showEvent(self, event: QShowEvent) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self._sync_compact_mode()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._sync_compact_mode()
 
     @property
     def is_collapsed(self) -> bool:

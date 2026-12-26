@@ -50,7 +50,7 @@ class TestGui(unittest.TestCase):
         light_qss = build_stylesheet("light")
         dark_qss = build_stylesheet("dark")
         self.assertIn("QMainWindow", light_qss)
-        self.assertIn("#0F172A", dark_qss)
+        self.assertIn("#111315", dark_qss)
         for qss, mode in ((light_qss, "light"), (dark_qss, "dark")):
             self.assertIn("QComboBox::down-arrow", qss)
             self.assertIn("QSpinBox::up-arrow", qss)

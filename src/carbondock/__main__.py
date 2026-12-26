@@ -6,11 +6,20 @@ import importlib.util
 import os
 from pathlib import Path
 import sys
+import time
 
 from carbondock import __version__
+from carbondock.core.logging_setup import (
+    configure_terminal_logging,
+    log_shutdown,
+    log_startup_environment,
+)
 
 
 def main() -> int:
+    t0 = time.perf_counter()
+    configure_terminal_logging()
+
     if importlib.util.find_spec("PySide6") is None:
         print(
             f"CarbonDock {__version__}: PySide6 is not installed in this Python environment.\n"
@@ -31,19 +40,39 @@ def main() -> int:
     from PySide6.QtWidgets import QApplication
     from carbondock.core.config import CarbonDockConfig
     from carbondock.gui.main_window import MainWindow
-    from carbondock.gui.theme import apply_theme, load_app_icon
+    from carbondock.gui.theme import apply_theme, load_app_icon, register_bundled_fonts
+    from carbondock.gui.viewer_3d import get_webengine_error, has_webengine
 
     app = QApplication(sys.argv)
     app.setApplicationName("CarbonDock")
     app.setApplicationDisplayName("CarbonDock")
     config = CarbonDockConfig.load()
+    fonts_loaded = register_bundled_fonts()
     apply_theme(app, config.ui.theme)
+    webengine_ok = has_webengine()
+    log_startup_environment(
+        __version__,
+        mode="gui",
+        fonts_loaded=fonts_loaded,
+        webengine_ok=webengine_ok,
+        webengine_error="" if webengine_ok else get_webengine_error(),
+    )
     icon = load_app_icon()
     if not icon.isNull():
         app.setWindowIcon(icon)
     window = MainWindow(config=config)
     window.show()
-    return app.exec()
+    import logging
+
+    logging.getLogger("carbondock.lifecycle").info(
+        "Main window ready in %.2fs (theme=%s, ui_mode=%s)",
+        time.perf_counter() - t0,
+        config.ui.theme,
+        config.ui.ui_mode,
+    )
+    code = app.exec()
+    log_shutdown(code)
+    return code
 
 
 if __name__ == "__main__":

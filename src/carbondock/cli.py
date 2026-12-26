@@ -564,6 +564,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import os
+    from carbondock.core.logging_setup import configure_terminal_logging
+
+    configure_terminal_logging(os.environ.get("CARBONDOCK_LOG_LEVEL") or "WARNING")
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "check-env":

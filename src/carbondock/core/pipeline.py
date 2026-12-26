@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import inspect
+import logging
 from pathlib import Path
 import threading
+import time
 from typing import Any, Callable
 
 from carbondock.analysis.consensus import compute_consensus_ranking
@@ -41,6 +43,8 @@ from carbondock.engines.ad4_engine import AD4Engine
 from carbondock.engines.base import DockingJob, DockingOutcome
 from carbondock.engines.smina_engine import SminaEngine
 from carbondock.engines.vina_engine import VinaEngine
+
+_log = logging.getLogger("carbondock.pipeline")
 
 ENGINE_DIR_TAGS: dict[DockingProgram, str] = {
     DockingProgram.VINA: "vina",
@@ -240,6 +244,8 @@ def prepare_project(
 
     runner = TaskRunner(cancel_event=ev)
     cb.register_runner(runner)
+    _t_prep = time.perf_counter()
+    _log.info("Preparation started: target=%s ligands=%d pH=%.2f", project.target.name, len(project.ligands), eff_ph)
     try:
         if not failed_only:
             needs_rec = (not skip_ready) or project.target.needs_preparation or not (
@@ -325,6 +331,16 @@ def prepare_project(
 
         if save and not ev.is_set():
             save_project(project)
+        if ev.is_set():
+            _log.info("Preparation cancelled after %.2fs", time.perf_counter() - _t_prep)
+        else:
+            ready_n = sum(1 for lig in project.ligands if lig.status == LigandStatus.READY)
+            _log.info(
+                "Preparation finished in %.2fs (%d/%d ligand(s) ready)",
+                time.perf_counter() - _t_prep,
+                ready_n,
+                len(project.ligands),
+            )
         return project
     finally:
         cb.unregister_runner(runner)
@@ -506,6 +522,15 @@ def run_docking_pipeline(
     )
     if not eff_candidates:
         return PipelineResult(project=project, target_boxes=dict(t_boxes))
+
+    _t_dock = time.perf_counter()
+    _log.info(
+        "Docking started: engines=%s ligands=%d workers=%d cache=%s",
+        [e.value for e in engines],
+        len(eff_candidates),
+        eff_workers,
+        use_cache,
+    )
 
     eff_engine_impls = (
         list(engine_impls)
@@ -706,6 +731,7 @@ def run_docking_pipeline(
             cb.progress(pct, 100, f"Finished {eng_key}")
 
     if ev.is_set():
+        _log.info("Docking cancelled after %.2fs (cache_hits=%d)", time.perf_counter() - _t_dock, cache_hits)
         return PipelineResult(project=project, cancelled=True, cache_hits=cache_hits, target_boxes=dict(t_boxes))
 
     completed_n = 0
@@ -773,6 +799,14 @@ def run_docking_pipeline(
     if save:
         save_project(project)
 
+    _log.info(
+        "Docking finished in %.2fs (completed=%d/%d, cache_hits=%d, plip_reports=%d)",
+        time.perf_counter() - _t_dock,
+        completed_n,
+        len(eff_candidates),
+        cache_hits,
+        len(plip_reports),
+    )
     return PipelineResult(
         project=project,
         plip_reports=plip_reports,
@@ -811,6 +845,13 @@ def run_autopilot_pipeline(
     ev = cancel_event or threading.Event()
     eff_workers = max(1, int(config.batch.max_parallel_ligands if max_workers is None else max_workers))
     eff_rmsd_cutoff = float(config.consensus.pose_rmsd_cutoff if pose_rmsd_cutoff is None else pose_rmsd_cutoff)
+    _t_auto = time.perf_counter()
+    _log.info(
+        "Autopilot started: engines=%s ligands=%d pocket_backend=%s",
+        [e.value for e in engines],
+        len(project.ligands),
+        pocket_backend,
+    )
 
     # Stage 0: Prepare receptor & ligands
     cb.stage(0, "running", "Preparing receptor and ligands...")
@@ -960,6 +1001,13 @@ def run_autopilot_pipeline(
         cb.log("warning", f"Autopilot Pose Audit skipped: {exc}")
 
     save_project(project)
+    _log.info(
+        "Autopilot finished in %.2fs (completed=%d, plip_reports=%d, cache_hits=%d)",
+        time.perf_counter() - _t_auto,
+        dock_res.completed_ligands,
+        len(plip_reports),
+        dock_res.cache_hits,
+    )
     cb.stage(3, "done", f"Evidence profile ready ({len(plip_reports)} PLIP report(s)).")
     cb.progress(100, 100, "Autopilot complete.")
 

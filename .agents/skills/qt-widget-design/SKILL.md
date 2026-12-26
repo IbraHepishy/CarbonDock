@@ -2,39 +2,41 @@
 name: qt-widget-design
 description: >-
   Build or refactor PySide6 GUI panels for CarbonDock's Start Lobby, Basic
-  (Autopilot), and Advanced (8-Step Workbench) modes while preserving theme
-  tokens, objectName discipline, thread safety, and offline 3Dmol.js
-  compatibility. Use when editing anything under src/carbondock/gui/.
+  (Autopilot), Advanced (8-Step Workbench), RightMolecularInspector, Results
+  Analysis, and ActivityLogBar while preserving docs/DESIGN.md tokens,
+  SelectionStore sync, ThemedIconEngine, objectName discipline, thread safety,
+  and bundled 3Dmol.js compatibility. Use when editing src/carbondock/gui/.
 ---
 
 # CarbonDock PySide6 Widget Design Checklist
 
-## 1. Visual Styling & Theme Parity
-- Import palette tokens from `src/carbondock/gui/theme.py` via `get_palette(theme)` (e.g., `p["surface_bg"]`).
-- Never hardcode inline hex colors for surfaces, text, or borders.
-- Implement `apply_theme(theme: str)` on custom panels and test both **Light** and **Dark** themes.
+## 1. Visual Styling, Icons & Copy Discipline
+- Follow [docs/DESIGN.md](../../../docs/DESIGN.md) tokens via `gui/theme.py` (`get_palette(theme)` — Pine-Emerald `#167E73` Light / `#26B8A8` Dark). Never hardcode inline hex colors for surfaces, text, or borders.
+- Load monochrome icons via `ThemedIconEngine` (`gui/icons.py`) so icons repaint automatically from `QApplication.palette()`; explicitly bypass fixed-color brand assets (`carbondock_icon.png`, `pymol.svg`).
+- Implement `apply_theme(theme: str)` on custom panels and verify both **Light** and **Dark** themes.
+- **No `"offline"` clutter in visible UI strings** (labels, titles, tooltips) — local-first capability is implicit.
 
-## 2. Deterministic Targeting (`objectName`)
-- Give every interactive widget (buttons, toggles, combo boxes, inputs, tables, stacked pages) a descriptive, unique `objectName`:
-  - `header_mode_toggle`, `lobby_btn_new_project`, `basic_preset_selector`, `step3_btn_fetch_pdb`, `viewer3d_btn_pymol`.
-- Required so `pyside6-mcp` and `pytest-qt` can inspect and drive UI states reliably.
+## 2. Shared Selection & Context-Aware Inspector Contract
+- Use `SelectionStore` (`gui/selection_store.py`) to synchronize selected ligand, pose, residue, chain, and pocket across tables, `RightMolecularInspector`, and SAR charts without piling signal plumbing into `main_window.py`.
+- `RightMolecularInspector` (`gui/right_inspector.py`, `3D` top / `2D` bottom) adapts by active Advanced step:
+  - Step 3 (Receptor): 3D protein only + 2D sequence viewer only.
+  - Steps 4–5 (Ligands / Prep): 3D conformer + 2D Kekulé structure.
+  - Step 6 (Pocket & Box): 3D box/pocket + 2D pocket-residue diagram.
+  - Step 8 (Results): 3D active pose with labeled PLIP/ProLIF interactions + 2D LigPlot-style PLIP/ProLIF diagram (toggleable with 6-Dim Evidence Profile).
+- Keep Step 8 organized into 3 sub-tabs: `Docking & Poses`, `SAR & MedChem`, and `Exports & Reproducibility`.
 
-## 3. Threading & Signal Safety
-- Never run docking, RDKit prep, PLIP/ProLIF, or network I/O on the Qt main thread.
-- Route background tasks through `src/carbondock/gui/workers.py` with cancellation hooks.
-- **Do NOT put Python `Enum` objects inside `Signal(list)`**—pass primitives, strings, or dataclasses to prevent Qt coercion errors.
+## 3. Source-Tagged Activity Log & Deterministic Targeting
+- Route log messages through `ActivityLogBar.append_log(level, message, source=...)` using canonical sources (`App`, `Vina`, `Smina`, `GNINA`, `AutoDock4`, `RDKit / Prep`, `PDB2PQR / PDBFixer`, `Pockets`, `PLIP / ProLIF`).
+- Give every interactive widget a unique, descriptive `objectName` (e.g., `lobby_mode_basic`, `lobby_footer_tutorial`, `log_chip_vina`, `results_tab_sar`, `inspector_2d_stack`) for `pyside6-mcp` and `pytest-qt`.
 
-## 4. Dual-UI & 3D Viewer Rules
-- Keep scientific logic out of `gui/`; read/write settings through service APIs and `ParameterTracker`.
-- Store UI-only prefs in `QSettings`/`config.json`; never let global defaults overwrite project manifests.
-- `gui/viewer_3d.py` (`Embedded3DViewerWidget`):
-  - Keep bundled `data/3Dmol-min.js` loaded via `<script src="3Dmol-min.js">` + `QUrl.fromLocalFile` `baseUrl`.
-  - Preserve ABI-safe `_load_qwebengineview_cls()` and offscreen / `Open 3D in Browser` fallback.
-  - Always visible in Step 8 Advanced Mode; toggleable in Basic Autopilot.
+## 4. Threading, Signals & 3Dmol.js Safety
+- Never run docking, RDKit prep, PLIP/ProLIF, or network I/O on the Qt main thread — use `gui/workers.py` with cancellation hooks.
+- **Never put Python `Enum` objects inside `Signal(list)`** — pass primitives, strings, or dataclasses.
+- Keep `gui/viewer_3d.py` (`Embedded3DViewerWidget`) loading bundled `data/3Dmol-min.js` via `<script src="3Dmol-min.js">` + `QUrl.fromLocalFile` `baseUrl`, preserving ABI-safe `_load_qwebengineview_cls()`, offscreen fallback, and `Open 3D in Browser`.
+- Always visible in Advanced Mode; toggleable (hidden by default) in Basic Autopilot.
 
 ## Verification
-1. Offscreen GUI tests:
-   ```bash
-   QT_QPA_PLATFORM=offscreen pytest tests/test_gui.py tests/test_phase2a_core.py -v
-   ```
-2. Visual verification: run `/ui-verify` to inspect Light & Dark renders and check for clipped/overlapping controls or Qt warnings.
+```bash
+QT_QPA_PLATFORM=offscreen pytest tests/test_gui.py tests/test_phase2a_core.py tests/test_phase2b_ui.py -v
+```
+Then visually verify Light & Dark renders via `/ui-verify`.

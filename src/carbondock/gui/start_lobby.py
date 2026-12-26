@@ -147,7 +147,7 @@ class StartLobbyWidget(QWidget):
         self.adv_badge_lbl.setStyleSheet("background: transparent;")
         self.adv_desc_lbl = QLabel(
             "Complete 8-step guided pipeline with per-step settings, multi-engine consensus docking, "
-            "manual pocket/curation controls, and always-visible offline 3Dmol.js viewer.",
+            "manual pocket/curation controls, and always-visible 3Dmol.js viewer.",
             self.advanced_card,
         )
         self.adv_desc_lbl.setWordWrap(True)

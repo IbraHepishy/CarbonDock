@@ -13,6 +13,7 @@ Core Dependencies (GPLv3-Compatible Audit)
 - pyKVFinder (GPLv3) — directly GPLv3-compatible
 - PyMOL Open-Source (Custom BSD-like / Python license) — external launcher, GPLv3-compatible
 - 3Dmol.js (BSD-3-Clause) — bundled offline in src/carbondock/data/3Dmol-min.js, GPLv3-compatible
+- IBM Plex Sans & IBM Plex Mono (SIL Open Font License 1.1) — bundled in src/carbondock/data/fonts/, GPLv3-compatible
 - XlsxWriter (BSD-2-Clause), lxml (BSD-3-Clause), NumPy (BSD-3-Clause), Pandas (BSD-3-Clause), BioPython (Biopython License / BSD-like) — permissive, GPLv3-compatible
 
 Optional External Engines & Planned Plugins (Not Bundled in Base Installer)

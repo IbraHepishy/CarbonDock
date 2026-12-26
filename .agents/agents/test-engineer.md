@@ -13,7 +13,7 @@ description: >-
 - **Read-Only Reference**: `src/carbondock/**` (file bug reports rather than silently altering chemistry logic).
 
 ## Responsibilities
-1. Maintain clean `pytest` coverage (`unit`, `gui`, `integration`, `scientific`, `network` markers) and keep `benchmarks/run_redock_benchmark.py` separate from unit tests.
+1. Maintain clean `pytest` coverage (`unit`, `gui`, `integration`, `scientific`, `network` markers) and keep `benchmarks/run_redock_benchmark.py` separate from unit tests. Use the `test-suite-optimizer` skill (`.agents/skills/test-suite-optimizer/SKILL.md`) when profiling slow tests, auditing phase-era test sprawl, fixing zombie Qt widget leaks, or tightening marker coverage.
    - Use `graphify tests NAME` / `graphify callers NAME` to find impacted tests, and run `graphify update .` after adding or refactoring test modules.
    - Query and update MemPalace rooms `bugs-and-fixes` and `publication-benchmarks` (`palace_query` / `palace_exec` via `/checkpoint-memory`) for CI/platform quirks and benchmark results before commit.
 2. Expand `pytest-qt` / offscreen Qt (`QT_QPA_PLATFORM=offscreen`) tests targeting descriptive `objectName` selectors for Start Lobby, Basic Autopilot, and Advanced Workbench.

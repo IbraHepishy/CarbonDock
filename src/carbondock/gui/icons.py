@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from pathlib import Path
+
+from PySide6.QtCore import QByteArray, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPalette, QPixmap
+from PySide6.QtWidgets import QApplication
 
 try:
     from PySide6.QtSvg import QSvgRenderer
@@ -14,6 +17,11 @@ except Exception:  # pragma: no cover - optional QtSvg fallback
     _HAS_QT_SVG = False
 
 from carbondock.gui.theme import get_palette
+
+# Brand logos retain their intrinsic colors and bypass monochrome palette tinting.
+_KEEP_COLOR: frozenset[str] = frozenset(
+    {"carbondock_icon.png", "carbondock_icon.ico", "pymol.svg"}
+)
 
 
 _SVG_PATHS: dict[str, str] = {
@@ -98,3 +106,135 @@ def svg_icon(name: str, color: str | None = None, size: int = 18, theme: str = "
     if pm.isNull():
         return QIcon()
     return QIcon(pm)
+
+
+class ThemedIconEngine(QIconEngine):
+    """Palette-reactive QIconEngine for CarbonDock monochrome SVGs and brand assets.
+
+    Dynamically samples QApplication's active QPalette at paint time so Light/Dark
+    theme switches repaint every icon without recreating widgets. Brand assets listed
+    in ``_KEEP_COLOR`` bypass tinting to preserve their official colors.
+    """
+
+    def __init__(
+        self,
+        name: str = "",
+        *,
+        asset_path: Path | None = None,
+        color_role: QPalette.ColorRole | None = None,
+    ) -> None:
+        super().__init__()
+        self._name = name
+        self._asset_path = Path(asset_path) if asset_path is not None else None
+        self._color_role = color_role
+
+    def _keep_original_color(self) -> bool:
+        if self._asset_path is not None and self._asset_path.name.lower() in _KEEP_COLOR:
+            return True
+        return self._name.lower() in _KEEP_COLOR
+
+    def _resolve_color(self, mode: QIcon.Mode, state: QIcon.State) -> QColor:
+        app = QApplication.instance()
+        pal = app.palette() if app is not None else QPalette()
+        if mode == QIcon.Mode.Selected or state == QIcon.State.On:
+            color = QColor(pal.color(QPalette.ColorRole.HighlightedText))
+        elif self._color_role is not None:
+            color = QColor(pal.color(self._color_role))
+        else:
+            color = QColor(pal.color(QPalette.ColorRole.ButtonText))
+        if mode == QIcon.Mode.Disabled:
+            color.setAlphaF(0.40)
+        return color
+
+    def _render_asset_pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        if self._asset_path is None or not self._asset_path.is_file():
+            return QPixmap()
+        w = max(1, size.width())
+        h = max(1, size.height())
+        if self._asset_path.suffix.lower() == ".svg" and _HAS_QT_SVG and QSvgRenderer is not None:
+            raw_svg = self._asset_path.read_text(encoding="utf-8")
+            if not self._keep_original_color():
+                hex_col = self._resolve_color(mode, state).name()
+                raw_svg = raw_svg.replace("currentColor", hex_col)
+            renderer = QSvgRenderer(QByteArray(raw_svg.encode("utf-8")))
+            pm = QPixmap(w, h)
+            pm.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pm)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            if mode == QIcon.Mode.Disabled:
+                painter.setOpacity(0.40)
+            renderer.render(painter)
+            painter.end()
+            return pm
+        src = QPixmap(str(self._asset_path))
+        if src.isNull():
+            return QPixmap()
+        scaled = src.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        if mode == QIcon.Mode.Disabled:
+            faded = QPixmap(scaled.size())
+            faded.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(faded)
+            painter.setOpacity(0.40)
+            painter.drawPixmap(0, 0, scaled)
+            painter.end()
+            return faded
+        return scaled
+
+    def _render_svg_pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        if not _HAS_QT_SVG or QSvgRenderer is None:
+            return QPixmap()
+        body = _SVG_PATHS.get(self._name)
+        if not body:
+            return QPixmap()
+        color = self._resolve_color(mode, state)
+        stroke = color.name()
+        svg_xml = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+            f'fill="none" stroke="{stroke}" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round">'
+            f"{body.replace('currentColor', stroke)}"
+            f"</svg>"
+        )
+        renderer = QSvgRenderer(QByteArray(svg_xml.encode("utf-8")))
+        w = max(1, size.width())
+        h = max(1, size.height())
+        pm = QPixmap(w, h)
+        pm.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if mode == QIcon.Mode.Disabled:
+            painter.setOpacity(0.40)
+        renderer.render(painter)
+        painter.end()
+        return pm
+
+    def pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        if self._asset_path is not None:
+            return self._render_asset_pixmap(size, mode, state)
+        return self._render_svg_pixmap(size, mode, state)
+
+    def paint(self, painter: QPainter, rect: QRect, mode: QIcon.Mode, state: QIcon.State) -> None:
+        if rect.isEmpty():
+            return
+        pm = self.pixmap(rect.size() * 2, mode, state)
+        if pm.isNull():
+            return
+        pm.setDevicePixelRatio(2.0)
+        painter.drawPixmap(rect, pm)
+
+    def clone(self) -> QIconEngine:
+        return ThemedIconEngine(
+            self._name,
+            asset_path=self._asset_path,
+            color_role=self._color_role,
+        )
+
+
+def themed_icon(
+    name: str,
+    *,
+    color_role: QPalette.ColorRole | None = None,
+    asset_path: Path | None = None,
+) -> QIcon:
+    """Return a palette-reactive QIcon backed by ``ThemedIconEngine``."""
+    return QIcon(ThemedIconEngine(name, asset_path=asset_path, color_role=color_role))

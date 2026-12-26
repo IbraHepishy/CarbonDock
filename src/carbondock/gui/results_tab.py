@@ -170,7 +170,7 @@ class ResultsTab(QWidget):
         self.export_btn.setToolTip("Export CSV, IFP Matrix, XLSX, SVG IFP Heatmap, HTML Report & Citations")
         self.export_btn.setProperty("variant", "primary")
         self.export_html_btn = QPushButton("HTML Report...", self)
-        self.export_html_btn.setToolTip("Export standalone offline interactive HTML report")
+        self.export_html_btn.setToolTip("Export standalone interactive HTML report")
         self.repro_bundle_btn = QPushButton("Repro Bundle...", self)
         self.repro_bundle_btn.setToolTip("Export verifiable .carbondock.zip reproducibility bundle (SHA-256 + Methods + BibTeX)")
         self.export_cit_btn = QPushButton("Citations...", self)

@@ -6,84 +6,130 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 
 PALETTES: dict[str, dict[str, str]] = {
     "light": {
-        "window_bg": "#F1F5F9",
+        "window_bg": "#F1F4F7",
         "surface_bg": "#FFFFFF",
-        "subtle_bg": "#F8FAFC",
-        "header_bg": "#E2E8F0",
-        "border": "#CBD5E1",
-        "border_soft": "#E2E8F0",
-        "text": "#0F172A",
-        "muted": "#475569",
-        "primary": "#0F766E",
-        "primary_hover": "#0D9488",
-        "primary_pressed": "#115E59",
+        "subtle_bg": "#F7FAFD",
+        "header_bg": "#E5E8EB",
+        "surface_dim": "#D7DADD",
+        "surface_bright": "#FFFFFF",
+        "surface_container": "#EBEEF1",
+        "surface_container_high": "#E5E8EB",
+        "border": "#C9CFD6",
+        "border_soft": "#E0E3E6",
+        "outline": "#717880",
+        "text": "#181C1E",
+        "muted": "#474D54",
+        "primary": "#167E73",
+        "primary_hover": "#16736B",
+        "primary_pressed": "#154D47",
+        "primary_deep": "#154D47",
+        "primary_tint": "#E6F4F2",
         "primary_text": "#FFFFFF",
         "accent": "#D97706",
         "accent_bg": "#FEF3C7",
+        "ligand_amber": "#FAB017",
+        "pocket_sky": "#3EAEDE",
         "success": "#15803D",
         "success_bg": "#DCFCE7",
-        "warning": "#B45309",
+        "warning": "#D97706",
         "warning_bg": "#FEF3C7",
-        "danger": "#B91C1C",
-        "danger_hover": "#DC2626",
-        "danger_bg": "#FEE2E2",
+        "danger": "#BA1A1A",
+        "danger_hover": "#93000A",
+        "danger_bg": "#FFDAD6",
         "info": "#0369A1",
         "info_bg": "#E0F2FE",
-        "hero_start": "#0F766E",
-        "hero_end": "#134E4A",
+        "viewport_bg": "#0F1419",
+        "viewport_fg": "#E2E8F0",
+        "viewport_elevated": "#181E24",
+        "hero_start": "#167E73",
+        "hero_end": "#154D47",
         "hero_text": "#FFFFFF",
-        "hero_muted": "#CCFBF1",
-        "hero_pill_bg": "#115E59",
-        "hero_pill_fg": "#FDE68A",
-        "table_alt": "#F8FAFC",
-        "selection_bg": "#CCFBF1",
-        "selection_fg": "#0F172A",
-        "scrollbar_thumb": "#CBD5E1",
-        "scrollbar_hover": "#94A3B8",
+        "hero_muted": "#E6F4F2",
+        "hero_pill_bg": "#154D47",
+        "hero_pill_fg": "#FAB017",
+        "table_alt": "#F7FAFD",
+        "selection_bg": "#E6F4F2",
+        "selection_fg": "#154D47",
+        "scrollbar_thumb": "#C9CFD6",
+        "scrollbar_hover": "#717880",
     },
     "dark": {
-        "window_bg": "#0F172A",
-        "surface_bg": "#1E293B",
-        "subtle_bg": "#172033",
-        "header_bg": "#273549",
-        "border": "#334155",
-        "border_soft": "#283548",
-        "text": "#F1F5F9",
-        "muted": "#94A3B8",
-        "primary": "#14B8A6",
-        "primary_hover": "#2DD4BF",
-        "primary_pressed": "#0D9488",
-        "primary_text": "#042F2E",
-        "accent": "#F59E0B",
-        "accent_bg": "#451A03",
-        "success": "#4ADE80",
-        "success_bg": "#14532D",
-        "warning": "#FBBF24",
-        "warning_bg": "#451A03",
-        "danger": "#F87171",
-        "danger_hover": "#EF4444",
-        "danger_bg": "#450A0A",
-        "info": "#38BDF8",
-        "info_bg": "#0C4A6E",
-        "hero_start": "#0F766E",
-        "hero_end": "#0B2E2B",
-        "hero_text": "#F8FAFC",
-        "hero_muted": "#99F6E4",
-        "hero_pill_bg": "#134E4A",
-        "hero_pill_fg": "#FCD34D",
-        "table_alt": "#162032",
-        "selection_bg": "#134E4A",
-        "selection_fg": "#F0FDFA",
-        "scrollbar_thumb": "#475569",
-        "scrollbar_hover": "#64748B",
+        "window_bg": "#111315",
+        "surface_bg": "#16191C",
+        "subtle_bg": "#1C2024",
+        "header_bg": "#24292E",
+        "surface_dim": "#0C0E10",
+        "surface_bright": "#24292E",
+        "surface_container": "#1C2024",
+        "surface_container_high": "#24292E",
+        "border": "#2D3339",
+        "border_soft": "#24292E",
+        "outline": "#7D858E",
+        "text": "#E4E7EA",
+        "muted": "#A8B0B8",
+        "primary": "#26B8A8",
+        "primary_hover": "#3CCDC0",
+        "primary_pressed": "#16736B",
+        "primary_deep": "#154D47",
+        "primary_tint": "#152826",
+        "primary_text": "#042622",
+        "accent": "#FAB017",
+        "accent_bg": "#3B2606",
+        "ligand_amber": "#FAB017",
+        "pocket_sky": "#3EAEDE",
+        "success": "#6EE7B7",
+        "success_bg": "#102E1C",
+        "warning": "#FAB017",
+        "warning_bg": "#3B2606",
+        "danger": "#FFB4AB",
+        "danger_hover": "#FFDAD6",
+        "danger_bg": "#5C1216",
+        "info": "#3EAEDE",
+        "info_bg": "#0F2936",
+        "viewport_bg": "#0F1419",
+        "viewport_fg": "#E2E8F0",
+        "viewport_elevated": "#181E24",
+        "hero_start": "#16736B",
+        "hero_end": "#154D47",
+        "hero_text": "#E4E7EA",
+        "hero_muted": "#A7F3EB",
+        "hero_pill_bg": "#152826",
+        "hero_pill_fg": "#FAB017",
+        "table_alt": "#14171A",
+        "selection_bg": "#152826",
+        "selection_fg": "#A7F3EB",
+        "scrollbar_thumb": "#2E343B",
+        "scrollbar_hover": "#7D858E",
     },
 }
+
+_FONT_FAMILIES_LOADED: list[str] = []
+_FONTS_REGISTERED = False
+
+
+def register_bundled_fonts() -> list[str]:
+    """Load packaged IBM Plex Sans & Mono TTF fonts into QFontDatabase once."""
+    global _FONTS_REGISTERED, _FONT_FAMILIES_LOADED
+    if _FONTS_REGISTERED:
+        return list(_FONT_FAMILIES_LOADED)
+    if QApplication.instance() is None:
+        return []
+    fonts_dir = _data_asset_dir() / "fonts"
+    loaded: list[str] = []
+    if fonts_dir.is_dir():
+        for ttf in sorted(fonts_dir.glob("*.ttf")):
+            font_id = QFontDatabase.addApplicationFont(str(ttf))
+            if font_id >= 0:
+                loaded.extend(QFontDatabase.applicationFontFamilies(font_id))
+    _FONT_FAMILIES_LOADED = list(dict.fromkeys(loaded))
+    _FONTS_REGISTERED = True
+    return list(_FONT_FAMILIES_LOADED)
 
 INTERACTION_COLORS: dict[str, dict[str, str]] = {
     "light": {
@@ -271,8 +317,12 @@ QMenu::item:selected {{
 
 QWidget {{
     color: {p['text']};
-    font-family: "Inter", "Segoe UI", "Ubuntu", "Helvetica Neue", sans-serif;
+    font-family: "IBM Plex Sans", "Inter", "Segoe UI", "SF Pro Text", "Ubuntu", sans-serif;
     font-size: 9.5pt;
+}}
+
+QLabel[mono="true"], QLabel[role="mono"], QLineEdit[mono="true"], QTextEdit[mono="true"], QPlainTextEdit[mono="true"] {{
+    font-family: "IBM Plex Mono", "JetBrains Mono", "Consolas", "Menlo", monospace;
 }}
 
 QToolTip {{
@@ -969,6 +1019,74 @@ QLabel[role="kpi_value"] {{
     font-weight: 700;
     color: {p['text']};
 }}
+
+/* Pass 3 Precision Instrument Semantic Surfaces & Controls */
+QFrame[surface="card"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+
+QFrame[surface="subtle"] {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['border_soft']};
+    border-radius: 8px;
+}}
+
+QFrame[surface="footer_strip"] {{
+    background-color: {p['surface_container']};
+    border: none;
+    border-top: 1px solid {p['border']};
+}}
+
+QFrame[inspector_header="true"] {{
+    background-color: {p['surface_container']};
+    border: none;
+    border-bottom: 1px solid {p['border']};
+}}
+
+QPushButton[mode_segment="true"] {{
+    background-color: transparent;
+    color: {p['muted']};
+    border: 1px solid transparent;
+    border-radius: 14px;
+    padding: 5px 14px;
+    font-weight: 500;
+}}
+
+QPushButton[mode_segment="true"]:hover {{
+    color: {p['text']};
+    background-color: {p['surface_container_high']};
+}}
+
+QPushButton[mode_segment="true"]:checked {{
+    background-color: {p['primary']};
+    color: {p['primary_text']};
+    border-color: {p['primary']};
+    font-weight: 600;
+}}
+
+QPushButton[log_chip="true"] {{
+    background-color: transparent;
+    color: {p['muted']};
+    border: 1px solid {p['border']};
+    border-radius: 11px;
+    padding: 2px 9px;
+    font-size: 8.5pt;
+    font-weight: 500;
+}}
+
+QPushButton[log_chip="true"]:hover {{
+    background-color: {p['surface_container_high']};
+    color: {p['text']};
+}}
+
+QPushButton[log_chip="true"]:checked {{
+    background-color: {p['primary_tint']};
+    color: {p['selection_fg']};
+    border-color: {p['primary']};
+    font-weight: 600;
+}}
 """
 
 
@@ -984,6 +1102,7 @@ def repolish(widget: QWidget) -> None:
 def apply_theme(target: QApplication | QWidget, theme_name: str | None) -> str:
     """Apply CarbonDock QPalette and QSS stylesheet to the QApplication (or target widget)."""
     resolved = normalize_theme(theme_name)
+    register_bundled_fonts()
     pal = build_qpalette(resolved)
     qss = build_stylesheet(resolved)
     app = QApplication.instance()

@@ -49,6 +49,7 @@ from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.autopilot import evaluate_autopilot_plan
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.installer import build_install_plan
+from carbondock.core.logging_setup import log_project_event
 from carbondock.core.models import (
     BoxMode,
     DockingBox,
@@ -77,6 +78,7 @@ from carbondock.gui.environment_dialog import (
     _InstallProgressDialog,
 )
 from carbondock.gui.results_tab import ResultsTab
+from carbondock.gui.selection_store import SelectionStore
 from carbondock.gui.settings_tab import SettingsTab
 from carbondock.gui.start_lobby import StartLobbyWidget
 from carbondock.gui.stepper_rail import STEP_DEFINITIONS, StepperRail
@@ -118,6 +120,7 @@ class MainWindow(QMainWindow):
         self.config = config or CarbonDockConfig.load()
         self.tools = ToolRegistry.from_config(self.config)
         self.project: Project | None = None
+        self.selection = SelectionStore(self)
         self._target_boxes: dict[str, DockingBox] = {}
         self._offtarget_boxes: dict[str, DockingBox] = {}
         self._cocrystal_names: dict[str, str] = {}
@@ -643,6 +646,7 @@ class MainWindow(QMainWindow):
         self._offtarget_boxes.clear()
         self._sync_all_steps_from_project()
         self._record_recent_project(project)
+        log_project_event("created", name=project.name, path=project.work_dir)
         mode = target_mode or self._ui_mode
         if target_mode is not None:
             self.set_ui_mode(mode, persist=True)
@@ -660,6 +664,7 @@ class MainWindow(QMainWindow):
             self._target_boxes = {lig.id: project.target_box for lig in project.ligands}
         self._sync_all_steps_from_project()
         self._record_recent_project(project)
+        log_project_event("loaded", name=project.name, path=project.work_dir)
         if project.target is not None and project.target.source_path:
             self._trigger_cocrystal_name_lookup(Path(project.target.source_path))
 
@@ -1715,4 +1720,6 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self._cancel_event.set()
+        if self.project is not None:
+            log_project_event("closed", name=self.project.name, path=self.project.work_dir)
         event.accept()

@@ -83,8 +83,8 @@ def build_3dmol_html(
         script_tag = f"<script>\n{js_code}\n</script>"
     else:
         script_tag = '<script src="3Dmol-min.js"></script>'
-    bg = "#0F172A" if dark else "#FFFFFF"
-    fg = "#E2E8F0" if dark else "#1E293B"
+    bg = "#0F1419" if dark else "#FFFFFF"
+    fg = "#E2E8F0" if dark else "#181C1E"
     init_json = json.dumps(initial_payload) if initial_payload is not None else "null"
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -122,7 +122,7 @@ def build_3dmol_html(
     }}
     if (!viewer) {{
       viewer = $3Dmol.createViewer(document.getElementById('viewport'), {{
-        backgroundColor: state.dark ? '#0F172A' : '#FFFFFF'
+        backgroundColor: state.dark ? '#0F1419' : '#FFFFFF'
       }});
     }}
     return viewer;
@@ -132,7 +132,7 @@ def build_3dmol_html(
     const v = ensureViewer();
     if (!v) return;
     v.clear();
-    v.setBackgroundColor(state.dark ? '#0F172A' : '#FFFFFF');
+    v.setBackgroundColor(state.dark ? '#0F1419' : '#FFFFFF');
     const p = state.payload;
     if (!p) {{
       document.getElementById('overlay').textContent = 'Select a ligand pose to view in 3D';
@@ -181,7 +181,7 @@ def build_3dmol_html(
           {{
             fontSize: 12,
             fontColor: state.dark ? '#FDE68A' : '#92400E',
-            backgroundColor: state.dark ? '#1E293B' : '#FEF3C7',
+            backgroundColor: state.dark ? '#181E24' : '#FEF3C7',
             backgroundOpacity: 0.85
           }},
           hSel
@@ -232,8 +232,8 @@ def build_3dmol_html(
 
   window.cdSetTheme = function(isDark) {{
     state.dark = !!isDark;
-    document.body.style.background = state.dark ? '#0F172A' : '#FFFFFF';
-    document.body.style.color = state.dark ? '#E2E8F0' : '#1E293B';
+    document.body.style.background = state.dark ? '#0F1419' : '#FFFFFF';
+    document.body.style.color = state.dark ? '#E2E8F0' : '#181C1E';
     renderScene();
   }};
 
@@ -359,7 +359,7 @@ class Embedded3DViewerWidget(QWidget):
             clay = QVBoxLayout(card)
             clay.setAlignment(Qt.AlignmentFlag.AlignCenter)
             clay.setSpacing(10)
-            self.fallback_title = QLabel("3Dmol.js Offline Viewer", card)
+            self.fallback_title = QLabel("3Dmol.js Interactive Viewer", card)
             self.fallback_title.setStyleSheet("font-size: 11pt; font-weight: 700;")
             self.fallback_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             is_offscreen = os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen"
@@ -372,7 +372,7 @@ class Embedded3DViewerWidget(QWidget):
             else:
                 msg = (
                     "Embedded QtWebEngine viewport is unavailable in this Qt6 environment.\n"
-                    "You can view the exact offline 3Dmol.js scene with 'Open 3D in Browser', "
+                    "You can view the exact 3Dmol.js scene with 'Open 3D in Browser', "
                     "launch PyMOL, or install matching conda-forge qt6-webengine."
                 )
             self.fallback_lbl = QLabel(msg, card)
@@ -506,7 +506,7 @@ class Embedded3DViewerWidget(QWidget):
         }
         self._pending_payload = payload
         if self.fallback_card is not None:
-            self.fallback_title.setText(title or "3Dmol.js Offline Viewer")
+            self.fallback_title.setText(title or "3Dmol.js Interactive Viewer")
         self._push_payload(payload)
 
     def highlight_interaction(self, interaction: dict[str, Any] | None) -> None:
@@ -518,7 +518,7 @@ class Embedded3DViewerWidget(QWidget):
         self._pending_payload = None
         self._last_title = ""
         if self.fallback_card is not None:
-            self.fallback_title.setText("3Dmol.js Offline Viewer")
+            self.fallback_title.setText("3Dmol.js Interactive Viewer")
         self._push_payload(None)
 
     def apply_theme(self, theme_name: str) -> None:

@@ -74,6 +74,7 @@ from carbondock.core.runner import TaskRunner
 from carbondock.gui.about_dialog import _AboutDialog
 from carbondock.gui.activity_log import ActivityLogBar
 from carbondock.gui.basic_autopilot import BasicAutopilotWidget
+from carbondock.gui.busy_indicator import set_animations_enabled
 from carbondock.gui.environment_dialog import (
     _OPTIONAL_TOOLS,
     _EnvironmentTab,
@@ -134,6 +135,10 @@ class MainWindow(QMainWindow):
         self._in_lobby = True
         self._advanced_steps_dirty = True
         self._inspector_user_override: bool | None = None
+        _dock_pref = str(getattr(self.config.ui, "inspector_dock", "right") or "right").lower()
+        self._inspector_dock_mode: str = _dock_pref if _dock_pref in {"right", "left", "bottom", "float"} else "right"
+        self._inspector_float_dlg: QDialog | None = None
+        set_animations_enabled(bool(getattr(self.config.ui, "animations_enabled", True)))
         self._cancel_event = threading.Event()
         self._runners_lock = threading.Lock()
         self._active_runners: set[TaskRunner] = set()
@@ -242,7 +247,12 @@ class MainWindow(QMainWindow):
         f_lay.addWidget(self.next_btn)
         c_lay.addWidget(self.step_footer)
 
-        self.advanced_splitter = QSplitter(Qt.Orientation.Horizontal, self.advanced_workspace)
+        self._adv_content_col = content_col
+        self.advanced_v_splitter = QSplitter(Qt.Orientation.Vertical, self.advanced_workspace)
+        self.advanced_v_splitter.setObjectName("advanced_v_splitter")
+        self.advanced_v_splitter.setChildrenCollapsible(False)
+
+        self.advanced_splitter = QSplitter(Qt.Orientation.Horizontal, self.advanced_v_splitter)
         self.advanced_splitter.setObjectName("advanced_splitter")
         self.advanced_splitter.setChildrenCollapsible(False)
         self.advanced_splitter.addWidget(content_col)
@@ -254,7 +264,8 @@ class MainWindow(QMainWindow):
         self.advanced_splitter.setSizes([860, 560])
         self.right_inspector.hide()
 
-        ws_lay.addWidget(self.advanced_splitter, 1)
+        self.advanced_v_splitter.addWidget(self.advanced_splitter)
+        ws_lay.addWidget(self.advanced_v_splitter, 1)
         self.workspace_stack.addWidget(self.advanced_workspace)
         self.main_splitter.addWidget(self.workspace_stack)
 
@@ -273,8 +284,11 @@ class MainWindow(QMainWindow):
         self._env_tab: _EnvironmentTab | None = None
 
         self._wire_signals()
+        self.top_header.set_animations_enabled(bool(getattr(self.config.ui, "animations_enabled", True)))
         self._apply_ui_theme(self.config.ui.theme)
         self._mount_results_tab(self._ui_mode)
+        if self._inspector_dock_mode in {"left", "bottom"}:
+            self._set_inspector_dock_mode(self._inspector_dock_mode, persist=False)
         self.show_start_lobby()
         self._update_detected_engines_footer()
         self._update_header_badges()
@@ -344,6 +358,7 @@ class MainWindow(QMainWindow):
         self.top_header.about_requested.connect(self._show_about_dialog)
         self.top_header.mode_changed.connect(self._on_header_mode_changed)
         self.top_header.lobby_requested.connect(self.show_start_lobby)
+        self.top_header.animations_toggled.connect(self._on_animations_toggled)
 
         # Start Lobby
         self.start_lobby.project_created.connect(self._on_lobby_project_created)
@@ -376,10 +391,13 @@ class MainWindow(QMainWindow):
 
         # Right molecular inspector & SelectionStore sync
         self.right_inspector.residue_clicked.connect(self._on_inspector_residue_clicked)
+        self.right_inspector.dock_mode_requested.connect(self._set_inspector_dock_mode)
+        self.right_inspector.inspector_closed_requested.connect(lambda: self._on_inspector_toggled(False))
         self.selection.ligand_changed.connect(self._on_selection_ligand_changed)
 
         # Activity log drawer resize in splitter
         self.activity_log.drawer_toggled.connect(self._on_log_drawer_toggled)
+        self.activity_log.animations_stopped.connect(lambda: self._on_animations_toggled(False))
 
         # Step 1
         self.step1_project.project_created.connect(self._on_project_created)
@@ -478,12 +496,103 @@ class MainWindow(QMainWindow):
             self.results_tab.set_3d_toggle_available(True)
             self.results_tab.set_3d_viewer_visible(self._basic_3d_visible)
 
+    def _on_animations_toggled(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        set_animations_enabled(flag)
+        self.config.ui.animations_enabled = flag
+        self.config.save()
+        self.top_header.set_animations_enabled(flag)
+        self.activity_log.set_busy(self._active_workers > 0)
+
+    def _on_inspector_float_closed(self) -> None:
+        if self._inspector_dock_mode != "float":
+            return
+        self._set_inspector_dock_mode("right", persist=True)
+
+    def _set_inspector_dock_mode(self, mode: str, *, persist: bool = True) -> None:
+        target = mode if mode in {"right", "left", "bottom", "float"} else "right"
+        self._inspector_dock_mode = target
+        if persist:
+            self.config.ui.inspector_dock = target
+            self.config.save()
+
+        # Close/detach floating window when docking back into main workspace
+        if target != "float" and self._inspector_float_dlg is not None:
+            dlg = self._inspector_float_dlg
+            self._inspector_float_dlg = None
+            self.right_inspector.setParent(self.advanced_splitter)
+            dlg.blockSignals(True)
+            dlg.close()
+            dlg.deleteLater()
+
+        was_visible = self.right_inspector.isVisible() or (
+            self._inspector_user_override is True
+        ) or (
+            self._inspector_user_override is None
+            and self._ui_mode == "advanced"
+            and self.step_stack.currentIndex() in {2, 3, 4, 5, 7}
+        )
+
+        if target == "float":
+            if self._inspector_float_dlg is None:
+                dlg = QDialog(self)
+                dlg.setObjectName("inspector_float_dialog")
+                dlg.setWindowTitle("CarbonDock — Molecular Inspector (3D + 2D)")
+                dlg.resize(560, 760)
+                d_lay = QVBoxLayout(dlg)
+                d_lay.setContentsMargins(0, 0, 0, 0)
+                d_lay.setSpacing(0)
+                self.right_inspector.setParent(dlg)
+                d_lay.addWidget(self.right_inspector, 1)
+                dlg.finished.connect(lambda _r=0: self._on_inspector_float_closed())
+                self._inspector_float_dlg = dlg
+            self.right_inspector.set_dock_orientation("float")
+            self.right_inspector.setVisible(True)
+            if was_visible or self._ui_mode == "advanced":
+                self._inspector_float_dlg.show()
+                self._inspector_float_dlg.raise_()
+        elif target == "bottom":
+            self.advanced_v_splitter.addWidget(self.right_inspector)
+            self.advanced_v_splitter.setStretchFactor(0, 3)
+            self.advanced_v_splitter.setStretchFactor(1, 2)
+            self.right_inspector.set_dock_orientation("bottom")
+            self.right_inspector.setVisible(was_visible)
+            if was_visible:
+                total_h = max(600, self.advanced_v_splitter.height())
+                self.advanced_v_splitter.setSizes([int(total_h * 0.58), max(240, int(total_h * 0.42))])
+        else:
+            if target == "left":
+                self.advanced_splitter.insertWidget(0, self.right_inspector)
+                self.advanced_splitter.setStretchFactor(0, 2)
+                self.advanced_splitter.setStretchFactor(1, 3)
+                total_w = max(900, self.advanced_splitter.width())
+                self.advanced_splitter.setSizes([max(420, int(total_w * 0.40)), max(480, int(total_w * 0.60))])
+            else:
+                self.advanced_splitter.addWidget(self.right_inspector)
+                self.advanced_splitter.setStretchFactor(0, 3)
+                self.advanced_splitter.setStretchFactor(1, 2)
+                total_w = max(900, self.advanced_splitter.width())
+                self.advanced_splitter.setSizes([max(480, int(total_w * 0.60)), max(420, int(total_w * 0.40))])
+            self.right_inspector.set_dock_orientation(target)
+            self.right_inspector.setVisible(was_visible)
+
+        if was_visible:
+            self._refresh_right_inspector_for_step(self.step_stack.currentIndex())
+
     def _on_inspector_toggled(self, visible: bool) -> None:
-        self._inspector_user_override = bool(visible)
-        self.right_inspector.setVisible(bool(visible))
-        self.step4_ligands.set_inline_preview_visible(not bool(visible))
+        show = bool(visible)
+        self._inspector_user_override = show
+        if self._inspector_dock_mode == "float" and self._inspector_float_dlg is not None:
+            self._inspector_float_dlg.setVisible(show)
+        self.right_inspector.setVisible(show)
+        self.stepper_rail.inspector_toggle_btn.blockSignals(True)
+        self.stepper_rail.inspector_toggle_btn.setChecked(show)
+        self.stepper_rail.inspector_toggle_btn.blockSignals(False)
+        self.step4_ligands.set_inline_preview_visible(not show)
         self.stepper_rail.apply_theme(self.config.ui.theme)
-        if visible:
+        if show:
+            if self._inspector_dock_mode == "float" and self._inspector_float_dlg is None:
+                self._set_inspector_dock_mode("float", persist=False)
             self._refresh_right_inspector_for_step(self.step_stack.currentIndex())
 
     def _refresh_right_inspector_for_step(self, step_index: int) -> None:
@@ -638,6 +747,10 @@ class MainWindow(QMainWindow):
 
         default_show = clamped in {2, 3, 4, 5, 7}
         show_insp = self._inspector_user_override if self._inspector_user_override is not None else default_show
+        if self._inspector_dock_mode == "float" and self._inspector_float_dlg is not None:
+            self._inspector_float_dlg.setVisible(show_insp)
+        elif show_insp and self._inspector_dock_mode == "float" and self._inspector_float_dlg is None:
+            self._set_inspector_dock_mode("float", persist=False)
         self.right_inspector.setVisible(show_insp)
         self.step4_ligands.set_inline_preview_visible(not show_insp)
         self.stepper_rail.inspector_toggle_btn.blockSignals(True)
@@ -1308,6 +1421,9 @@ class MainWindow(QMainWindow):
         self.step6_pocket.apply_config(cfg)
         self.step7_run.apply_config(cfg)
         self.results_tab.apply_config(cfg)
+        anim_flag = bool(getattr(cfg.ui, "animations_enabled", True))
+        set_animations_enabled(anim_flag)
+        self.top_header.set_animations_enabled(anim_flag)
         self._apply_ui_theme(cfg.ui.theme)
         self.activity_log.append_log("info", "Global configuration updated.")
 
@@ -1351,6 +1467,7 @@ class MainWindow(QMainWindow):
         self._active_workers += 1
         label = busy_message or f"Running {worker.name}..."
         self.activity_log.set_progress(0, 0, label)
+        self.activity_log.set_busy(True, label)
         worker.signals.log.connect(self.activity_log.append_log)
 
         def _handle_finished(res: Any, w: FunctionWorker = worker) -> None:
@@ -1375,6 +1492,7 @@ class MainWindow(QMainWindow):
         self._active_workers = max(0, self._active_workers - 1)
         if self._active_workers == 0:
             self.activity_log.clear_progress()
+            self.activity_log.set_busy(False)
 
     def _register_runner(self, runner: TaskRunner) -> None:
         with self._runners_lock:
@@ -1390,6 +1508,7 @@ class MainWindow(QMainWindow):
         self._active_workers = max(0, self._active_workers - 1)
         if self._active_workers == 0:
             self.activity_log.clear_progress()
+            self.activity_log.set_busy(False)
         self.step5_prep.set_running(False, "Preparation failed — check Activity Log.")
         self.step7_run.set_running(False, "Docking failed — check Activity Log.")
         self.basic_autopilot.set_running(False, "Execution failed — check Activity Log.")
@@ -2021,6 +2140,11 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self._cancel_event.set()
+        if self._inspector_float_dlg is not None:
+            dlg = self._inspector_float_dlg
+            self._inspector_float_dlg = None
+            dlg.blockSignals(True)
+            dlg.close()
         if self.project is not None:
             log_project_event("closed", name=self.project.name, path=self.project.work_dir)
         event.accept()

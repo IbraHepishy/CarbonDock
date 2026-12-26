@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from carbondock.gui.busy_indicator import MolecularSpinnerWidget, are_animations_enabled, set_animations_enabled
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
@@ -110,6 +111,7 @@ class ActivityLogBar(QWidget):
     """Compact 32px bottom log bar paired with a Stitch-style dark monospace console drawer."""
 
     drawer_toggled = Signal(bool)
+    animations_stopped = Signal()
 
     BAR_HEIGHT = 32
     DRAWER_MIN_HEIGHT = 110
@@ -306,6 +308,19 @@ class ActivityLogBar(QWidget):
         self.latest_msg.setProperty("role", "log_summary")
         b_lay.addWidget(self.latest_msg, 1)
 
+        self.busy_spinner = MolecularSpinnerWidget(self.bar, size=16)
+        self.busy_spinner.hide()
+        b_lay.addWidget(self.busy_spinner)
+
+        self.stop_anim_btn = QPushButton("Stop Anim", self.bar)
+        self.stop_anim_btn.setObjectName("log_btn_stop_anim")
+        self.stop_anim_btn.setProperty("anim_stop", True)
+        self.stop_anim_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_anim_btn.setToolTip("Stop processing animation (work continues in background)")
+        self.stop_anim_btn.setFixedHeight(20)
+        self.stop_anim_btn.hide()
+        b_lay.addWidget(self.stop_anim_btn)
+
         self.progress_bar = QProgressBar(self.bar)
         self.progress_bar.setFixedWidth(150)
         self.progress_bar.setFixedHeight(14)
@@ -339,6 +354,7 @@ class ActivityLogBar(QWidget):
             chip.toggled.connect(self._on_source_chip_toggled)
         self.clear_btn.clicked.connect(self.clear_logs)
         self.save_btn.clicked.connect(self._save_log)
+        self.stop_anim_btn.clicked.connect(self._on_stop_anim_clicked)
 
         self.setMinimumHeight(self.BAR_HEIGHT)
         self.setMaximumHeight(self.BAR_HEIGHT)
@@ -408,6 +424,20 @@ class ActivityLogBar(QWidget):
             self.expand_btn.setText("Expand Log")
             self.expand_btn.setIcon(svg_icon("chevron-up", color=p["primary"], size=13, theme=self._theme))
         self.drawer_toggled.emit(self._expanded)
+
+    def set_busy(self, busy: bool, message: str | None = None) -> None:
+        """Show/hide lightweight processing spinner and Stop Anim button."""
+        is_busy = bool(busy)
+        self.busy_spinner.set_running(is_busy)
+        self.stop_anim_btn.setVisible(is_busy and are_animations_enabled())
+        if message:
+            self.latest_msg.setText(self._single_line(message))
+            self.latest_msg.setToolTip(message)
+
+    def _on_stop_anim_clicked(self) -> None:
+        set_animations_enabled(False)
+        self.stop_anim_btn.hide()
+        self.animations_stopped.emit()
 
     def set_progress(self, done: int, total: int, message: str | None = None) -> None:
         if total > 0:
@@ -550,6 +580,7 @@ class ActivityLogBar(QWidget):
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
+        self.busy_spinner.apply_theme(self._theme)
         self.bar_icon_lbl.setPixmap(svg_icon("terminal", color=p["muted"], size=14, theme=self._theme).pixmap(14, 14))
         self.drawer_icon_lbl.setPixmap(svg_icon("terminal", color=p["primary"], size=15, theme=self._theme).pixmap(15, 15))
         self.autoscroll_btn.setIcon(svg_icon("arrow-down-to-line", color=p["primary"], size=13, theme=self._theme))

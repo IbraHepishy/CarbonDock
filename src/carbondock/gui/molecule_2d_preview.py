@@ -71,7 +71,14 @@ def _load_rdkit_mol(ligand: LigandItem):
     return None
 
 
-def _render_mol_png(mol, width: int, height: int, dark: bool) -> bytes | None:
+def _render_mol_png(
+    mol,
+    width: int,
+    height: int,
+    dark: bool,
+    *,
+    transparent: bool = False,
+) -> bytes | None:
     if not _HAS_RDKIT_DRAW or rdMolDraw2D is None or rdDepictor is None or Chem is None:
         return None
     try:
@@ -95,17 +102,19 @@ def _render_mol_png(mol, width: int, height: int, dark: bool) -> bytes | None:
             opts.minFontSize = 14
         if dark:
             rdMolDraw2D.SetDarkMode(opts)
-            opts.setBackgroundColour((0.059, 0.090, 0.165, 1.0))  # #0F172A
             if hasattr(opts, "updateAtomPalette"):
                 opts.updateAtomPalette(_DARK_ATOM_PALETTE)
             if hasattr(opts, "setSymbolColour"):
                 opts.setSymbolColour((0.945, 0.961, 0.976, 1.0))
             if hasattr(opts, "bondLineWidth"):
                 opts.bondLineWidth = 2.4
+            opts.setBackgroundColour((0.0, 0.0, 0.0, 0.0) if transparent else (0.059, 0.090, 0.165, 1.0))
         else:
-            opts.setBackgroundColour((1.0, 1.0, 1.0, 1.0))
+            opts.setBackgroundColour((0.0, 0.0, 0.0, 0.0) if transparent else (1.0, 1.0, 1.0, 1.0))
             if hasattr(opts, "bondLineWidth"):
                 opts.bondLineWidth = 2.2
+        if transparent and hasattr(opts, "clearBackground"):
+            opts.clearBackground = False
         drawer.DrawMolecule(mol_2d)
         drawer.FinishDrawing()
         return bytes(drawer.GetDrawingText())

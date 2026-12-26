@@ -828,3 +828,170 @@ def test_qtbot_pass3e_exit_criteria_zero_inline_qss_object_names_and_1280x720(qt
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_qtbot_ui_polish_diagrams_docks_animations_and_results(qtbot, tmp_path: Path) -> None:
+    from PySide6.QtCore import Qt
+
+    from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+    from carbondock.chemistry.structure import StructureInfo
+    from carbondock.core.models import (
+        BoxMode,
+        DockingBox,
+        LigandDescriptors,
+        LigandItem,
+        LigandStatus,
+        PoseResult,
+        Project,
+        Receptor,
+    )
+    from carbondock.core.project_io import create_project_dirs
+    from carbondock.gui.busy_indicator import MolecularSpinnerWidget, are_animations_enabled, set_animations_enabled
+    from carbondock.gui.main_window import MainWindow
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "advanced"
+    win = MainWindow(config=cfg)
+    qtbot.addWidget(win)
+    try:
+        win.resize(1440, 900)
+        win.show()
+
+        # 1) Basic | Advanced pill geometry fixed (no squared-inside-oval)
+        assert win.top_header.mode_switch_frame.height() == 28
+        assert win.top_header.basic_mode_btn.height() == 22
+        assert win.top_header.advanced_mode_btn.height() == 22
+
+        # Build miniature holo project with real tutorial ligand if available, else SMILES
+        holo = tmp_path / "holo_polish.pdb"
+        holo.write_text(
+            _atom_line("ATOM", 1, "CA", "LEU", "A", 718, 2.0, 2.0, 0.0, "C")
+            + _atom_line("ATOM", 2, "NZ", "LYS", "A", 745, -2.5, 1.5, 0.0, "N")
+            + _atom_line("ATOM", 3, "N", "MET", "A", 793, 0.0, -3.0, 0.0, "N")
+            + _atom_line("ATOM", 4, "OD1", "ASP", "A", 855, 3.0, -2.0, 0.0, "O")
+            + _atom_line("HETATM", 5, "C1", "LIG", "A", 999, 0.0, 0.0, 0.0, "C")
+            + _atom_line("HETATM", 6, "C2", "LIG", "A", 999, 1.4, 0.0, 0.0, "C")
+            + _atom_line("HETATM", 7, "O1", "LIG", "A", 999, 2.1, 1.2, 0.0, "O")
+            + "END\n",
+            encoding="utf-8",
+        )
+        proj = Project(
+            name="PolishTest",
+            location=tmp_path,
+            target=Receptor(name="holo_polish", source_path=holo, selected_chains=["A"]),
+        )
+        create_project_dirs(proj)
+        lig = LigandItem(
+            id="lig_0001",
+            name="Gefitinib",
+            source_path=holo,
+            format="pdb",
+            smiles="COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1",
+            status=LigandStatus.COMPLETED,
+            descriptors=LigandDescriptors(mw=446.9, logp=3.8, qed=0.62),
+            target_poses=[
+                PoseResult(pose_id=1, affinity_kcal=-9.4, cnn_score=0.81, pdb_path=holo, bond_order_preserved=True),
+                PoseResult(pose_id=2, affinity_kcal=-8.6, cnn_score=0.64, pdb_path=holo, bond_order_preserved=True),
+            ],
+        )
+        proj.add_ligand(lig)
+        win._on_project_created(proj, target_mode="advanced")
+
+        # 2) RightMolecularInspector default 3D viewport is NOT collapsed
+        win.go_to_step(7)
+        qtbot.wait(30)
+        assert not win.right_inspector.isHidden()
+        assert win.right_inspector.top_3d_card.height() >= 200
+        assert win.right_inspector.bottom_2d_card.height() >= 160
+
+        # 3) Independent close/restore sub-panels + all 4 dock modes
+        win.right_inspector.set_subpanel_visible("3d", False)
+        assert win.right_inspector.top_3d_card.isHidden()
+        assert not win.right_inspector.restore_bar.isHidden()
+        win.right_inspector.btn_restore_3d.click()
+        assert not win.right_inspector.top_3d_card.isHidden()
+        assert win.right_inspector.restore_bar.isHidden()
+
+        win._set_inspector_dock_mode("bottom", persist=False)
+        qtbot.wait(20)
+        assert win.right_inspector.vertical_splitter.orientation() == Qt.Orientation.Horizontal
+
+        win._set_inspector_dock_mode("left", persist=False)
+        qtbot.wait(20)
+        assert win.advanced_splitter.indexOf(win.right_inspector) == 0
+
+        win._set_inspector_dock_mode("float", persist=False)
+        qtbot.wait(20)
+        assert win._inspector_float_dlg is not None and not win._inspector_float_dlg.isHidden()
+
+        win._set_inspector_dock_mode("right", persist=False)
+        qtbot.wait(20)
+        assert win._inspector_float_dlg is None
+        assert win.advanced_splitter.indexOf(win.right_inspector) == 1
+
+        # 4) 2D Interactions (no ugly square frame) & 2D Pocket (real RDKit structure, not ligand-name box)
+        rep = PLIPReport(
+            ligand_id="lig_0001",
+            ligand_name="Gefitinib",
+            receptor_name="holo_polish",
+            pose_id=1,
+            binding_sites=[
+                BindingSiteProfile(
+                    bsid="AQ4:A:999",
+                    ligand_name="AQ4",
+                    ligand_type="SMALLMOLECULE",
+                    chain="A",
+                    position="999",
+                    interactions=[
+                        InteractionRecord(kind="hbond", res_type="MET", res_nr="793", res_chain="A", distance=2.9),
+                        InteractionRecord(kind="hydrophobic", res_type="LEU", res_nr="718", res_chain="A", distance=3.7),
+                        InteractionRecord(kind="salt_bridge", res_type="LYS", res_nr="745", res_chain="A", distance=3.4),
+                    ],
+                )
+            ],
+        )
+        win.right_inspector.interaction_diagram.set_interactions(lig, rep, pose_id=1)
+        inter_pm = win.right_inspector.interaction_diagram.canvas._ligand_pm
+        assert inter_pm is not None and not inter_pm.isNull()
+        inter_svg = win.right_inspector.interaction_diagram.export_svg(tmp_path / "inter.svg").read_text(encoding="utf-8")
+        assert "<svg" in inter_svg and "MET793" in inter_svg and "LEU718" in inter_svg
+
+        info = StructureInfo.from_cache(holo)
+        box = DockingBox(mode=BoxMode.HETERO, center=(0.0, 0.0, 0.0), size=(20.0, 20.0, 20.0), selection="A:LIG:999")
+        win.right_inspector.pocket_diagram.set_pocket_context(info, box=box, ligand_label="AQ4", fallback_ligand=lig)
+        pocket_pm = win.right_inspector.pocket_diagram.canvas._ligand_pm
+        assert pocket_pm is not None and not pocket_pm.isNull()
+        pocket_svg = win.right_inspector.pocket_diagram.export_svg(tmp_path / "pocket.svg").read_text(encoding="utf-8")
+        assert "<svg" in pocket_svg
+        assert ">AQ4<" not in pocket_svg  # no ligand-name square replacing 2D structure
+        assert win.results_tab.pymol_btn.isHidden()
+
+        # 5) Lightweight spinner + global pause / Stop Anim button
+        set_animations_enabled(True)
+        assert are_animations_enabled()
+        sp = MolecularSpinnerWidget(win)
+        sp.set_running(True)
+        assert sp._timer.isActive()
+        win.activity_log.set_busy(True, "Working…")
+        assert not win.activity_log.stop_anim_btn.isHidden()
+        win.activity_log.stop_anim_btn.click()
+        assert not are_animations_enabled()
+        assert not sp._timer.isActive()
+        assert win.activity_log.stop_anim_btn.isHidden()
+        set_animations_enabled(True)
+
+        # 6) Stitch Step 8 pose selector chip bar & collapsible detail drawer
+        win.results_tab.set_project(proj)
+        assert len(win.results_tab._pose_chips) == 2
+        win.results_tab._pose_chips[1].click()
+        qtbot.wait(10)
+        sel = win.results_tab._selected_poses()
+        assert sel and sel[0].pose_id == 2
+        win.results_tab.toggle_details_btn.setChecked(False)
+        assert win.results_tab.detail_splitter.isHidden()
+        win.results_tab.toggle_details_btn.setChecked(True)
+        assert not win.results_tab.detail_splitter.isHidden()
+    finally:
+        set_animations_enabled(True)
+        win.close()
+        win.deleteLater()

@@ -1,10 +1,11 @@
-"""2D radial binding-pocket environment diagram with SVG export."""
+"""Organic 2D radial binding-pocket diagram showing the real 2D ligand structure (no name square)."""
 
 from __future__ import annotations
 
 import html
 import math
 from pathlib import Path
+import tempfile
 from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -23,9 +24,9 @@ from carbondock.chemistry.filters import _load_rdkit_mol
 from carbondock.chemistry.pockets import PocketInfo
 from carbondock.chemistry.sequence_pocket import extract_pocket_residues
 from carbondock.chemistry.structure import StructureInfo
-from carbondock.core.models import DockingBox
+from carbondock.core.models import DockingBox, LigandItem
 from carbondock.gui.icons import svg_icon
-from carbondock.gui.molecule_2d_preview import _render_mol_png
+from carbondock.gui.molecule_2d_preview import _load_rdkit_mol as _load_ligand_item_mol, _render_mol_png
 from carbondock.gui.theme import get_palette, normalize_theme
 
 
@@ -70,7 +71,7 @@ def _spread_angles(items: list[dict[str, Any]]) -> list[float]:
 
 
 class _PocketDiagramCanvas(QWidget):
-    """Custom QPainter radial pocket environment diagram."""
+    """Custom QPainter radial pocket diagram with floating transparent 2D ligand depiction."""
 
     residue_clicked = Signal(str, int, str)
 
@@ -78,11 +79,10 @@ class _PocketDiagramCanvas(QWidget):
         super().__init__(parent)
         self._theme = "light"
         self._residues: list[dict[str, Any]] = []
-        self._center_label = "Pocket"
         self._ligand_pm: QPixmap | None = None
         self._selected: tuple[str, int] = ("", -1)
         self._hit_boxes: list[tuple[QRectF, dict[str, Any]]] = []
-        self.setMinimumHeight(200)
+        self.setMinimumHeight(180)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_theme(self, theme_name: str) -> None:
@@ -93,11 +93,9 @@ class _PocketDiagramCanvas(QWidget):
         self,
         residues: list[dict[str, Any]],
         *,
-        center_label: str = "Pocket",
         ligand_pm: QPixmap | None = None,
     ) -> None:
         self._residues = list(residues)
-        self._center_label = center_label or "Pocket"
         self._ligand_pm = ligand_pm
         self.update()
 
@@ -107,6 +105,7 @@ class _PocketDiagramCanvas(QWidget):
 
     def paintEvent(self, _event) -> None:  # type: ignore[override]
         p = get_palette(self._theme)
+        is_dark = self._theme == "dark"
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(self.rect(), QColor(p["surface_bg"]))
@@ -118,50 +117,55 @@ class _PocketDiagramCanvas(QWidget):
 
         if not self._residues:
             painter.setPen(QColor(p["muted"]))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Select or compute a pocket / box to view 2D environment.")
+            painter.drawText(
+                self.rect().adjusted(16, 16, -16, -16),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                "Select or compute a pocket / box to view its 2D environment.",
+            )
             painter.end()
             return
 
-        rx = max(72.0, min(w * 0.36, 175.0))
-        ry = max(54.0, min(h * 0.34, 88.0))
+        rx = max(78.0, min(w * 0.35, 175.0))
+        ry = max(56.0, min(h * 0.34, 92.0))
 
-        # Dashed pocket boundary ellipse
-        dash_pen = QPen(QColor(p["border"]), 1.3, Qt.PenStyle.DashLine)
-        painter.setPen(dash_pen)
-        painter.setBrush(QColor(p["subtle_bg"]))
+        # Soft concentric cavity contour halo (no harsh boxes!)
+        outer_halo = QColor(p["primary"])
+        outer_halo.setAlpha(14 if is_dark else 9)
+        painter.setPen(QPen(QColor(p["border"]), 1.1, Qt.PenStyle.DashLine))
+        painter.setBrush(outer_halo)
         painter.drawEllipse(QPointF(cx, cy), rx, ry)
 
-        # Central ligand depiction or label badge
+        # Central transparent 2D Kekulé structure — NEVER a text name square!
         if self._ligand_pm is not None and not self._ligand_pm.isNull():
-            lw = min(116, int(rx * 0.95))
-            lh = min(78, int(ry * 0.95))
-            scaled = self._ligand_pm.scaled(lw, lh, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            frame_rect = QRectF(cx - scaled.width() * 0.5 - 6, cy - scaled.height() * 0.5 - 6, scaled.width() + 12, scaled.height() + 12)
-            painter.setPen(QPen(QColor(p["border_soft"]), 1.0))
-            painter.setBrush(QColor("#0F1419" if self._theme == "dark" else "#FFFFFF"))
-            painter.drawRoundedRect(frame_rect, 8, 8)
+            lw = min(156, int(rx * 1.25))
+            lh = min(102, int(ry * 1.22))
+            scaled = self._ligand_pm.scaled(
+                lw,
+                lh,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
             painter.drawPixmap(int(cx - scaled.width() * 0.5), int(cy - scaled.height() * 0.5), scaled)
         else:
-            badge_rect = QRectF(cx - 46, cy - 18, 92, 36)
-            painter.setPen(QPen(QColor(p["primary"]), 1.6))
-            painter.setBrush(QColor(p["primary_tint"]))
-            painter.drawRoundedRect(badge_rect, 8, 8)
-            font_c = QFont("IBM Plex Mono")
-            font_c.setPixelSize(11)
-            font_c.setBold(True)
-            painter.setFont(font_c)
-            painter.setPen(QColor(p["selection_fg"]))
-            painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, self._center_label[:12])
+            # Truly apo cavity: calm empty pocket contour ring + crosshair dot
+            inner_col = QColor(p["primary"])
+            inner_col.setAlpha(120)
+            painter.setPen(QPen(inner_col, 1.3, Qt.PenStyle.DotLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(cx, cy), min(28.0, rx * 0.32), min(22.0, ry * 0.32))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(inner_col)
+            painter.drawEllipse(QPointF(cx, cy), 3.0, 3.0)
 
-        # Surrounding radial residue pills
+        # Surrounding radial full-capsule residue pills
         angles = _spread_angles(self._residues)
-        pill_w = 82.0
-        pill_h = 30.0
+        pill_w = 88.0
+        pill_h = 28.0
         font_top = QFont("IBM Plex Mono")
         font_top.setPixelSize(10)
         font_top.setBold(True)
         font_sub = QFont("IBM Plex Sans")
-        font_sub.setPixelSize(9)
+        font_sub.setPixelSize(8)
 
         for res, ang in zip(self._residues, angles):
             px = cx + math.cos(ang) * (rx + 18.0)
@@ -170,27 +174,45 @@ class _PocketDiagramCanvas(QWidget):
             py = max(pill_h * 0.5 + 6, min(h - pill_h * 0.5 - 6, py))
             rect = QRectF(px - pill_w * 0.5, py - pill_h * 0.5, pill_w, pill_h)
 
-            bg_hex, bd_hex, fg_hex = _role_colors(str(res.get("role", "polar")), self._theme)
+            role = str(res.get("role", "polar"))
+            bg_hex, bd_hex, fg_hex = _role_colors(role, self._theme)
+            bd_col = QColor(bd_hex)
             is_sel = (str(res["chain"]), int(res["resi"])) == self._selected
 
-            # Subtle connector spoke
-            painter.setPen(QPen(QColor(bd_hex), 1.0, Qt.PenStyle.DotLine))
-            painter.drawLine(QPointF(cx, cy), QPointF(px, py))
+            # Delicate radial dotted spoke
+            spoke_col = QColor(bd_hex)
+            spoke_col.setAlpha(135)
+            painter.setPen(QPen(spoke_col, 1.0, Qt.PenStyle.DotLine))
+            start_pt = QPointF(cx + math.cos(ang) * (rx * 0.58), cy + math.sin(ang) * (ry * 0.58))
+            end_pt = QPointF(px - math.cos(ang) * 28.0, py - math.sin(ang) * 14.0)
+            painter.drawLine(start_pt, end_pt)
 
-            painter.setPen(QPen(QColor(p["primary"] if is_sel else bd_hex), 2.2 if is_sel else 1.2))
-            painter.setBrush(QColor(bg_hex))
-            painter.drawRoundedRect(rect, 12, 12)
+            # Soft capsule pill (no sharp corners!)
+            fill_col = QColor(bg_hex)
+            fill_col.setAlpha(215 if is_dark else 235)
+            painter.setPen(QPen(QColor(p["primary"] if is_sel else bd_hex), 2.1 if is_sel else 1.15))
+            painter.setBrush(fill_col)
+            painter.drawRoundedRect(rect, pill_h * 0.5, pill_h * 0.5)
+
+            # Role accent dot on left
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(bd_col)
+            painter.drawEllipse(QPointF(rect.left() + 9, rect.center().y()), 2.8, 2.8)
 
             painter.setFont(font_top)
             painter.setPen(QColor(fg_hex))
-            top_rect = QRectF(rect.left() + 4, rect.top() + 2, rect.width() - 8, 14)
-            painter.drawText(top_rect, Qt.AlignmentFlag.AlignCenter, f"{res['resn']}{res['resi']}")
-
+            painter.drawText(
+                QRectF(rect.left() + 15, rect.top() + 1, rect.width() - 20, 14),
+                Qt.AlignmentFlag.AlignCenter,
+                f"{res['resn']}{res['resi']}",
+            )
             painter.setFont(font_sub)
-            sub_rect = QRectF(rect.left() + 4, rect.top() + 15, rect.width() - 8, 13)
-            role_lbl = _ROLE_SHORT.get(str(res.get("role", "")), "Pocket")
-            dist_lbl = f"{res['distance']:.1f} Å"
-            painter.drawText(sub_rect, Qt.AlignmentFlag.AlignCenter, f"{role_lbl} · {dist_lbl}")
+            role_lbl = _ROLE_SHORT.get(role, "Pocket")
+            painter.drawText(
+                QRectF(rect.left() + 15, rect.top() + 14, rect.width() - 20, 12),
+                Qt.AlignmentFlag.AlignCenter,
+                f"{role_lbl} · {res['distance']:.1f} Å",
+            )
 
             self._hit_boxes.append((rect, res))
 
@@ -212,7 +234,7 @@ class _PocketDiagramCanvas(QWidget):
 
 
 class PocketDiagram2DWidget(QFrame):
-    """2D Pocket Environment Diagram with SVG export (zero inline QSS)."""
+    """Organic 2D Pocket Environment Diagram with transparent RDKit ligand structure & SVG export."""
 
     residue_clicked = Signal(str, int, str)
 
@@ -221,7 +243,11 @@ class PocketDiagram2DWidget(QFrame):
         self.setObjectName("inspector_pocket_diagram")
         self._theme = "light"
         self._residues: list[dict[str, Any]] = []
-        self._center_label = "Pocket"
+        self._last_info: StructureInfo | None = None
+        self._last_box: DockingBox | None = None
+        self._last_pocket: PocketInfo | None = None
+        self._last_ref_path: Path | None = None
+        self._last_fallback_lig: LigandItem | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -230,7 +256,7 @@ class PocketDiagram2DWidget(QFrame):
         hdr = QFrame(self)
         hdr.setProperty("inspector_header", True)
         h_lay = QHBoxLayout(hdr)
-        h_lay.setContentsMargins(10, 6, 10, 6)
+        h_lay.setContentsMargins(10, 5, 10, 5)
         h_lay.setSpacing(8)
         title = QLabel("2D Pocket Environment", hdr)
         title.setProperty("role", "step_title")
@@ -256,6 +282,33 @@ class PocketDiagram2DWidget(QFrame):
         self.export_svg_btn.clicked.connect(self._save_svg_dialog)
         self.apply_theme("light")
 
+    def _resolve_ligand_mol(
+        self,
+        info: StructureInfo | None,
+        box: DockingBox | None,
+        ref_ligand_path: Path | None,
+        fallback_ligand: LigandItem | None,
+    ):
+        """Resolve an RDKit molecule for the pocket center (never falls back to a text box)."""
+        if ref_ligand_path is not None and ref_ligand_path.is_file():
+            mol = _load_rdkit_mol(ref_ligand_path, None)
+            if mol is not None:
+                return mol
+        if info is not None and box is not None and box.selection:
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    tmp_pdb = Path(td) / "pocket_het.pdb"
+                    info.extract_het_ligand(box.selection, tmp_pdb)
+                    if tmp_pdb.is_file():
+                        mol = _load_rdkit_mol(tmp_pdb, None)
+                        if mol is not None:
+                            return mol
+            except Exception:  # noqa: BLE001
+                pass
+        if fallback_ligand is not None:
+            return _load_ligand_item_mol(fallback_ligand)
+        return None
+
     def set_pocket_context(
         self,
         info: StructureInfo | None,
@@ -264,7 +317,15 @@ class PocketDiagram2DWidget(QFrame):
         pocket: PocketInfo | None = None,
         ligand_label: str = "",
         ref_ligand_path: Path | None = None,
+        fallback_ligand: LigandItem | None = None,
     ) -> None:
+        _ = ligand_label  # Intentionally never drawn as a central text box
+        self._last_info = info
+        self._last_box = box
+        self._last_pocket = pocket
+        self._last_ref_path = ref_ligand_path
+        self._last_fallback_lig = fallback_ligand
+
         center: tuple[float, float, float] | None = None
         size: tuple[float, float, float] | None = None
         if box is not None and box.center is not None:
@@ -276,39 +337,35 @@ class PocketDiagram2DWidget(QFrame):
 
         if info is None or center is None:
             self._residues = []
-            self._center_label = ligand_label or "Pocket"
-            self.canvas.set_data([], center_label=self._center_label, ligand_pm=None)
+            self.canvas.set_data([], ligand_pm=None)
             self.summary_lbl.setText("No pocket")
             return
 
         self._residues = extract_pocket_residues(info, center, size=size, cutoff=6.5, max_residues=10)
-        self._center_label = ligand_label or (f"Pocket {pocket.pocket_id}" if pocket is not None else "Box Center")
-
+        mol = self._resolve_ligand_mol(info, box, ref_ligand_path, fallback_ligand)
         lig_pm: QPixmap | None = None
-        if ref_ligand_path is not None and ref_ligand_path.is_file():
-            mol = _load_rdkit_mol(ref_ligand_path, None)
-            if mol is not None:
-                png_bytes = _render_mol_png(mol, 220, 150, dark=(self._theme == "dark"))
-                if png_bytes:
-                    lig_pm = QPixmap.fromImage(QImage.fromData(png_bytes))
+        if mol is not None:
+            png_bytes = _render_mol_png(mol, 300, 195, dark=(self._theme == "dark"), transparent=True)
+            if png_bytes:
+                lig_pm = QPixmap.fromImage(QImage.fromData(png_bytes))
 
-        self.canvas.set_data(self._residues, center_label=self._center_label, ligand_pm=lig_pm)
+        self.canvas.set_data(self._residues, ligand_pm=lig_pm)
         if size is not None:
             self.summary_lbl.setText(f"{len(self._residues)} res · {size[0]:.0f}×{size[1]:.0f}×{size[2]:.0f} Å")
         else:
             self.summary_lbl.setText(f"{len(self._residues)} res")
 
     def export_svg(self, path: Path | str) -> Path:
-        """Write a clean standalone SVG representation of the 2D pocket environment diagram."""
+        """Write a clean standalone SVG representation of the organic 2D pocket diagram."""
         p = get_palette(self._theme)
-        w, h = 520, 260
+        w, h = 540, 270
         cx, cy = w * 0.5, h * 0.5
-        rx, ry = 160.0, 82.0
+        rx, ry = 165.0, 84.0
         parts = [
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">',
             f'<rect width="{w}" height="{h}" fill="{p["surface_bg"]}"/>',
-            f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{p["subtle_bg"]}" '
-            f'stroke="{p["border"]}" stroke-width="1.5" stroke-dasharray="5 4"/>',
+            f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{p["primary"]}" fill-opacity="0.05" '
+            f'stroke="{p["border"]}" stroke-width="1.2" stroke-dasharray="5 4"/>',
         ]
         angles = _spread_angles(self._residues)
         for res, ang in zip(self._residues, angles):
@@ -318,15 +375,15 @@ class PocketDiagram2DWidget(QFrame):
             lbl = html.escape(f"{res['resn']}{res['resi']}")
             sub = html.escape(f"{_ROLE_SHORT.get(str(res.get('role', '')), 'Pocket')} · {res['distance']:.1f} Å")
             parts.append(
-                f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{px:.1f}" y2="{py:.1f}" '
-                f'stroke="{bd_hex}" stroke-width="1" stroke-dasharray="2 2"/>'
+                f'<line x1="{cx + math.cos(ang) * rx * 0.55:.1f}" y1="{cy + math.sin(ang) * ry * 0.55:.1f}" '
+                f'x2="{px:.1f}" y2="{py:.1f}" stroke="{bd_hex}" stroke-width="1" stroke-dasharray="2 2"/>'
             )
             parts.append(
-                f'<rect x="{px - 44:.1f}" y="{py - 16:.1f}" width="88" height="32" rx="12" '
-                f'fill="{bg_hex}" stroke="{bd_hex}" stroke-width="1.3"/>'
+                f'<rect x="{px - 44:.1f}" y="{py - 14:.1f}" width="88" height="28" rx="14" '
+                f'fill="{bg_hex}" stroke="{bd_hex}" stroke-width="1.2"/>'
             )
             parts.append(
-                f'<text x="{px:.1f}" y="{py - 2:.1f}" text-anchor="middle" fill="{fg_hex}" '
+                f'<text x="{px:.1f}" y="{py - 1:.1f}" text-anchor="middle" fill="{fg_hex}" '
                 f'font-family="IBM Plex Mono, monospace" font-size="10" font-weight="600">{lbl}</text>'
             )
             parts.append(
@@ -334,14 +391,10 @@ class PocketDiagram2DWidget(QFrame):
                 f'font-family="IBM Plex Sans, sans-serif" font-size="8">{sub}</text>'
             )
 
-        cl = html.escape(self._center_label[:16])
+        # Clean empty cavity ring (no name rectangle!)
         parts.append(
-            f'<rect x="{cx - 52:.1f}" y="{cy - 18:.1f}" width="104" height="36" rx="8" '
-            f'fill="{p["primary_tint"]}" stroke="{p["primary"]}" stroke-width="1.6"/>'
-        )
-        parts.append(
-            f'<text x="{cx:.1f}" y="{cy + 4:.1f}" text-anchor="middle" fill="{p["selection_fg"]}" '
-            f'font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600">{cl}</text>'
+            f'<ellipse cx="{cx}" cy="{cy}" rx="28" ry="22" fill="none" stroke="{p["primary"]}" '
+            f'stroke-width="1.2" stroke-dasharray="2 3" stroke-opacity="0.5"/>'
         )
         parts.append("</svg>")
         out = Path(path)
@@ -368,3 +421,11 @@ class PocketDiagram2DWidget(QFrame):
         p = get_palette(self._theme)
         self.export_svg_btn.setIcon(svg_icon("download", color=p["muted"], size=13, theme=self._theme))
         self.canvas.set_theme(self._theme)
+        if self._last_info is not None:
+            self.set_pocket_context(
+                self._last_info,
+                box=self._last_box,
+                pocket=self._last_pocket,
+                ref_ligand_path=self._last_ref_path,
+                fallback_ligand=self._last_fallback_lig,
+            )

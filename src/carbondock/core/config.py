@@ -160,6 +160,8 @@ class UIConfig:
     theme: str = "light"  # "light" | "dark"
     ui_mode: str = "basic"  # "basic" | "advanced"
     recent_projects: list[str] = field(default_factory=list)
+    animations_enabled: bool = True
+    inspector_dock: str = "right"  # "right" | "left" | "bottom" | "float"
 
 
 @dataclass
@@ -203,6 +205,9 @@ class CarbonDockConfig:
         ui_mode = "advanced" if mode_val == "advanced" else "basic"
         raw_recent = raw_ui.get("recent_projects") or []
         recent_projects = [str(p) for p in raw_recent if p] if isinstance(raw_recent, list) else []
+        anim_val = bool(raw_ui.get("animations_enabled", True))
+        dock_raw = str(raw_ui.get("inspector_dock", "right")).strip().lower()
+        inspector_dock = dock_raw if dock_raw in {"right", "left", "bottom", "float"} else "right"
         return cls(
             project=ProjectDefaultsConfig(**_filter_dataclass_kwargs(ProjectDefaultsConfig, data.get("project"))),
             pdb2pqr=PDB2PQRConfig(**_filter_dataclass_kwargs(PDB2PQRConfig, data.get("pdb2pqr"))),
@@ -218,7 +223,13 @@ class CarbonDockConfig:
             plip=PLIPConfig(**_filter_dataclass_kwargs(PLIPConfig, data.get("plip"))),
             batch=BatchConfig(**_filter_dataclass_kwargs(BatchConfig, data.get("batch"))),
             log=LogConfig(**_filter_dataclass_kwargs(LogConfig, data.get("log"))),
-            ui=UIConfig(theme=theme, ui_mode=ui_mode, recent_projects=recent_projects),
+            ui=UIConfig(
+                theme=theme,
+                ui_mode=ui_mode,
+                recent_projects=recent_projects,
+                animations_enabled=anim_val,
+                inspector_dock=inspector_dock,
+            ),
             tool_paths=tool_paths,
         )
 

@@ -1,16 +1,17 @@
-"""Persistent right-hand context-aware 3D (top) + 2D (bottom) Molecular Inspector."""
+"""Closable, resizable, redistributable 3D + 2D Molecular Inspector (Right/Left/Bottom/Float)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -24,11 +25,12 @@ from carbondock.chemistry.pockets import PocketInfo
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.models import DockingBox, LigandItem, PoseResult, Project
 from carbondock.gui.evidence_panel import EvidenceProfileWidget
+from carbondock.gui.icons import svg_icon
 from carbondock.gui.interaction_diagram_2d import InteractionDiagram2DWidget
 from carbondock.gui.molecule_2d_preview import LigandPreviewWidget
 from carbondock.gui.pocket_diagram_2d import PocketDiagram2DWidget
 from carbondock.gui.sequence_viewer import SequenceViewerWidget
-from carbondock.gui.theme import INTERACTION_COLORS, normalize_theme
+from carbondock.gui.theme import INTERACTION_COLORS, get_palette, normalize_theme
 from carbondock.gui.viewer_3d import Embedded3DViewerWidget
 
 
@@ -61,28 +63,54 @@ def serialize_plip_for_3d(report: PLIPReport | None, theme: str = "dark") -> lis
 
 
 class RightMolecularInspector(QFrame):
-    """Right lateral column stacking the shared 3Dmol.js viewport over context-aware 2D views."""
+    """Redistributable inspector stacking the shared 3Dmol.js viewport & context-aware 2D views."""
 
     residue_clicked = Signal(str, int, str)
+    dock_mode_requested = Signal(str)  # "right" | "left" | "bottom" | "float"
+    inspector_closed_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("right_molecular_inspector")
         self.setProperty("inspector_panel", True)
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(420)
         self._theme = "light"
         self._viewer_3d: Embedded3DViewerWidget | None = None
+        self._sized_once = False
+        self._dock_mode = "right"
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
+        # Slim auto-hiding restore strip when either 3D or 2D sub-panel is closed
+        self.restore_bar = QFrame(self)
+        self.restore_bar.setObjectName("inspector_restore_bar")
+        self.restore_bar.setProperty("inspector_restore_bar", True)
+        self.restore_bar.hide()
+        rb_lay = QHBoxLayout(self.restore_bar)
+        rb_lay.setContentsMargins(8, 3, 8, 3)
+        rb_lay.setSpacing(6)
+        self.btn_restore_3d = QPushButton("Show 3D Viewport", self.restore_bar)
+        self.btn_restore_3d.setObjectName("inspector_btn_restore_3d")
+        self.btn_restore_3d.setProperty("header_btn", "bordered")
+        self.btn_restore_3d.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_restore_2d = QPushButton("Show 2D Panel", self.restore_bar)
+        self.btn_restore_2d.setObjectName("inspector_btn_restore_2d")
+        self.btn_restore_2d.setProperty("header_btn", "bordered")
+        self.btn_restore_2d.setCursor(Qt.CursorShape.PointingHandCursor)
+        rb_lay.addWidget(self.btn_restore_3d)
+        rb_lay.addWidget(self.btn_restore_2d)
+        rb_lay.addStretch(1)
+        root.addWidget(self.restore_bar)
+
         self.vertical_splitter = QSplitter(Qt.Orientation.Vertical, self)
         self.vertical_splitter.setChildrenCollapsible(False)
 
-        # Top: Shared 3Dmol.js Viewport Host
+        # Top: Shared 3Dmol.js Viewport Host (generous default height so never collapsed!)
         self.top_3d_card = QFrame(self.vertical_splitter)
         self.top_3d_card.setObjectName("inspector_top_3d")
+        self.top_3d_card.setMinimumHeight(210)
         t_lay = QVBoxLayout(self.top_3d_card)
         t_lay.setContentsMargins(0, 0, 0, 0)
         t_lay.setSpacing(0)
@@ -90,8 +118,8 @@ class RightMolecularInspector(QFrame):
         hdr_3d = QFrame(self.top_3d_card)
         hdr_3d.setProperty("inspector_3d_header", True)
         h3_lay = QHBoxLayout(hdr_3d)
-        h3_lay.setContentsMargins(10, 5, 10, 5)
-        h3_lay.setSpacing(6)
+        h3_lay.setContentsMargins(10, 4, 6, 4)
+        h3_lay.setSpacing(5)
         dot = QLabel(hdr_3d)
         dot.setFixedSize(8, 8)
         dot.setProperty("dot", "success")
@@ -99,9 +127,39 @@ class RightMolecularInspector(QFrame):
         self.title_3d_lbl = QLabel("3Dmol.js · Molecular Viewport", hdr_3d)
         self.title_3d_lbl.setProperty("role", "inspector_3d_title")
         h3_lay.addWidget(self.title_3d_lbl, 1)
+
+        self.dock_pos_btn = QPushButton("", hdr_3d)
+        self.dock_pos_btn.setObjectName("inspector_btn_dock_pos")
+        self.dock_pos_btn.setProperty("inspector_3d_ctrl", True)
+        self.dock_pos_btn.setFixedSize(22, 22)
+        self.dock_pos_btn.setIconSize(QSize(13, 13))
+        self.dock_pos_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.dock_pos_btn.setToolTip("Move Inspector (Right / Left / Bottom / Float Window)")
+        self.dock_menu = QMenu(self.dock_pos_btn)
+        self.dock_pos_btn.setMenu(self.dock_menu)
+        h3_lay.addWidget(self.dock_pos_btn)
+
+        self.btn_close_3d = QPushButton("", hdr_3d)
+        self.btn_close_3d.setObjectName("inspector_btn_close_3d")
+        self.btn_close_3d.setProperty("inspector_3d_ctrl", True)
+        self.btn_close_3d.setFixedSize(22, 22)
+        self.btn_close_3d.setIconSize(QSize(13, 13))
+        self.btn_close_3d.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_3d.setToolTip("Close 3D Viewport to free space for 2D")
+        h3_lay.addWidget(self.btn_close_3d)
+
+        self.btn_close_all = QPushButton("", hdr_3d)
+        self.btn_close_all.setObjectName("inspector_btn_close_all")
+        self.btn_close_all.setProperty("inspector_3d_ctrl", True)
+        self.btn_close_all.setFixedSize(22, 22)
+        self.btn_close_all.setIconSize(QSize(13, 13))
+        self.btn_close_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_all.setToolTip("Hide Inspector panel")
+        h3_lay.addWidget(self.btn_close_all)
         t_lay.addWidget(hdr_3d)
 
         self.viewer_3d_host = QWidget(self.top_3d_card)
+        self.viewer_3d_host.setMinimumHeight(170)
         self._viewer_host_lay = QVBoxLayout(self.viewer_3d_host)
         self._viewer_host_lay.setContentsMargins(0, 0, 0, 0)
         self._viewer_host_lay.setSpacing(0)
@@ -110,6 +168,7 @@ class RightMolecularInspector(QFrame):
         # Bottom: Context-Aware 2D Stack
         self.bottom_2d_card = QFrame(self.vertical_splitter)
         self.bottom_2d_card.setObjectName("inspector_bottom_2d")
+        self.bottom_2d_card.setMinimumHeight(170)
         b_lay = QVBoxLayout(self.bottom_2d_card)
         b_lay.setContentsMargins(0, 0, 0, 0)
         b_lay.setSpacing(0)
@@ -145,7 +204,7 @@ class RightMolecularInspector(QFrame):
         r2_hdr = QFrame(self.results_2d_page)
         r2_hdr.setProperty("inspector_header", True)
         rh_lay = QHBoxLayout(r2_hdr)
-        rh_lay.setContentsMargins(8, 5, 8, 5)
+        rh_lay.setContentsMargins(8, 4, 6, 4)
         rh_lay.setSpacing(4)
 
         self._res_tab_group = QButtonGroup(self)
@@ -173,6 +232,15 @@ class RightMolecularInspector(QFrame):
         self.evidence_score_lbl.setProperty("mono", True)
         self.evidence_score_lbl.setProperty("role", "muted")
         rh_lay.addWidget(self.evidence_score_lbl)
+
+        self.btn_close_2d = QPushButton("", r2_hdr)
+        self.btn_close_2d.setObjectName("inspector_btn_close_2d")
+        self.btn_close_2d.setProperty("inspector_ctrl", True)
+        self.btn_close_2d.setFixedSize(22, 22)
+        self.btn_close_2d.setIconSize(QSize(13, 13))
+        self.btn_close_2d.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_2d.setToolTip("Close 2D Panel to free space for 3D")
+        rh_lay.addWidget(self.btn_close_2d)
         r2_lay.addWidget(r2_hdr)
 
         self.results_2d_inner = QStackedWidget(self.results_2d_page)
@@ -183,22 +251,112 @@ class RightMolecularInspector(QFrame):
         r2_lay.addWidget(self.results_2d_inner, 1)
         self.stack_2d.addWidget(self.results_2d_page)
 
+        # Dedicated small close bar for non-results 2D pages (Steps 3, 4-5, 6)
+        self.btn_close_2d_alt = QPushButton("", self.bottom_2d_card)
+        self.btn_close_2d_alt.setObjectName("inspector_btn_close_2d_alt")
+        self.btn_close_2d_alt.setProperty("inspector_ctrl", True)
+        self.btn_close_2d_alt.setFixedSize(22, 22)
+        self.btn_close_2d_alt.setIconSize(QSize(13, 13))
+        self.btn_close_2d_alt.setToolTip("Close 2D Panel to free space for 3D")
+        self.btn_close_2d_alt.hide()
+
         b_lay.addWidget(self.stack_2d, 1)
 
         self.vertical_splitter.addWidget(self.top_3d_card)
         self.vertical_splitter.addWidget(self.bottom_2d_card)
         self.vertical_splitter.setStretchFactor(0, 5)
         self.vertical_splitter.setStretchFactor(1, 5)
+        self.vertical_splitter.setSizes([420, 380])
         root.addWidget(self.vertical_splitter, 1)
 
         # Signals
         self.btn_tab_2d_inter.clicked.connect(lambda: self.results_2d_inner.setCurrentIndex(0))
         self.btn_tab_6d_ev.clicked.connect(lambda: self.results_2d_inner.setCurrentIndex(1))
+        self.btn_close_3d.clicked.connect(lambda: self.set_subpanel_visible("3d", False))
+        self.btn_close_2d.clicked.connect(lambda: self.set_subpanel_visible("2d", False))
+        self.btn_close_2d_alt.clicked.connect(lambda: self.set_subpanel_visible("2d", False))
+        self.btn_restore_3d.clicked.connect(lambda: self.set_subpanel_visible("3d", True))
+        self.btn_restore_2d.clicked.connect(lambda: self.set_subpanel_visible("2d", True))
+        self.btn_close_all.clicked.connect(self.inspector_closed_requested.emit)
         self.sequence_viewer.residue_clicked.connect(self.residue_clicked.emit)
         self.pocket_diagram.residue_clicked.connect(self.residue_clicked.emit)
         self.interaction_diagram.residue_clicked.connect(self.residue_clicked.emit)
 
+        self._rebuild_dock_menu()
         self.apply_theme("light")
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        if not self._sized_once:
+            self._sized_once = True
+            self._apply_balanced_splitter_sizes()
+
+    def _apply_balanced_splitter_sizes(self) -> None:
+        if self.vertical_splitter.orientation() == Qt.Orientation.Horizontal:
+            total = max(600, self.width())
+            self.vertical_splitter.setSizes([int(total * 0.50), int(total * 0.50)])
+        else:
+            total = max(480, self.height())
+            self.vertical_splitter.setSizes([max(210, int(total * 0.52)), max(170, int(total * 0.48))])
+
+    def _rebuild_dock_menu(self) -> None:
+        self.dock_menu.clear()
+        p = get_palette(self._theme)
+        items = (
+            ("right", "Dock Right", "dock-right"),
+            ("left", "Dock Left", "dock-left"),
+            ("bottom", "Dock Bottom (3D | 2D)", "dock-bottom"),
+            ("float", "Float Window", "external-window"),
+        )
+        for key, label, icon_name in items:
+            col = p["primary"] if self._dock_mode == key else p["muted"]
+            act = self.dock_menu.addAction(svg_icon(icon_name, color=col, size=13, theme=self._theme), label)
+            act.setCheckable(True)
+            act.setChecked(self._dock_mode == key)
+            act.triggered.connect(lambda _c=False, k=key: self.dock_mode_requested.emit(k))
+
+    def set_dock_orientation(self, dock_mode: str) -> None:
+        """Switch splitter axis when docked Bottom (horizontal 3D | 2D) vs Right/Left/Float."""
+        mode = dock_mode if dock_mode in {"right", "left", "bottom", "float"} else "right"
+        self._dock_mode = mode
+        if mode == "bottom":
+            self.vertical_splitter.setOrientation(Qt.Orientation.Horizontal)
+            self.setMinimumWidth(0)
+            self.setMinimumHeight(240)
+            self.top_3d_card.setMinimumHeight(140)
+            self.bottom_2d_card.setMinimumHeight(140)
+        else:
+            self.vertical_splitter.setOrientation(Qt.Orientation.Vertical)
+            self.setMinimumWidth(420)
+            self.setMinimumHeight(0)
+            self.top_3d_card.setMinimumHeight(210)
+            self.bottom_2d_card.setMinimumHeight(170)
+        self._apply_balanced_splitter_sizes()
+        self._rebuild_dock_menu()
+
+    def set_subpanel_visible(self, which: str, visible: bool) -> None:
+        """Show/hide the 3D or 2D sub-panel independently; auto-hide entire inspector if both closed."""
+        show = bool(visible)
+        if which == "3d":
+            self.top_3d_card.setVisible(show)
+        elif which == "2d":
+            self.bottom_2d_card.setVisible(show)
+
+        has_3d = not self.top_3d_card.isHidden()
+        has_2d = not self.bottom_2d_card.isHidden()
+        if not has_3d and not has_2d:
+            # Re-arm both so reopening via StepperRail restores clean 3D+2D split
+            self.top_3d_card.show()
+            self.bottom_2d_card.show()
+            self.restore_bar.hide()
+            self.inspector_closed_requested.emit()
+            return
+
+        self.btn_restore_3d.setVisible(not has_3d)
+        self.btn_restore_2d.setVisible(not has_2d)
+        self.restore_bar.setVisible((not has_3d) or (not has_2d))
+        if has_3d and has_2d:
+            self._apply_balanced_splitter_sizes()
 
     def mount_3d_viewer(self, viewer: Embedded3DViewerWidget) -> None:
         """Adopt the single shared Embedded3DViewerWidget (zero duplicate WebEngine instances)."""
@@ -208,6 +366,7 @@ class RightMolecularInspector(QFrame):
         if self._viewer_host_lay.indexOf(viewer) < 0:
             self._viewer_host_lay.addWidget(viewer, 1)
         viewer.show()
+        self._apply_balanced_splitter_sizes()
 
     def set_step_mode(self, step_index: int) -> None:
         """Switch the 2D stack and 3D header to match the active Advanced step."""
@@ -328,12 +487,14 @@ class RightMolecularInspector(QFrame):
 
         ref_p = Path(project.reference_ligand) if (project.reference_ligand and Path(project.reference_ligand).is_file()) else None
         box_for_2d = DockingBox(mode=active_box.mode, center=center, size=size, selection=active_box.selection) if (active_box and center) else None
+        fallback_lig = project.ligands[0] if project.ligands else None
         self.pocket_diagram.set_pocket_context(
             info,
             box=box_for_2d,
             pocket=pocket,
             ligand_label=label,
             ref_ligand_path=ref_p,
+            fallback_ligand=fallback_lig,
         )
         rec_pdb = Path(project.target.prepared_pdb) if (project.target.prepared_pdb and Path(project.target.prepared_pdb).is_file()) else src
         box_payload = {"center": list(center), "size": list(size)} if (center and size) else None
@@ -375,6 +536,13 @@ class RightMolecularInspector(QFrame):
 
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
+        p = get_palette(self._theme)
+        self.dock_pos_btn.setIcon(svg_icon("dock-right", color="#E2E8F0", size=13, theme="dark"))
+        self.btn_close_3d.setIcon(svg_icon("x", color="#CBD5E1", size=13, theme="dark"))
+        self.btn_close_all.setIcon(svg_icon("panel-close", color="#CBD5E1", size=13, theme="dark"))
+        self.btn_close_2d.setIcon(svg_icon("x", color=p["muted"], size=13, theme=self._theme))
+        self.btn_close_2d_alt.setIcon(svg_icon("x", color=p["muted"], size=13, theme=self._theme))
+        self._rebuild_dock_menu()
         self.sequence_viewer.apply_theme(self._theme)
         self.ligand_2d_preview.set_theme(self._theme)
         self.pocket_diagram.apply_theme(self._theme)

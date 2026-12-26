@@ -1247,8 +1247,8 @@ QPushButton[mode_segment="true"] {{
     background-color: transparent;
     color: {p['muted']};
     border: 1px solid transparent;
-    border-radius: 12px;
-    padding: 3px 12px;
+    border-radius: 6px;
+    padding: 2px 11px;
     font-size: 8.5pt;
     font-weight: 500;
 }}
@@ -1256,12 +1256,14 @@ QPushButton[mode_segment="true"] {{
 QPushButton[mode_segment="true"]:hover {{
     color: {p['text']};
     background-color: {p['surface_container_high']};
+    border-radius: 6px;
 }}
 
 QPushButton[mode_segment="true"]:checked {{
     background-color: {p['primary_tint']};
     color: {p['selection_fg']};
     border: 1px solid {p['primary']};
+    border-radius: 6px;
     font-weight: 600;
 }}
 
@@ -1526,7 +1528,7 @@ QFrame[lobby_mode_bar="true"] {{
 QFrame[header_mode_switch="true"] {{
     background-color: {p['surface_container']};
     border: 1px solid {p['border']};
-    border-radius: 14px;
+    border-radius: 8px;
 }}
 
 QLabel[role="brand_title"] {{
@@ -1947,6 +1949,98 @@ QListWidget#settings_sidebar::item:selected {{
     background-color: {p['primary_tint']};
     color: {p['selection_fg']};
     font-weight: 600;
+}}
+
+/* Final UI Polish — Pose Chips, Inspector Controls, Results Cards & Stop Anim */
+QPushButton[pose_chip="true"] {{
+    background-color: {p['surface_bg']};
+    color: {p['text']};
+    border: 1px solid {p['border']};
+    border-radius: 12px;
+    padding: 2px 10px;
+    font-family: "IBM Plex Mono", "JetBrains Mono", "Consolas", "Menlo", monospace;
+    font-size: 8pt;
+    font-weight: 500;
+}}
+
+QPushButton[pose_chip="true"]:hover {{
+    border-color: {p['primary']};
+    background-color: {p['subtle_bg']};
+}}
+
+QPushButton[pose_chip="true"]:checked {{
+    background-color: {p['primary_tint']};
+    color: {p['selection_fg']};
+    border: 1.5px solid {p['primary']};
+    font-weight: 600;
+}}
+
+QPushButton[inspector_ctrl="true"] {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px;
+}}
+
+QPushButton[inspector_ctrl="true"]:hover {{
+    background-color: {p['surface_container_high']};
+    border-color: {p['border']};
+}}
+
+QPushButton[inspector_ctrl="true"]::menu-indicator {{
+    image: none;
+    width: 0px;
+}}
+
+QPushButton[inspector_3d_ctrl="true"] {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px;
+}}
+
+QPushButton[inspector_3d_ctrl="true"]:hover {{
+    background-color: #2A323A;
+    border-color: #46505A;
+}}
+
+QPushButton[inspector_3d_ctrl="true"]::menu-indicator {{
+    image: none;
+    width: 0px;
+}}
+
+QFrame[results_card_hdr="true"] {{
+    background-color: {p['subtle_bg']};
+    border: none;
+    border-bottom: 1px solid {p['border_soft']};
+}}
+
+QFrame[pose_chip_bar="true"] {{
+    background-color: {p['surface_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 7px;
+}}
+
+QFrame[inspector_restore_bar="true"] {{
+    background-color: {p['surface_container']};
+    border: none;
+    border-bottom: 1px solid {p['border']};
+}}
+
+QPushButton[anim_stop="true"] {{
+    background-color: {p['surface_container']};
+    color: {p['muted']};
+    border: 1px solid {p['border']};
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 7.6pt;
+    font-weight: 600;
+}}
+
+QPushButton[anim_stop="true"]:hover {{
+    color: {p['danger']};
+    border-color: {p['danger']};
+    background-color: {p['danger_bg']};
 }}
 """
 

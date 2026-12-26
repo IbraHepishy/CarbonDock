@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -15,10 +16,12 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSpinBox,
@@ -159,104 +162,139 @@ class ResultsTab(QWidget):
         self._current_report: PLIPReport | None = None
         self._reports_cache: dict[tuple[str, int], PLIPReport] = {}
         self._active_engine_cols: list[str] = []
+        self._pose_chips: list[QPushButton] = []
         self._theme = "light"
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 12, 16, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(12, 8, 12, 8)
+        root.setSpacing(6)
 
-        # Top action bar
-        top_bar = QHBoxLayout()
-        top_bar.setSpacing(6)
-        self.load_btn = QPushButton("Load...", self)
+        # Compatibility buttons kept live & wired (grouped cleanly into compact Stitch menus below)
+        self.load_btn = QPushButton("Load", self)
         self.load_btn.setObjectName("results_btn_load")
         self.save_btn = QPushButton("Save", self)
         self.save_btn.setObjectName("results_btn_save")
         self.export_btn = QPushButton("Export Series...", self)
         self.export_btn.setObjectName("results_btn_export")
-        self.export_btn.setToolTip("Export CSV, IFP Matrix, XLSX, SVG IFP Heatmap, HTML Report & Citations")
+        self.export_btn.setToolTip("Export XLSX, HTML Report, SVG IFP Heatmap & Citations")
         self.export_btn.setProperty("variant", "primary")
         self.export_html_btn = QPushButton("HTML Report...", self)
         self.export_html_btn.setObjectName("results_btn_export_html")
         self.export_html_btn.setToolTip("Export standalone interactive HTML report")
+        self.export_html_btn.hide()
         self.repro_bundle_btn = QPushButton("Repro Bundle...", self)
         self.repro_bundle_btn.setObjectName("results_btn_repro_bundle")
-        self.repro_bundle_btn.setToolTip("Export verifiable .carbondock.zip reproducibility bundle (SHA-256 + Methods + BibTeX)")
+        self.repro_bundle_btn.setToolTip("Export verifiable .carbondock.zip reproducibility bundle")
+        self.repro_bundle_btn.hide()
         self.export_cit_btn = QPushButton("Citations...", self)
         self.export_cit_btn.setObjectName("results_btn_citations")
+        self.export_cit_btn.hide()
         self.redock_rmsd_btn = QPushButton("Redock RMSD", self)
         self.redock_rmsd_btn.setObjectName("results_btn_redock_rmsd")
         self.pymol_align_btn = QPushButton("Align Ref", self)
         self.pymol_align_btn.setObjectName("results_btn_pymol_align")
-        self.pymol_align_btn.setToolTip("Align docked poses onto co-crystallized reference in PyMOL")
+        self.pymol_align_btn.hide()
         self.pymol_overlay_btn = QPushButton("Overlay Engines", self)
         self.pymol_overlay_btn.setObjectName("results_btn_pymol_overlay")
-        self.pymol_overlay_btn.setToolTip("Overlay top docked poses from all engines in PyMOL")
+        self.pymol_overlay_btn.hide()
         self.pymol_btn = QPushButton("PyMOL", self)
         self.pymol_btn.setObjectName("results_btn_pymol")
         self.pymol_btn.setToolTip("Open selected pose(s) in PyMOL")
+        self.pymol_btn.hide()
         self.toggle_3d_btn = QPushButton("3D View", self)
         self.toggle_3d_btn.setObjectName("results_btn_toggle_3d")
         self.toggle_3d_btn.setCheckable(True)
         self.toggle_3d_btn.setChecked(True)
         self.toggle_3d_btn.setToolTip("Show or hide the embedded 3Dmol.js viewer")
-        self.toggle_3d_btn.hide()  # Always visible in Advanced Mode; shown in Basic Autopilot
+        self.toggle_3d_btn.hide()
         self.new_docking_btn = QPushButton("Reset", self)
         self.new_docking_btn.setObjectName("results_btn_new_docking")
         self.new_docking_btn.setProperty("variant", "danger")
-        self.new_docking_btn.hide()  # Global New / Reset lives in TopHeaderBar
+        self.new_docking_btn.hide()
 
-        top_bar.addWidget(self.load_btn)
-        top_bar.addWidget(self.save_btn)
-        top_bar.addWidget(self.export_btn)
-        top_bar.addWidget(self.export_html_btn)
-        top_bar.addWidget(self.repro_bundle_btn)
-        top_bar.addWidget(self.export_cit_btn)
-        top_bar.addStretch(1)
-        top_bar.addWidget(self.redock_rmsd_btn)
-        top_bar.addWidget(self.toggle_3d_btn)
-        top_bar.addWidget(self.pymol_align_btn)
-        top_bar.addWidget(self.pymol_overlay_btn)
-        top_bar.addWidget(self.pymol_btn)
-        root.addLayout(top_bar)
+        # Stitch Top Hierarchy: 3 sub-page tabs FIRST
+        self.inner_tabs = QTabWidget(self)
+        self.inner_tabs.setObjectName("results_inner_tabs")
+        self.main_results_splitter = QSplitter(Qt.Orientation.Horizontal, self.inner_tabs)
+        self.ranking_page = QWidget(self.main_results_splitter)
+        rp_lay = QVBoxLayout(self.ranking_page)
+        rp_lay.setContentsMargins(0, 6, 0, 0)
+        rp_lay.setSpacing(6)
 
-        # Consensus Live Re-Ranking Bar
-        self.consensus_bar = QHBoxLayout()
-        self.consensus_badge = QLabel("Single Engine", self)
+        # Compact Stitch Consensus Header Bar (replaces noisy double-row 10-button wall)
+        bar_frame = QFrame(self.ranking_page)
+        bar_frame.setProperty("surface", "subtle")
+        self.consensus_bar = QHBoxLayout(bar_frame)
+        self.consensus_bar.setContentsMargins(10, 5, 10, 5)
+        self.consensus_bar.setSpacing(6)
+
+        self.consensus_badge = QLabel("Single Engine", bar_frame)
         self.consensus_badge.setProperty("pill", "info")
-        self.redock_gate_badge = QLabel("", self)
+        self.redock_gate_badge = QLabel("", bar_frame)
         self.redock_gate_badge.setProperty("pill", "neutral")
         self.redock_gate_badge.hide()
-        self.consensus_label = QLabel("Consensus Method:", self)
-        self.consensus_method_combo = QComboBox(self)
+        self.consensus_label = QLabel("Method:", bar_frame)
+        self.consensus_method_combo = QComboBox(bar_frame)
         self.consensus_method_combo.setObjectName("results_consensus_method")
         for key, label in CONSENSUS_METHODS:
             self.consensus_method_combo.addItem(label, key)
         idx_cm = self.consensus_method_combo.findData(self._config.consensus.method)
         if idx_cm >= 0:
             self.consensus_method_combo.setCurrentIndex(idx_cm)
-        self.consensus_hint = QLabel("Live re-ranking without re-docking • High pose agreement ≤ 2.0 Å cross-engine RMSD", self)
-        self.consensus_hint.setProperty("role", "muted")
+        self.consensus_hint = QLabel("Vina/Smina kcal/mol distinct from GNINA CNN", bar_frame)
+        self.consensus_hint.setProperty("role", "step_sub")
+
+        self.pymol_menu_btn = QPushButton("PyMOL", bar_frame)
+        self.pymol_menu_btn.setObjectName("results_btn_pymol_menu")
+        self.pymol_menu_btn.setProperty("header_btn", "bordered")
+        self.pymol_menu = QMenu(self.pymol_menu_btn)
+        self.pymol_menu.addAction("Open Selected Pose", self._emit_open_pymol)
+        self.pymol_menu.addAction("Align to Co-Crystal Reference", self._emit_open_pymol_redock)
+        self.pymol_menu.addAction("Overlay All Engines", self._emit_open_pymol_consensus)
+        self.pymol_menu_btn.setMenu(self.pymol_menu)
+
+        self.toggle_details_btn = QPushButton("Details", bar_frame)
+        self.toggle_details_btn.setObjectName("results_btn_toggle_details")
+        self.toggle_details_btn.setProperty("inspector_tab", True)
+        self.toggle_details_btn.setCheckable(True)
+        self.toggle_details_btn.setChecked(True)
+        self.toggle_details_btn.setToolTip("Show or hide Poses & PLIP detail drawer")
+
         self.consensus_bar.addWidget(self.consensus_badge)
         self.consensus_bar.addWidget(self.redock_gate_badge)
         self.consensus_bar.addWidget(self.consensus_label)
         self.consensus_bar.addWidget(self.consensus_method_combo)
         self.consensus_bar.addWidget(self.consensus_hint, 1)
-        root.addLayout(self.consensus_bar)
+        self.consensus_bar.addWidget(self.load_btn)
+        self.consensus_bar.addWidget(self.save_btn)
+        self.consensus_bar.addWidget(self.redock_rmsd_btn)
+        self.consensus_bar.addWidget(self.toggle_3d_btn)
+        self.consensus_bar.addWidget(self.pymol_menu_btn)
+        self.consensus_bar.addWidget(self.export_btn)
+        self.consensus_bar.addWidget(self.toggle_details_btn)
+        rp_lay.addWidget(bar_frame)
 
-        # Inner Tabs: Main Workspace (Tables + Always-Visible 3D Viewer) & SAR Charts/Analytics
-        self.inner_tabs = QTabWidget(self)
-        self.inner_tabs.setObjectName("results_inner_tabs")
-        self.main_results_splitter = QSplitter(Qt.Orientation.Horizontal, self.inner_tabs)
-        self.ranking_page = QWidget(self.main_results_splitter)
-        rp_lay = QVBoxLayout(self.ranking_page)
-        rp_lay.setContentsMargins(0, 4, 0, 0)
-        rp_lay.setSpacing(6)
+        # Clean Stitch Surface Card for Consensus Ranking Table
+        rank_card = QFrame(self.ranking_page)
+        rank_card.setProperty("surface", "card")
+        rc_lay = QVBoxLayout(rank_card)
+        rc_lay.setContentsMargins(0, 0, 0, 0)
+        rc_lay.setSpacing(0)
 
-        # Master Ranking Table + 2D Structure Preview
-        rank_box = QGroupBox("Ligand Series Ranking", self.ranking_page)
-        rank_layout = QHBoxLayout(rank_box)
-        top_splitter = QSplitter(Qt.Orientation.Horizontal, rank_box)
+        rank_hdr = QFrame(rank_card)
+        rank_hdr.setProperty("results_card_hdr", True)
+        rh_lay = QHBoxLayout(rank_hdr)
+        rh_lay.setContentsMargins(12, 5, 12, 5)
+        rh_title = QLabel("Consensus Ranking", rank_hdr)
+        rh_title.setProperty("role", "step_title")
+        rh_units = QLabel("kcal/mol (Vina/Smina) · pK (CNNaff) · ≤ 2.0 Å = High Pose Agreement", rank_hdr)
+        rh_units.setProperty("role", "step_sub")
+        rh_lay.addWidget(rh_title)
+        rh_lay.addStretch(1)
+        rh_lay.addWidget(rh_units)
+        rc_lay.addWidget(rank_hdr)
+
+        top_splitter = QSplitter(Qt.Orientation.Horizontal, rank_card)
         self.ranking_table = QTableWidget(0, 14, top_splitter)
         self.ranking_table.setObjectName("results_table_ranking")
         self.ranking_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -269,11 +307,30 @@ class ResultsTab(QWidget):
         top_splitter.addWidget(self.preview_widget)
         top_splitter.setStretchFactor(0, 5)
         top_splitter.setStretchFactor(1, 1)
-        rank_layout.addWidget(top_splitter)
-        rp_lay.addWidget(rank_box, 2)
+        rc_lay.addWidget(top_splitter, 1)
+        rp_lay.addWidget(rank_card, 3)
 
-        # Lower Splitter: Poses (left) + Tabbed PLIP / 6-Dim Evidence (right)
-        splitter = QSplitter(Qt.Orientation.Horizontal, self.ranking_page)
+        # Stitch Pose Selector Chip Bar directly below ranking table
+        self.pose_chip_bar = QFrame(self.ranking_page)
+        self.pose_chip_bar.setObjectName("results_pose_chip_bar")
+        self.pose_chip_bar.setProperty("pose_chip_bar", True)
+        pcb_lay = QHBoxLayout(self.pose_chip_bar)
+        pcb_lay.setContentsMargins(10, 4, 10, 4)
+        pcb_lay.setSpacing(6)
+        self.pose_chip_title = QLabel("Poses:", self.pose_chip_bar)
+        self.pose_chip_title.setProperty("role", "step_title")
+        pcb_lay.addWidget(self.pose_chip_title)
+        self._pose_chip_host_lay = QHBoxLayout()
+        self._pose_chip_host_lay.setSpacing(5)
+        pcb_lay.addLayout(self._pose_chip_host_lay)
+        pcb_lay.addStretch(1)
+        self._pose_chip_group = QButtonGroup(self)
+        self._pose_chip_group.setExclusive(True)
+        rp_lay.addWidget(self.pose_chip_bar)
+
+        # Closable Lower Detail Splitter: Poses (left) + Tabbed PLIP / 6-Dim Evidence (right)
+        self.detail_splitter = QSplitter(Qt.Orientation.Horizontal, self.ranking_page)
+        splitter = self.detail_splitter
 
         self.poses_box = QGroupBox("Poses for Selected Ligand", splitter)
         poses_layout = QVBoxLayout(self.poses_box)
@@ -435,6 +492,7 @@ class ResultsTab(QWidget):
         self.viewer_3d.open_pymol_requested.connect(self._emit_open_pymol)
         self.viewer_3d.install_component_requested.connect(self.install_component_requested.emit)
         self.toggle_3d_btn.toggled.connect(self.set_3d_viewer_visible)
+        self.toggle_details_btn.toggled.connect(self.detail_splitter.setVisible)
         self.settings_panel.save_as_default_requested.connect(self._save_as_default)
         self.settings_panel.reset_to_default_requested.connect(lambda: self.apply_config(self._config))
 
@@ -464,6 +522,7 @@ class ResultsTab(QWidget):
         self.pymol_btn.setIcon(svg_icon("eye", color=p["primary"], size=14, theme=self._theme))
         self.pymol_overlay_btn.setIcon(svg_icon("layers", color=p["primary"], size=14, theme=self._theme))
         self.pymol_align_btn.setIcon(svg_icon("sparkles", color=p["primary"], size=14, theme=self._theme))
+        self.pymol_menu_btn.setIcon(svg_icon("eye", color=p["primary"], size=14, theme=self._theme))
         self.plip_pose_btn.setIcon(svg_icon("flask", color=p["primary_text"], size=14, theme=self._theme))
         self.new_docking_btn.setIcon(svg_icon("reset", color=p["danger"], size=14, theme=self._theme))
         self.preview_widget.set_theme(self._theme)
@@ -1026,6 +1085,39 @@ class ResultsTab(QWidget):
                 return sort_poses(lig.engine_poses[eng])
         return sort_poses(lig.target_poses)
 
+    def _rebuild_pose_chips(self, lig: LigandItem, poses: list[PoseResult], active_pose_id: int | None = None) -> None:
+        for btn in self._pose_chips:
+            self._pose_chip_group.removeButton(btn)
+            self._pose_chip_host_lay.removeWidget(btn)
+            btn.hide()
+            btn.setParent(None)
+            btn.deleteLater()
+        self._pose_chips.clear()
+        self.pose_chip_title.setText(f"Poses · {lig.name[:16]}:")
+        for pose in poses[:8]:
+            lbl = f"#{pose.pose_id} ({pose.affinity_kcal:.1f}"
+            if pose.cnn_score is not None:
+                lbl += f" · {pose.cnn_score:.2f}"
+            lbl += ")"
+            chip = QPushButton(lbl, self.pose_chip_bar)
+            chip.setObjectName(f"results_pose_chip_{pose.pose_id}")
+            chip.setProperty("pose_chip", True)
+            chip.setCheckable(True)
+            chip.setChecked(active_pose_id == pose.pose_id)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda _c=False, pid=pose.pose_id: self._select_pose_by_id(pid))
+            self._pose_chip_group.addButton(chip)
+            self._pose_chip_host_lay.addWidget(chip)
+            self._pose_chips.append(chip)
+
+    def _select_pose_by_id(self, pose_id: int) -> None:
+        for row in range(self.poses_table.rowCount()):
+            cell = self.poses_table.item(row, 0)
+            row_pose = cell.data(Qt.ItemDataRole.UserRole) if cell is not None else None
+            if isinstance(row_pose, PoseResult) and row_pose.pose_id == pose_id:
+                self.poses_table.selectRow(row)
+                break
+
     def _populate_poses(self, lig: LigandItem, select_pose_id: int | None = None) -> None:
         eng_note = f" [{self.pose_engine_combo.currentText()}]" if (lig.engine_poses and len(lig.engine_poses) >= 2) else ""
         self.poses_box.setTitle(f"Poses for {lig.id} — {lig.name}{eng_note}")
@@ -1106,7 +1198,11 @@ class ResultsTab(QWidget):
                         break
             self.poses_table.selectRow(target_row)
             self._on_pose_selected()
+            active_cell = self.poses_table.item(target_row, 0)
+            active_p = active_cell.data(Qt.ItemDataRole.UserRole) if active_cell is not None else None
+            self._rebuild_pose_chips(lig, poses, active_p.pose_id if isinstance(active_p, PoseResult) else None)
         else:
+            self._rebuild_pose_chips(lig, [], None)
             self._current_report = None
             self._refresh_plip_table()
 
@@ -1127,6 +1223,8 @@ class ResultsTab(QWidget):
         if not poses:
             return
         pose = poses[0]
+        for chip in self._pose_chips:
+            chip.setChecked(chip.objectName() == f"results_pose_chip_{pose.pose_id}")
         cached = self._reports_cache.get((self._current_ligand.id, pose.pose_id))
         if cached is not None:
             self._show_plip_report(cached)

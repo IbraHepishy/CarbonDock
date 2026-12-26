@@ -33,6 +33,7 @@ from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingMode, Project
 from carbondock.core.project_io import create_project_dirs, load_project, save_project
+from carbondock.gui.busy_indicator import MolecularSpinnerWidget, are_animations_enabled
 from carbondock.gui.chemistry_backdrop import ChemistryBackdropWidget
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
@@ -243,6 +244,9 @@ class StartLobbyWidget(QWidget):
         lb_lay = QHBoxLayout(self.loading_bar_frame)
         lb_lay.setContentsMargins(14, 8, 14, 8)
         lb_lay.setSpacing(12)
+        self.loading_spinner = MolecularSpinnerWidget(self.loading_bar_frame, size=18)
+        self.loading_spinner.hide()
+        lb_lay.addWidget(self.loading_spinner)
         self.loading_label = QLabel("Opening project…", self.loading_bar_frame)
         self.loading_label.setProperty("role", "step_title")
         lb_lay.addWidget(self.loading_label, 1)
@@ -556,6 +560,12 @@ class StartLobbyWidget(QWidget):
         if message:
             self.loading_label.setText(message)
         self.loading_bar_frame.setVisible(self._loading)
+        self.loading_spinner.set_running(self._loading)
+        if are_animations_enabled():
+            self.loading_progress.setRange(0, 0)
+        else:
+            self.loading_progress.setRange(0, 1)
+            self.loading_progress.setValue(0)
         for w in (
             self.basic_card,
             self.advanced_card,
@@ -682,6 +692,7 @@ class StartLobbyWidget(QWidget):
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
         self.backdrop.apply_theme(self._theme)
+        self.loading_spinner.apply_theme(self._theme)
         self.basic_card.apply_theme(self._theme)
         self.advanced_card.apply_theme(self._theme)
         for ic_lbl, ic_name in self._cap_icon_labels:

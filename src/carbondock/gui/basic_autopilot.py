@@ -36,6 +36,7 @@ from carbondock.core.autopilot import (
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import Project
 from carbondock.core.paths import ToolRegistry
+from carbondock.gui.busy_indicator import MolecularSpinnerWidget
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
@@ -512,15 +513,21 @@ class BasicAutopilotWidget(QWidget):
         lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(14)
 
+        title_row = QHBoxLayout()
+        title_row.setSpacing(10)
+        self.run_spinner = MolecularSpinnerWidget(card, size=20)
+        self.run_spinner.hide()
+        title_row.addWidget(self.run_spinner)
         title = QLabel("Running Autopilot Pipeline", card)
         title.setProperty("role", "page_title")
+        title_row.addWidget(title, 1)
         self.run_subtitle_lbl = QLabel(
             "CarbonDock executes preparation, pocket resolution, docking, 5-layer Pose Audit, and interaction profiling in one tracked run.",
             card,
         )
         self.run_subtitle_lbl.setProperty("role", "muted")
         self.run_subtitle_lbl.setWordWrap(True)
-        lay.addWidget(title)
+        lay.addLayout(title_row)
         lay.addWidget(self.run_subtitle_lbl)
 
         stage_box = QFrame(card)
@@ -820,6 +827,7 @@ class BasicAutopilotWidget(QWidget):
 
     def set_running(self, running: bool, status_text: str = "") -> None:
         self._running = running
+        self.run_spinner.set_running(bool(running))
         self.run_autopilot_btn.setEnabled(not running)
         self.go_run_btn.setEnabled(not running)
         self.cancel_btn.setEnabled(running)
@@ -829,6 +837,7 @@ class BasicAutopilotWidget(QWidget):
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
+        self.run_spinner.apply_theme(self._theme)
         self.browse_rec_btn.setIcon(svg_icon("folder", color=p["muted"], size=14, theme=self._theme))
         self.fetch_rec_btn.setIcon(svg_icon("download", color=p["primary"], size=14, theme=self._theme))
         self.add_lig_btn.setIcon(svg_icon("layers", color=p["primary"], size=16, theme=self._theme))

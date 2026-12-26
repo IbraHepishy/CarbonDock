@@ -20,6 +20,7 @@ class TopHeaderBar(QFrame):
     about_requested = Signal()
     mode_changed = Signal(str)  # "basic" | "advanced"
     lobby_requested = Signal()
+    animations_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -105,6 +106,7 @@ class TopHeaderBar(QFrame):
         self.mode_switch_frame = QFrame(self)
         self.mode_switch_frame.setObjectName("header_mode_switch")
         self.mode_switch_frame.setProperty("header_mode_switch", True)
+        self.mode_switch_frame.setFixedHeight(28)
         ms_lay = QHBoxLayout(self.mode_switch_frame)
         ms_lay.setContentsMargins(2, 2, 2, 2)
         ms_lay.setSpacing(2)
@@ -113,6 +115,7 @@ class TopHeaderBar(QFrame):
         self.basic_mode_btn.setObjectName("header_mode_basic")
         self.basic_mode_btn.setProperty("mode_segment", True)
         self.basic_mode_btn.setCheckable(True)
+        self.basic_mode_btn.setFixedHeight(22)
         self.basic_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.basic_mode_btn.setToolTip("Switch to Basic (Autopilot) 3-screen workflow")
 
@@ -120,6 +123,7 @@ class TopHeaderBar(QFrame):
         self.advanced_mode_btn.setObjectName("header_mode_advanced")
         self.advanced_mode_btn.setProperty("mode_segment", True)
         self.advanced_mode_btn.setCheckable(True)
+        self.advanced_mode_btn.setFixedHeight(22)
         self.advanced_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.advanced_mode_btn.setToolTip("Switch to Advanced 8-step Workbench")
 
@@ -136,6 +140,14 @@ class TopHeaderBar(QFrame):
         self.settings_btn.setObjectName("header_btn_settings")
         self.settings_btn.setProperty("header_btn", "ghost")
         self.settings_btn.setToolTip("Configure global defaults for new projects (config.json)")
+
+        self.anim_btn = QPushButton(self)
+        self.anim_btn.setObjectName("header_btn_animations")
+        self.anim_btn.setProperty("header_btn", "ghost")
+        self.anim_btn.setCheckable(True)
+        self.anim_btn.setChecked(True)
+        self.anim_btn.setFixedSize(28, 28)
+        self.anim_btn.setToolTip("UI processing animations: ON (click to pause)")
 
         self.theme_btn = QPushButton("Dark", self)
         self.theme_btn.setObjectName("header_btn_theme")
@@ -154,7 +166,7 @@ class TopHeaderBar(QFrame):
         self.about_btn.setFixedSize(28, 28)
         self.about_btn.setToolTip("About CarbonDock, version & citations")
 
-        for btn in (self.env_btn, self.settings_btn, self.theme_btn, self.reset_btn, self.about_btn):
+        for btn in (self.env_btn, self.settings_btn, self.anim_btn, self.theme_btn, self.reset_btn, self.about_btn):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             layout.addWidget(btn)
 
@@ -163,6 +175,7 @@ class TopHeaderBar(QFrame):
         self.lobby_btn.clicked.connect(self.lobby_requested.emit)
         self.settings_btn.clicked.connect(self.settings_requested.emit)
         self.env_btn.clicked.connect(self.environment_requested.emit)
+        self.anim_btn.toggled.connect(self._on_anim_toggled)
         self.theme_btn.clicked.connect(self.theme_toggled.emit)
         self.reset_btn.clicked.connect(self.reset_requested.emit)
         self.about_btn.clicked.connect(self.about_requested.emit)
@@ -237,6 +250,26 @@ class TopHeaderBar(QFrame):
         self.mode_pill.setProperty("pill", "consensus" if consensus else "pdb_chip")
         repolish(self.mode_pill)
 
+    def set_animations_enabled(self, enabled: bool) -> None:
+        self.anim_btn.blockSignals(True)
+        self.anim_btn.setChecked(bool(enabled))
+        self.anim_btn.blockSignals(False)
+        self._refresh_anim_icon()
+
+    def _on_anim_toggled(self, checked: bool) -> None:
+        self._refresh_anim_icon()
+        self.animations_toggled.emit(bool(checked))
+
+    def _refresh_anim_icon(self) -> None:
+        p = get_palette(self._theme)
+        on = self.anim_btn.isChecked()
+        self.anim_btn.setIcon(
+            svg_icon("motion" if on else "pause", color=p["primary"] if on else p["muted"], size=14, theme=self._theme)
+        )
+        self.anim_btn.setToolTip(
+            "UI processing animations: ON (click to pause)" if on else "UI processing animations: PAUSED (click to resume)"
+        )
+
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
@@ -244,6 +277,7 @@ class TopHeaderBar(QFrame):
         self.tools_btn.setIcon(svg_icon("cpu", color=p["primary"], size=13, theme=self._theme))
         self.env_btn.setIcon(svg_icon("puzzle", color=p["muted"], size=14, theme=self._theme))
         self.settings_btn.setIcon(svg_icon("settings", color=p["muted"], size=14, theme=self._theme))
+        self._refresh_anim_icon()
         if self._theme == "dark":
             self.theme_btn.setText("Light")
             self.theme_btn.setIcon(svg_icon("sun", color=p["accent"], size=14, theme=self._theme))

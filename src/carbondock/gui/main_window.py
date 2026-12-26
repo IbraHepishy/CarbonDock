@@ -7,7 +7,8 @@ from pathlib import Path
 import threading
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QThreadPool, Signal
+from PySide6.QtCore import Qt, QThreadPool, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -78,6 +79,7 @@ from carbondock.gui.environment_dialog import (
     _EnvironmentTab,
     _InstallProgressDialog,
 )
+from carbondock.gui.icons import svg_icon
 from carbondock.gui.results_panel import ResultsTab
 from carbondock.gui.selection_store import SelectionStore
 from carbondock.gui.settings_panel import SettingsTab
@@ -92,7 +94,7 @@ from carbondock.gui.steps import (
     ReceptorStepWidget,
     RunDockingStepWidget,
 )
-from carbondock.gui.theme import apply_theme, load_app_icon, normalize_theme
+from carbondock.gui.theme import apply_theme, get_palette, load_app_icon, normalize_theme
 from carbondock.gui.top_header import TopHeaderBar
 from carbondock.gui.workers import FunctionWorker
 
@@ -129,6 +131,7 @@ class MainWindow(QMainWindow):
         self._ui_mode = "advanced" if self.config.ui.ui_mode == "advanced" else "basic"
         self._basic_3d_visible = False
         self._in_lobby = True
+        self._advanced_steps_dirty = True
         self._cancel_event = threading.Event()
         self._runners_lock = threading.Lock()
         self._active_runners: set[TaskRunner] = set()
@@ -166,10 +169,10 @@ class MainWindow(QMainWindow):
         self.basic_autopilot = BasicAutopilotWidget(self.config, self.tools, self.workspace_stack)
         self.workspace_stack.addWidget(self.basic_autopilot)
 
-        # Page 2: Advanced 8-Step Workbench
+        # Page 2: Advanced 8-Step Workbench (40px horizontal stage bar on top)
         self.advanced_workspace = QWidget(self.workspace_stack)
         self.advanced_workspace.setObjectName("advanced_workspace")
-        ws_lay = QHBoxLayout(self.advanced_workspace)
+        ws_lay = QVBoxLayout(self.advanced_workspace)
         ws_lay.setContentsMargins(0, 0, 0, 0)
         ws_lay.setSpacing(0)
 
@@ -217,11 +220,15 @@ class MainWindow(QMainWindow):
         self.step_footer.setFixedHeight(42)
         f_lay = QHBoxLayout(self.step_footer)
         f_lay.setContentsMargins(16, 4, 16, 4)
-        self.back_btn = QPushButton("← Back", self.step_footer)
+        self.back_btn = QPushButton("Back", self.step_footer)
+        self.back_btn.setObjectName("step_footer_back")
+        self.back_btn.setProperty("header_btn", "bordered")
         self.step_indicator_lbl = QLabel("Step 1 of 8 — Project", self.step_footer)
         self.step_indicator_lbl.setProperty("role", "muted")
-        self.next_btn = QPushButton("Next →", self.step_footer)
+        self.next_btn = QPushButton("Next", self.step_footer)
+        self.next_btn.setObjectName("step_footer_next")
         self.next_btn.setProperty("variant", "primary")
+        self.next_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         f_lay.addWidget(self.back_btn)
         f_lay.addStretch(1)
         f_lay.addWidget(self.step_indicator_lbl)
@@ -251,6 +258,7 @@ class MainWindow(QMainWindow):
         self._apply_ui_theme(self.config.ui.theme)
         self._mount_results_tab(self._ui_mode)
         self.show_start_lobby()
+        self._update_detected_engines_footer()
         self._update_header_badges()
         self._update_step_statuses()
 
@@ -267,9 +275,34 @@ class MainWindow(QMainWindow):
         if self._env_tab is None:
             self._env_tab = _EnvironmentTab(self.config, self.tools, self)
             self._env_tab.hide()
-            self._env_tab.tools_updated.connect(lambda: self.step2_engines.refresh_availability(self.tools))
+            self._env_tab.tools_updated.connect(self._on_env_tools_updated)
             self._env_tab.apply_theme_icons(normalize_theme(self.config.ui.theme))
         return self._env_tab
+
+    def _on_env_tools_updated(self) -> None:
+        self.step2_engines.refresh_availability(self.tools)
+        self._update_detected_engines_footer()
+
+    def _update_detected_engines_footer(self) -> None:
+        detected: list[str] = []
+        for label, key in (
+            ("AutoDock Vina", "vina"),
+            ("Smina", "smina"),
+            ("GNINA", "gnina"),
+            ("AutoDock4", "autodock4"),
+        ):
+            try:
+                if self.tools.resolve_tool(key) is not None:
+                    detected.append(label)
+            except Exception:  # noqa: BLE001
+                pass
+        for label, mod in (("RDKit", "rdkit"), ("PLIP", "plip")):
+            try:
+                __import__(mod)
+                detected.append(label)
+            except Exception:  # noqa: BLE001
+                pass
+        self.start_lobby.set_detected_engines(detected)
 
     def _install_component_interactive(self, component: str) -> None:
         self.env_tab.install_component_interactive(component)
@@ -288,6 +321,8 @@ class MainWindow(QMainWindow):
         self.start_lobby.project_created.connect(self._on_lobby_project_created)
         self.start_lobby.project_opened.connect(self._on_lobby_project_opened)
         self.start_lobby.mode_preference_changed.connect(self._on_lobby_mode_pref_changed)
+        self.start_lobby.guided_example_requested.connect(self._launch_guided_example)
+        self.start_lobby.tutorials_guide_requested.connect(self._open_tutorials_guide)
 
         # Basic (Autopilot) 3-screen workflow
         self.basic_autopilot.receptor_file_selected.connect(self._on_basic_receptor_file)
@@ -436,16 +471,25 @@ class MainWindow(QMainWindow):
         self._mount_results_tab(normalized)
         if normalized == "basic":
             self.workspace_stack.setCurrentWidget(self.basic_autopilot)
-            self.basic_autopilot.refresh_from_project(self.project)
+            self.basic_autopilot.set_project(self.project)
+            if self._cocrystal_names:
+                self.basic_autopilot.set_cocrystal_names(self._cocrystal_names)
+            self.results_tab.set_project(self.project)
+            self._update_header_badges()
+            self._update_step_statuses()
         else:
             self.workspace_stack.setCurrentWidget(self.advanced_workspace)
-            self._sync_all_steps_from_project()
+            if self._advanced_steps_dirty:
+                self._sync_all_steps_from_project()
+            else:
+                self._update_header_badges()
+                self._update_step_statuses()
 
     def _on_lobby_project_created(self, project: Project, mode: str) -> None:
         self._on_project_created(project, target_mode=mode)
 
     def _on_lobby_project_opened(self, project: Project, path_str: str, mode: str) -> None:
-        self._on_project_loaded(project)
+        self._on_project_loaded(project, sync_ui=False)
         self._record_recent_project(project, path_str)
         self.set_ui_mode(mode, persist=True)
         if mode == "basic":
@@ -477,12 +521,80 @@ class MainWindow(QMainWindow):
             self.step7_run.refresh_from_project(self.project)
 
     def _on_log_drawer_toggled(self, expanded: bool) -> None:
-        total = max(400, self.main_splitter.height())
+        total = max(480, self.main_splitter.height())
         if expanded:
-            drawer_h = 220
-            self.main_splitter.setSizes([max(220, total - drawer_h), drawer_h])
+            drawer_h = 280
+            self.main_splitter.setSizes([max(200, total - drawer_h), drawer_h])
         else:
             self.main_splitter.setSizes([total - ActivityLogBar.BAR_HEIGHT, ActivityLogBar.BAR_HEIGHT])
+
+    def _launch_guided_example(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        candidates = (
+            repo_root / "Doc" / "Tutorials" / "IV_Box_Builder" / "4uwh.pdb",
+            repo_root / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb",
+        )
+        pdb_path = next((p for p in candidates if p.is_file()), None)
+        if pdb_path is None:
+            QMessageBox.information(
+                self,
+                "Guided Example Unavailable",
+                "Bundled 4UWH tutorial structure was not found in Doc/Tutorials.",
+            )
+            return
+        from carbondock.core.project_io import create_project_dirs
+
+        mode = self.start_lobby.selected_mode()
+        base_dir = Path(self.config.project.default_directory or (Path.home() / "CarbonDock_Projects")).expanduser()
+        self.start_lobby.set_loading(True, "Loading 4UWH guided example…")
+        if QApplication.instance() is not None:
+            QApplication.processEvents()
+
+        def _prep_example() -> Project:
+            proj = Project(
+                name="Guided_4UWH_Example",
+                location=base_dir,
+                mode=DockingMode.BATCH,
+                ph=float(self.config.project.default_ph),
+            )
+            create_project_dirs(proj, rename_existing=True)
+            save_project(proj)
+            StructureInfo.from_cache(pdb_path)
+            extract_pdb_hetnam(pdb_path)
+            return proj
+
+        worker = FunctionWorker("launch_guided_example", _prep_example)
+        self._running_workers.add(worker)
+
+        def _done(proj: Project) -> None:
+            self._running_workers.discard(worker)
+            try:
+                self._on_project_created(proj, target_mode=mode)
+                if mode == "basic":
+                    self._on_basic_receptor_file(str(pdb_path))
+                else:
+                    self.step3_receptor.load_receptor_path(pdb_path)
+                    self.go_to_step(2)
+                self.activity_log.append_log("success", f"Loaded guided example: {pdb_path.name}", source="App")
+            finally:
+                self.start_lobby.set_loading(False)
+
+        def _err(err: str) -> None:
+            self._running_workers.discard(worker)
+            self.start_lobby.set_loading(False)
+            QMessageBox.critical(self, "Guided Example Failed", err.splitlines()[0] if err else "Unknown error")
+
+        worker.signals.finished.connect(_done)
+        worker.signals.error.connect(_err)
+        self.thread_pool.start(worker)
+
+    def _open_tutorials_guide(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        guide = repo_root / "Doc" / "Tutorials" / "README.md"
+        if guide.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(guide)))
+        else:
+            QMessageBox.information(self, "Tutorials Guide", f"Tutorials README not found at:\n{guide}")
 
     def _open_settings_dialog(self) -> None:
         dlg = QDialog(self)
@@ -548,6 +660,9 @@ class MainWindow(QMainWindow):
         self.step5_prep.apply_theme(resolved)
         self.step6_pocket.apply_theme(resolved)
         self.step7_run.apply_theme(resolved)
+        p = get_palette(resolved)
+        self.back_btn.setIcon(svg_icon("arrow-left", color=p["muted"], size=13, theme=resolved))
+        self.next_btn.setIcon(svg_icon("arrow-right", color=p["primary_text"], size=13, theme=resolved))
         self.results_tab.apply_theme(resolved)
         if self._env_tab is not None:
             self._env_tab.apply_theme_icons(resolved)
@@ -662,7 +777,7 @@ class MainWindow(QMainWindow):
         self._cocrystal_names = {}
         self._target_boxes.clear()
         self._offtarget_boxes.clear()
-        self._sync_all_steps_from_project()
+        self._advanced_steps_dirty = True
         self._record_recent_project(project)
         log_project_event("created", name=project.name, path=project.work_dir)
         mode = target_mode or self._ui_mode
@@ -673,14 +788,17 @@ class MainWindow(QMainWindow):
             else:
                 self.go_to_step(1)
         else:
+            self._sync_all_steps_from_project()
             self.go_to_step(1)
 
-    def _on_project_loaded(self, project: Project) -> None:
+    def _on_project_loaded(self, project: Project, *, sync_ui: bool = True) -> None:
         self.project = project
         self._cocrystal_names = {}
         if project.target_box.center and project.target_box.size:
             self._target_boxes = {lig.id: project.target_box for lig in project.ligands}
-        self._sync_all_steps_from_project()
+        self._advanced_steps_dirty = True
+        if sync_ui:
+            self._sync_all_steps_from_project()
         self._record_recent_project(project)
         log_project_event("loaded", name=project.name, path=project.work_dir)
         if project.target is not None and project.target.source_path:
@@ -699,6 +817,7 @@ class MainWindow(QMainWindow):
             self.step6_pocket.set_cocrystal_names(self._cocrystal_names)
             self.basic_autopilot.set_cocrystal_names(self._cocrystal_names)
         self.results_tab.set_project(self.project)
+        self._advanced_steps_dirty = False
         self._update_header_badges()
         self._update_step_statuses()
 
@@ -753,7 +872,10 @@ class MainWindow(QMainWindow):
     def _on_basic_receptor_file(self, path_str: str) -> None:
         if self.project is None:
             return
+        if self.step3_receptor._project is not self.project:
+            self.step3_receptor.set_project(self.project)
         self.step3_receptor.load_receptor_path(Path(path_str), is_offtarget=False)
+        self._advanced_steps_dirty = True
         self.basic_autopilot.refresh_from_project(self.project)
 
     def _on_basic_fetch_receptor(self, code: str) -> None:
@@ -772,7 +894,10 @@ class MainWindow(QMainWindow):
             raise ValueError(f"Unrecognized identifier '{raw}'. Enter a 4-char PDB ID or UniProt ID.")
 
         def _done(path: Path) -> None:
+            if self.step3_receptor._project is not self.project:
+                self.step3_receptor.set_project(self.project)
             self.step3_receptor.load_receptor_path(Path(path), is_offtarget=False)
+            self._advanced_steps_dirty = True
             self.basic_autopilot.refresh_from_project(self.project)
             self.activity_log.append_log("success", f"Fetched receptor: {Path(path).name}")
 
@@ -816,20 +941,29 @@ class MainWindow(QMainWindow):
     def _on_basic_ligand_files(self, paths: list[str]) -> None:
         if self.project is None or not paths:
             return
+        if self.step4_ligands._project is not self.project:
+            self.step4_ligands.set_project(self.project)
         self.step4_ligands.ingest_paths([Path(p) for p in paths])
+        self._advanced_steps_dirty = True
         self.basic_autopilot.refresh_from_project(self.project)
 
     def _on_basic_smiles_import(self, text: str) -> None:
         if self.project is None or not text.strip():
             return
+        if self.step4_ligands._project is not self.project:
+            self.step4_ligands.set_project(self.project)
         self.step4_ligands.smiles_text.setPlainText(text)
         self.step4_ligands._commit_pasted_smiles()
+        self._advanced_steps_dirty = True
         self.basic_autopilot.refresh_from_project(self.project)
 
     def _on_basic_ligands_cleared(self) -> None:
         if self.project is None:
             return
+        if self.step4_ligands._project is not self.project:
+            self.step4_ligands.set_project(self.project)
         self.step4_ligands._clear_all()
+        self._advanced_steps_dirty = True
         self.basic_autopilot.refresh_from_project(self.project)
 
     def _run_autopilot(self, preset_id: str) -> None:
@@ -986,6 +1120,8 @@ class MainWindow(QMainWindow):
 
     def _on_reference_ligand_set(self, ref_path: Path) -> None:
         if self.project is not None:
+            if self.step4_ligands._project is not self.project:
+                self.step4_ligands.set_project(self.project)
             added = self.step4_ligands.add_reference_ligand_if_missing(Path(ref_path))
             if self.project.ligands:
                 annotate_tanimoto_vs_reference(self.project.ligands, ref_path)

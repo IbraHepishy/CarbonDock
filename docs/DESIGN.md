@@ -160,11 +160,11 @@ typography:
 ## 5. Canonical Screen Anatomy
 
 ### A. Start Lobby (`gui/start_lobby.py`)
-1. **Top Row — Optimized GUI Mode Selector:** Compact horizontal segmented control at the very top (`Basic — Autopilot` | `Advanced — 8-Step Workbench`) with concise single-line helper text and Pine-Emerald active highlight. No oversized hero gradient banner or bloated card stacks.
-2. **Middle Row — Clean 2-Column Project Launcher:**
-   - *Left:* **New Project** (name + parent folder + **Create & Launch**) and secondary **Open Existing Folder…** action.
-   - *Right:* Searchable/filterable **Recent Projects** list (name, target PDB, last mode, engine count, ligand count, date).
-3. **Bottom Footer Strip — Separate Tutorials & Guided Example:** Full-width, quiet, dismissible footer strip completely separated from Open/Create Project controls, offering **Try Guided Example — `1M17` EGFR Redocking** and quick docs links.
+1. **Top Row — Interface Mode Selector Cards:** Two side-by-side clickable mode card buttons (`Basic — Autopilot` | `Advanced — Workbench`), each showing icon, title, audience tag, and concise description directly below the title with Pine-Emerald active highlight. No oversized hero gradient banner.
+2. **Middle Row — Clean 5:7 Split Project Launcher:**
+   - *Left:* **New Project** (name + workspace directory + **New Project Folder** / **Open Existing**) and contextual **Open `<project>` in `<mode>`** CTA button below.
+   - *Right:* Searchable/filterable **Recent Projects** table (`Project Name`, `Target PDB`, `Last Mode`, `Ligands`, `Date`) with `All | Basic | Advanced` filter chips and a quiet local-engines footer strip.
+3. **Bottom Footer Strip — Separate Tutorials & Guided Example:** Full-width, quiet, dismissible footer strip completely separated from Open/Create Project controls, offering **Try Guided Example — `4UWH` Kinase Redocking** and quick docs links.
 
 ### B. Basic — Autopilot (`gui/basic_autopilot.py`)
 - Calm 3-step horizontal hairline flow (`1 Setup` — `2 Run` — `3 Results`).
@@ -172,8 +172,8 @@ typography:
 - `3D + 2D` molecular inspector stays **hidden by default and toggleable** in Results so bench chemists stay uncluttered.
 
 ### C. Advanced — 8-Step Workbench (`gui/main_window.py` + `gui/right_inspector.py`)
-- Slim `42–44px` top header (`CarbonDock v1.2.0`, active project pill, engine/consensus badge, `Basic | Advanced` switch, `Lobby`, `Default Settings`, `Environment`, Light/Dark toggle, `New / Reset`, `About`).
-- Collapsible left `StepperRail` (`8` steps with live status indicators and `3px` Pine-Emerald active left accent bar).
+- Slim `42px` top header (`CarbonDock v1.2.0`, active project name, engine/consensus chip, `Basic | Advanced` switch, `Lobby`, `Environment`, `Settings`, Light/Dark toggle, reset icon, info icon).
+- Horizontal `40px` 8-stage workflow navigation bar (`StepperRail`) directly beneath the header with `8px` status dots, compact-label toggle, and crisp active stage card highlight.
 - **Persistent Right-Hand Context-Aware `3D + 2D` Inspector** (`bottom-in-lateral`, ~38–40% width, resizable splitter, keeping center tables/forms full height):
 
 | Active Step / View | Top (`3Dmol.js` Viewport) | Bottom (`2D` Panel) |

@@ -1,14 +1,13 @@
-"""Collapsible left vertical 8-step navigation rail with live status indicators."""
+"""Horizontal 40px 8-stage workflow navigation bar matching the approved Stitch mockups."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -28,8 +27,22 @@ STEP_DEFINITIONS: tuple[tuple[str, str], ...] = (
 )
 
 
+class _StepButton(QPushButton):
+    """QPushButton that derives its sizeHint from its internal dot+label QHBoxLayout."""
+
+    def sizeHint(self) -> QSize:
+        lay = self.layout()
+        if lay is not None:
+            sh = lay.sizeHint()
+            return QSize(max(38, sh.width()), max(28, sh.height()))
+        return super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+
 class _StepRow(QFrame):
-    """Single clickable numbered row inside the StepperRail."""
+    """Single clickable stage button with a crisp 8px status dot inside StepperRail."""
 
     clicked = Signal(int)
 
@@ -39,50 +52,56 @@ class _StepRow(QFrame):
         self.title = title
         self.icon_name = icon_name
         self._status = "pending"
+        self._subtitle = ""
         self._active = False
         self._collapsed = False
         self._theme = "light"
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self._btn = QPushButton(self)
+        self._btn = _StepButton(self)
+        self._btn.setObjectName(f"step_rail_btn_{index}")
         self._btn.setProperty("step_item", True)
         self._btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._btn.setMinimumHeight(42)
+        self._btn.setFixedHeight(28)
 
         inner = QHBoxLayout(self._btn)
-        inner.setContentsMargins(8, 4, 8, 4)
-        inner.setSpacing(8)
+        inner.setContentsMargins(10, 0, 10, 0)
+        inner.setSpacing(6)
 
-        self.badge = QLabel(str(index + 1), self._btn)
-        self.badge.setFixedSize(22, 22)
-        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.badge.setProperty("badge", "step_num")
-        self.badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        inner.addWidget(self.badge)
+        self.dot = QLabel(self._btn)
+        self.dot.setFixedSize(8, 8)
+        self.dot.setProperty("step_dot", "pending")
+        self.dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        inner.addWidget(self.dot)
 
-        self.text_col = QWidget(self._btn)
-        self.text_col.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        t_lay = QVBoxLayout(self.text_col)
-        t_lay.setContentsMargins(0, 0, 0, 0)
-        t_lay.setSpacing(0)
+        self.title_lbl = QLabel(title, self._btn)
+        self.title_lbl.setProperty("role", "step_title")
+        self.title_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        inner.addWidget(self.title_lbl)
 
-        self.title_lbl = QLabel(title, self.text_col)
-        self.title_lbl.setStyleSheet("font-size: 9pt; font-weight: 600;")
-        self.sub_lbl = QLabel("", self.text_col)
-        self.sub_lbl.setProperty("role", "muted")
-        self.sub_lbl.setStyleSheet("font-size: 7.8pt;")
-        self.sub_lbl.hide()
-
-        t_lay.addWidget(self.title_lbl)
-        t_lay.addWidget(self.sub_lbl)
-        inner.addWidget(self.text_col, 1)
+        self.badge = self.dot  # lightweight compatibility reference
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self._btn)
 
         self._btn.clicked.connect(lambda: self.clicked.emit(self.index))
-        self.setToolTip(f"{index + 1}. {title}")
+        self._refresh_tooltip()
+        self._update_btn_width()
+
+    def _update_btn_width(self) -> None:
+        if self._collapsed:
+            self.title_lbl.setText(str(self.index + 1))
+        else:
+            self.title_lbl.setText(self.title)
+        self._btn.updateGeometry()
+        self.updateGeometry()
+
+    def _refresh_tooltip(self) -> None:
+        tip = f"{self.index + 1}. {self.title}"
+        if self._subtitle:
+            tip += f"\n{self._subtitle}"
+        self.setToolTip(tip)
+        self._btn.setToolTip(tip)
 
     def set_state(self, *, active: bool | None = None, status: str | None = None, subtitle: str | None = None) -> None:
         if active is not None:
@@ -90,17 +109,14 @@ class _StepRow(QFrame):
         if status is not None:
             self._status = status
         if subtitle is not None:
-            self.sub_lbl.setText(subtitle)
-            self.sub_lbl.setVisible(bool(subtitle) and not self._collapsed)
+            self._subtitle = subtitle
+        self._refresh_tooltip()
         self._refresh_visuals()
 
     def set_collapsed(self, collapsed: bool) -> None:
-        self._collapsed = collapsed
-        self.text_col.setVisible(not collapsed)
-        self.sub_lbl.setVisible(bool(self.sub_lbl.text()) and not collapsed)
-        self.setToolTip(
-            f"{self.index + 1}. {self.title}" + (f"\n{self.sub_lbl.text()}" if self.sub_lbl.text() else "")
-        )
+        self._collapsed = bool(collapsed)
+        self._update_btn_width()
+        self._refresh_tooltip()
 
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
@@ -115,31 +131,23 @@ class _StepRow(QFrame):
             self._btn.setProperty("step_item", True)
         repolish(self._btn)
 
-        if self._status == "done":
-            self.badge.setText("✓")
-            self.badge.setProperty("badge", "step_num_done")
-        elif self._status == "warning":
-            self.badge.setText("!")
-            self.badge.setProperty("badge", "step_num_warn")
-        elif self._status == "error":
-            self.badge.setText("✕")
-            self.badge.setProperty("badge", "step_num_err")
-        elif self._status == "running":
-            self.badge.setText("●")
-            self.badge.setProperty("badge", "step_num_active")
+        if self._status in ("done", "warning", "error", "running"):
+            dot_key = self._status
         elif self._active:
-            self.badge.setText(str(self.index + 1))
-            self.badge.setProperty("badge", "step_num_active")
+            dot_key = "active"
         else:
-            self.badge.setText(str(self.index + 1))
-            self.badge.setProperty("badge", "step_num")
-        repolish(self.badge)
+            dot_key = "pending"
+        self.dot.setProperty("step_dot", dot_key)
+        repolish(self.dot)
+        repolish(self.title_lbl)
 
 
 class StepperRail(QFrame):
-    """Collapsible vertical rail presenting CarbonDock's 8 guided workflow steps."""
+    """Horizontal 40px 8-stage workflow navigation bar (zero inline QSS)."""
 
     step_selected = Signal(int)
+
+    BAR_HEIGHT = 40
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -148,25 +156,11 @@ class StepperRail(QFrame):
         self._collapsed = False
         self._current = 0
         self._theme = "light"
-        self.setFixedWidth(228)
+        self.setFixedHeight(self.BAR_HEIGHT)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(14, 4, 14, 4)
         layout.setSpacing(4)
-
-        hdr = QHBoxLayout()
-        hdr.setContentsMargins(2, 0, 2, 4)
-        self.hdr_lbl = QLabel("WORKFLOW", self)
-        self.hdr_lbl.setProperty("role", "muted")
-        self.hdr_lbl.setStyleSheet("font-size: 7.5pt; font-weight: 700; letter-spacing: 0.8px;")
-        self.collapse_btn = QPushButton(self)
-        self.collapse_btn.setProperty("variant", "ghost")
-        self.collapse_btn.setFixedSize(26, 26)
-        self.collapse_btn.setToolTip("Collapse / expand navigation rail")
-        self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        hdr.addWidget(self.hdr_lbl, 1)
-        hdr.addWidget(self.collapse_btn)
-        layout.addLayout(hdr)
 
         self.rows: list[_StepRow] = []
         for idx, (title, icon_name) in enumerate(STEP_DEFINITIONS):
@@ -176,6 +170,15 @@ class StepperRail(QFrame):
             layout.addWidget(row)
 
         layout.addStretch(1)
+
+        self.collapse_btn = QPushButton(self)
+        self.collapse_btn.setObjectName("stepper_btn_collapse")
+        self.collapse_btn.setProperty("header_btn", "ghost")
+        self.collapse_btn.setFixedSize(26, 26)
+        self.collapse_btn.setToolTip("Toggle compact step labels")
+        self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.collapse_btn)
+
         self.collapse_btn.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
         self.set_current_step(0)
         self.apply_theme("light")
@@ -189,8 +192,6 @@ class StepperRail(QFrame):
 
     def set_collapsed(self, collapsed: bool) -> None:
         self._collapsed = bool(collapsed)
-        self.hdr_lbl.setVisible(not self._collapsed)
-        self.setFixedWidth(56 if self._collapsed else 228)
         for row in self.rows:
             row.set_collapsed(self._collapsed)
         self.apply_theme(self._theme)
@@ -213,6 +214,6 @@ class StepperRail(QFrame):
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
         icon_name = "chevron-right" if self._collapsed else "chevron-left"
-        self.collapse_btn.setIcon(svg_icon(icon_name, color=p["muted"], size=14, theme=self._theme))
+        self.collapse_btn.setIcon(svg_icon(icon_name, color=p["muted"], size=13, theme=self._theme))
         for row in self.rows:
             row.apply_theme(self._theme)

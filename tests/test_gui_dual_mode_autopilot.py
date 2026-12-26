@@ -376,3 +376,65 @@ def test_qtbot_start_lobby_mode_toggle_and_project_input(qtbot, tmp_path) -> Non
     lobby.project_name_edit.clear()
     qtbot.keyClicks(lobby.project_name_edit, "egfr_qtbot")
     assert lobby.project_name_edit.text() == "egfr_qtbot"
+
+
+def test_qtbot_lobby_recent_search_and_dismissible_tutorial(qtbot, tmp_path) -> None:
+    """Verify mode card descriptions, searchable Recent Projects table, mode chips, and tutorial strip."""
+    from PySide6.QtCore import Qt
+    from carbondock.gui.start_lobby import StartLobbyWidget
+
+    cfg = CarbonDockConfig()
+    cfg.ui.recent_projects = [
+        str(tmp_path / "egfr_1m17" / "project.carbondock.json"),
+        str(tmp_path / "kinase_4uwh" / "project.carbondock.json"),
+    ]
+    lobby = StartLobbyWidget(cfg)
+    qtbot.addWidget(lobby)
+    lobby.show()
+
+    # Mode buttons display their description directly below title
+    assert "Guided receptor loading" in lobby.basic_card.desc_lbl.text()
+    assert "8-stage pipeline control" in lobby.advanced_card.desc_lbl.text()
+
+    assert lobby.recent_table.rowCount() == 2
+    qtbot.keyClicks(lobby.recent_search_edit, "4uwh")
+    assert lobby.recent_table.rowCount() == 1
+    assert "4uwh" in lobby.recent_table.item(0, 0).text()
+
+    with qtbot.waitSignal(lobby.guided_example_requested, timeout=1000):
+        qtbot.mouseClick(lobby.guided_example_btn, Qt.MouseButton.LeftButton)
+
+    assert not lobby.tutorial_footer.isHidden()
+    qtbot.mouseClick(lobby.dismiss_tutorial_btn, Qt.MouseButton.LeftButton)
+    assert lobby.tutorial_footer.isHidden()
+
+
+def test_qtbot_lobby_async_open_shows_loading_and_emits_project(qtbot, tmp_path) -> None:
+    """Verify non-blocking loading banner and async FunctionWorker project loading in StartLobbyWidget."""
+    from carbondock.core.project_io import save_project
+    from carbondock.gui.start_lobby import StartLobbyWidget
+
+    proj = Project(name="AsyncOpenTest", location=tmp_path)
+    create_project_dirs(proj)
+    manifest = save_project(proj)
+
+    cfg = CarbonDockConfig()
+    lobby = StartLobbyWidget(cfg)
+    qtbot.addWidget(lobby)
+    lobby.show()
+
+    assert lobby.loading_bar_frame.isHidden()
+    lobby.set_loading(True, "Opening AsyncOpenTest…")
+    assert not lobby.loading_bar_frame.isHidden()
+    assert not lobby.create_btn.isEnabled()
+    lobby.set_loading(False)
+    assert lobby.loading_bar_frame.isHidden()
+    assert lobby.create_btn.isEnabled()
+
+    with qtbot.waitSignal(lobby.project_opened, timeout=5000) as blocker:
+        lobby._load_and_emit(manifest)
+    loaded_proj, loaded_path, mode = blocker.args
+    assert loaded_proj.name == "AsyncOpenTest"
+    assert Path(loaded_path) == manifest
+    assert mode == lobby.selected_mode()
+    assert lobby.loading_bar_frame.isHidden()

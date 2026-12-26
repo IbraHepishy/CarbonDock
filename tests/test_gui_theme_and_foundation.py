@@ -534,3 +534,74 @@ def test_qtbot_selection_store_signal_and_activity_log_click(qtbot) -> None:
     assert bar.is_expanded
     qtbot.mouseClick(bar.expand_btn, Qt.MouseButton.LeftButton)
     assert not bar.is_expanded
+
+
+def test_qtbot_activity_log_per_app_and_severity_filtering(qtbot) -> None:
+    """Verify per-app source filtering, legacy prefix auto-tagging, search, and zero inline QSS."""
+    from PySide6.QtCore import Qt
+    from carbondock.gui.activity_log import ActivityLogBar, classify_log_source
+    from carbondock.gui.stepper_rail import StepperRail
+    from carbondock.gui.top_header import TopHeaderBar
+
+    # Zero inline .setStyleSheet() across all 4 Pass 3B modules
+    for rel in ("start_lobby.py", "top_header.py", "stepper_rail.py", "activity_log.py"):
+        src = (REPO_ROOT / "src" / "carbondock" / "gui" / rel).read_text(encoding="utf-8")
+        assert ".setStyleSheet(" not in src, f"Unexpected inline .setStyleSheet() in {rel}"
+
+    # Header & horizontal Stepper dimensions + objectNames + dark console QSS
+    hdr = TopHeaderBar()
+    qtbot.addWidget(hdr)
+    assert hdr.height() == 42
+    rail = StepperRail()
+    qtbot.addWidget(rail)
+    assert rail.height() == 40
+    assert rail.collapse_btn.objectName() == "stepper_btn_collapse"
+    assert rail.rows[0].title_lbl.text() == "Project"
+    rail.set_collapsed(True)
+    assert rail.is_collapsed
+    assert rail.rows[0].title_lbl.text() == "1"
+    rail.set_collapsed(False)
+    assert rail.rows[0].title_lbl.text() == "Project"
+    assert "QTextEdit#log_text_edit" in build_stylesheet("light")
+    assert "#0F1419" in build_stylesheet("light")
+
+    # Per-app classification
+    assert classify_log_source("[AutoDock Vina] lig_01: OK") == "Vina"
+    assert classify_log_source("[GNINA] CNN affinity 7.2") == "GNINA"
+    assert classify_log_source("Running PLIP interaction analysis") == "PLIP / ProLIF"
+    assert classify_log_source("pyKVFinder found 3 cavities") == "Pockets"
+    assert classify_log_source("Workspace ready") == "App"
+
+    bar = ActivityLogBar()
+    qtbot.addWidget(bar)
+    bar.append_log("info", "Workspace ready", source="App")
+    bar.append_log("process", "[AutoDock Vina] docking lig_A")
+    bar.append_log("warning", "[GNINA] slow CPU mode")
+    bar.append_log("error", "PLIP XML missing")
+    assert bar.source_counts["Vina"] == 1
+    assert bar.source_counts["GNINA"] == 1
+    assert bar.source_counts["PLIP / ProLIF"] == 1
+    assert "(1)" in bar.source_chips["Vina"].text()
+
+    bar.set_expanded(True)
+    # Hide Vina chip via real click
+    qtbot.mouseClick(bar.source_chips["Vina"], Qt.MouseButton.LeftButton)
+    plain = bar.text_edit.toPlainText()
+    assert "docking lig_A" not in plain
+    assert "slow CPU mode" in plain
+    assert "PLIP XML missing" in plain
+
+    # Restore all sources & filter by search text
+    qtbot.mouseClick(bar.all_sources_btn, Qt.MouseButton.LeftButton)
+    bar.search_edit.clear()
+    qtbot.keyClicks(bar.search_edit, "lig_A")
+    plain_search = bar.text_edit.toPlainText()
+    assert "docking lig_A" in plain_search
+    assert "PLIP XML missing" not in plain_search
+
+    # Click Err pill -> shows only error
+    bar.search_edit.clear()
+    qtbot.mouseClick(bar.err_pill, Qt.MouseButton.LeftButton)
+    plain_err = bar.text_edit.toPlainText()
+    assert "PLIP XML missing" in plain_err
+    assert "slow CPU mode" not in plain_err

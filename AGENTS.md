@@ -22,11 +22,13 @@ src/carbondock/
   analysis/   pose_audit, evidence, consensus, rmsd, complex_builder, plip_service,
               prolif_service, plip_export, plip_models, ifp_heatmap, sar_charts,
               html_report, pymol_bridge
-  gui/        main_window, start_lobby, basic_autopilot, top_header, stepper_rail,
-              steps/step1..7*.py + medchem_filter_dialog, results_panel, viewer_3d,
-              evidence_panel, sar_panel, molecule_2d_preview, settings_panel,
-              step_settings, activity_log, about_dialog, environment_dialog,
-              selection_store, theme, workers, icons
+  gui/        main_window, inspector_controller, project_controller,
+              execution_controller, visualization_controller, start_lobby,
+              basic_autopilot, top_header, stepper_rail, steps/step1..7*.py +
+              medchem_filter_dialog, results_panel, viewer_3d, evidence_panel,
+              sar_panel, molecule_2d_preview, settings_panel, step_settings,
+              activity_log, about_dialog, environment_dialog, selection_store,
+              theme, workers, icons
   data/       3Dmol-min.js (BSD-3-Clause), AD4Zn.dat, fonts/ (IBM Plex), icons & SVG assets
   cli.py      Headless CLI entry point (carbondock-cli)
 tests/        16 domain pytest modules (150+ passing tests; offscreen Qt + pytest-qt)
@@ -53,7 +55,7 @@ carbondock-cli run <workflow.json>           # Run headless workflow
 2. **8-Level Molecular Identity**: Maintain parent-to-child traceability (`compound_id` -> `original_smiles` -> `standardized_smiles` -> `inchikey` -> `state_id` -> `conformer_id` -> `atom_map_id` -> `pose_id`) and refresh `inchikey` from the prepared SDF.
 3. **Honest Typed Metrics**: Keep Vina, Vinardo, AD4, GNINA `CNNscore`, GNINA `CNNaffinity`, ML predictions, and experimental `IC50`/`Ki`/`Kd` distinct. Never auto-convert docking energies into experimental `pKi`. Tag LE/LLE/BEI/SEI with computational vs. experimental basis. Label cross-engine `RMSD <= 2.0 A` as **High Pose Agreement** (never "High Confidence").
 4. **Strict GUI / Core Separation & Design Tokens**: Zero scientific algorithms in `gui/`. Follow [docs/DESIGN.md](docs/DESIGN.md) via centralized `gui/theme.py` tokens and `ThemedIconEngine` (no hardcoded inline colors), descriptive `objectName` on interactive widgets, no Python enums inside `Signal(list)`, no `"offline"` clutter in visible UI labels/tooltips, and ABI-safe bundled `3Dmol.js` (`baseUrl` + offscreen fallback).
-5. **Local-First, GPLv3-Clean & Docs Sync**: Offline-capable by default; external fetches are opt-in; heavy ML/GPU/QM tools belong in optional plugin environments; record licenses in `Doc/LICENCES/README.txt`. Update `README.md` and `Doc/` before pushing releases or feature phases.
+5. **Local-First, GPLv3-Clean & Docs Sync**: Offline-capable by default; external fetches are opt-in; heavy ML/GPU/QM tools belong in optional plugin environments; record licenses in `Doc/LICENCES/README.txt`. Before **any `git push`**, review changed files and update **only the necessary** docs/Markdown files: keep `README.md` focused strictly on scientific relevance, core features, and installation; put comprehensive step-by-step usage, flags, and workflows in `Doc/GUI_GUIDE.md` and `Doc/CLI_GUIDE.md`.
 6. **Cross-Platform Deterministic Tests**: Support Linux (`ubuntu-latest`), Windows (`windows-latest`), and macOS ARM64 (`macos-15`). Use `.resolve()` for temp paths, parse PDB assertions via `StructureInfo` (never raw numeric substrings), use `Library\bin` over `Scripts` on Windows, and close SQLite deterministically (`@contextmanager _connect()`).
 
 ## Workspace Customization Pointers

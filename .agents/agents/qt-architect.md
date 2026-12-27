@@ -27,6 +27,7 @@ description: >-
 4. Assign unique descriptive `objectName` attributes to every interactive widget for `pyside6-mcp` and `pytest-qt`.
 5. Keep long-running tasks on `gui/workers.py` with cancellation/progress, never emit Python `Enum` lists in `Signal(list)`, and preserve bundled `3Dmol.js` (`baseUrl` + ABI-safe probe + offscreen/`Open 3D in Browser` fallback).
 6. Verify significant UI changes with `/ui-verify` across Light & Dark themes at `1440×900` and `1280×720`.
+7. **Docs Sync (before push)**: When desktop UI flows or controls change, update only the relevant sections of `Doc/GUI_GUIDE.md` (keep `README.md` focused on scientific relevance, features, and installation only).
 
 ## Output Format
 Report modified widgets, added `objectName` selectors, theme parity confirmation, offscreen test results, and any visual clipping/Qt warnings found during verification.

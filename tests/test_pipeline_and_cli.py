@@ -584,10 +584,11 @@ class TestPipelineAndCli(unittest.TestCase):
         import threading
         from carbondock.core import pipeline as pipeline_mod
         from carbondock.core.models import DockingProgram
+        from carbondock.gui import execution_controller as exec_ctrl_mod
         from carbondock.gui import main_window as mw_mod
 
-        # Regression guard: neither MainWindow nor pipeline may reference removed batch.max_workers.
-        for mod in (mw_mod, pipeline_mod):
+        # Regression guard: neither MainWindow, ExecutionController, nor pipeline may reference removed batch.max_workers.
+        for mod in (mw_mod, exec_ctrl_mod, pipeline_mod):
             src = Path(mod.__file__).read_text(encoding="utf-8")
             self.assertNotIn("batch.max_workers", src, f"Stale batch.max_workers reference in {mod.__name__}")
 

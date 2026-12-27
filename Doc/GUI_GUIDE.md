@@ -1,22 +1,29 @@
-# CarbonDock GUI User Guide
+# CarbonDock Desktop GUI User Guide
 
-A practical, step-by-step manual for running trustworthy single-engine and multi-engine consensus docking studies with the **CarbonDock** desktop application (`v1.3.0`).
+A comprehensive, step-by-step manual for using the **CarbonDock** desktop application (`v1.3.0`) across **Start Lobby**, **Basic (Autopilot)**, and **Advanced (8-Step Workbench)**.
+
+## Contents
+1. [Installing & Launching](#1-installing--launching)
+2. [Start Lobby & Switching Modes](#2-start-lobby--switching-modes)
+3. [Basic Mode — Autopilot (3-Screen Guided Workflow)](#3-basic-mode--autopilot-3-screen-guided-workflow)
+4. [Shell Controls, 3D+2D Inspector & Activity Log](#4-shell-controls-3d2d-inspector--activity-log)
+5. [Environment Manager, Plugins & Settings](#5-environment-manager-plugins--settings)
+6. [Advanced Mode — 8-Step Workbench Walkthrough](#6-advanced-mode--8-step-workbench-walkthrough)
+7. [Practical Tips & Troubleshooting](#7-practical-tips--troubleshooting)
 
 ---
 
-## 1. Installing & Launching CarbonDock
+## 1. Installing & Launching
 
-### Pre-Built Native Installers (Recommended for End Users)
-Download the installer matching your OS from **[GitHub Releases](https://github.com/IbraHepishy/CarbonDock/releases)**:
+### Pre-Built Native Installers (End Users)
+Download the installer for your OS from **[GitHub Releases](https://github.com/IbraHepishy/CarbonDock/releases)**:
 - **Windows:** `CarbonDock-*-Windows-x86_64.exe` (launch via `Launch_CarbonDock.bat`)
 - **macOS:** `CarbonDock-*-MacOSX-*.pkg` (launch via `CarbonDock.command`)
 - **Linux:** `CarbonDock-*-Linux-x86_64.sh` (creates a desktop launcher)
 
 ### From Source (Conda / Mamba)
 ```bash
-git clone https://github.com/IbraHepishy/CarbonDock.git
-cd CarbonDock
-conda env create -f environment.yml          # Windows / Linux / macOS
+conda env create -f environment.yml              # Windows / Linux / macOS
 # OR on Linux / macOS (adds autodock-vina, autodock4, autogrid4, fpocket):
 conda env create -f environment-linux-macos.yml
 conda activate carbondock
@@ -31,157 +38,208 @@ PYTHONPATH=src python3 -m carbondock
 $env:PYTHONPATH="src"; python -m carbondock
 ```
 
----
-
-## 2. Interface Overview (Start Lobby & Dual UI)
-
-CarbonDock launches into a clean **Start Lobby** where you choose your project folder and preferred interface mode (your last-used mode is pre-selected):
-
-- **Basic — Autopilot (3-Screen Guided Workflow):** Designed for bench medicinal chemists:
-  1. **Setup & Preset:** Visual 3-stage pipeline readiness banner, load a local PDB/mmCIF or fetch by RCSB PDB / UniProt ID (with metadata chips), add ligand files or paste SMILES with a **live RDKit 2D thumbnail preview** (`MW / logP / QED`), review the default pocket (centered on the co-crystallized ligand with chemical name lookup, or Auto-Pocket fallback on apo targets), choose framed-icon **`Quick Screen`**, **`Balanced`**, or Redock-Gate-locked **`Protocol-Validated`**, and inspect the readiness pills + auditable Autopilot plan.
-  2. **Run Autopilot:** Balanced 2-column screen pairing the live 4-stage pipeline checklist (domain icons, active stage highlight, elapsed timer, Cancel support) with a mirrored read-only **Run Summary** card.
-  3. **Results & Evidence:** Shares the full ranking, PLIP, 6-Dimension Evidence Profile, and exports view with a **toggleable** `3Dmol.js` panel (starts hidden; click **Show 3D View** to inspect poses in 3D, or open interactively in your browser via loopback `127.0.0.1`).
-- **Advanced — 8-Step Workbench:** Full computational control with an **always-visible** offline `3Dmol.js` viewer in Step 8.
-- **Persistent Header Mode Switch:** Toggle **`Basic | Advanced`** or click **Lobby** anytime in the slim top header bar without losing project state.
-
-### Shell Components
-- **Slim Top Header Bar (`42px`):**
-  - **CarbonDock logo & active project pill**
-  - **Engine / Consensus badge** (e.g., `Single • AutoDock Vina` or `Consensus • 2 Engines`)
-  - **`Basic | Advanced` mode switch & `Lobby` button**
-  - **Environment** — opens the 3-tab Environment & Plugin Manager
-  - **Settings** — opens the 7-category Global Default Settings dialog (saved to `config.json`)
-  - **Light / Dark theme toggle** (Pine-Emerald palette, bundled IBM Plex Sans & Mono fonts, dynamic `ThemedIconEngine` SVGs)
-  - **New / Reset** — resets cleanly back to the Start Lobby (asks before cancelling running jobs)
-  - **About** — version, license, and citation copy
-- **Horizontal 8-Stage Icon Stepper Rail (Advanced, `46px`):** Domain SVG icons per stage (green checkmarks on completion, warning/error badges), active bottom emerald bar, chevron dividers, auto-compacting labels below `1360px`, plus the **Inspector** toggle button.
-- **Closable, Resizable & Redistributable 3D+2D Molecular Inspector (Advanced):** Stacks the shared `3Dmol.js` viewport and step-aware 2D panels, synchronized via `SelectionStore`. Independently close/restore 3D or 2D panels, or redistribute the inspector to **Right**, **Left**, **Bottom (horizontal `3D | 2D`)**, or a **Floating Window**:
-  - **Step 3 (Receptor):** 3D protein only + 1-letter **Sequence Viewer** with pocket highlights and missing-residue gap markers.
-  - **Steps 4–5 (Ligands / Prep):** 3D ligand conformer + **2D Kekulé depiction** (duplicate inline previews automatically hide when the inspector is open).
-  - **Step 6 (Pocket & Box):** 3D protein with auto-extracted orange co-crystal ligand framed inside the cyan wireframe search box + **residue-only 2D Pocket Diagram** (real 2D ligand center, `Chain` + role class pills, zero distance/interaction clutter, SVG exportable).
-  - **Step 8 (Results):** Labeled 3D PLIP interactions + organic **2D Interaction Diagram** (transparent Kekulé center, LigPlot hydrophobic eyelash arcs, capsule pills) toggleable with the **6-Dimension Evidence Profile**.
-- **Loading Overlay & Animations Control:** Lightweight 30 FPS `MolecularSpinnerWidget` and centered `LoadingOverlayWidget` with an inline **Stop Animation** button (plus header toggle persisted in `config.json`) paired with lazy step hydration for smooth transitions.
-- **Per-Step Collapsible `Step Settings` Panel:** Every step exposes its relevant settings initialized from `config.json`, stored per-project inside the project manifest (`project.carbondock.json`) and SQLite database (`<project>.cdock`), with a one-click **Save as Default** button.
-- **Per-App Filterable Activity Log Bar & Drawer (`32px` collapsed):** Shows tonal `Info / Process / Warn / Error` count chips and expands into a dark monospace console (`#0F1419`) with independent per-tool source filters (`App`, `Vina`, `Smina`, `GNINA`, `AutoDock4`, `RDKit / Prep`, `PDB2PQR / PDBFixer`, `Pockets`, `PLIP / ProLIF`), severity toggles, live search, clear, and `.log` export. Terminal startup/lifecycle diagnostics are controlled via `CARBONDOCK_LOG_LEVEL`.
+### Terminal Diagnostic Logging
+CarbonDock emits structured startup timing, Qt/WebEngine probe, and project lifecycle messages to the terminal. Control verbosity with `CARBONDOCK_LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`):
+```bash
+CARBONDOCK_LOG_LEVEL=DEBUG carbondock
+```
 
 ---
 
-## 3. Environment Manager & Global Default Settings
+## 2. Start Lobby & Switching Modes
 
-### Environment Dialog (3 Tabs)
-Accessible from the top header bar or automatically offered via **"Install Now..."** popups whenever a required engine or optional plugin is missing:
-1. **Conda / Binaries:** `vina`, `smina`, `gnina`, `autodock4`, `autogrid4`, `fpocket`, `obabel`, `pdb2pqr`, `pymol`, `AD4Zn.dat`.
-2. **Python (pip):** `PySide6`, `Bio`, `rdkit`, `gemmi`, `meeko`, `openbabel`, `plip`, `pyKVFinder`, `dimorphite-dl`, `scipy`, `pandas`, `lxml`, `xlsxwriter`, `numpy`.
-3. **Plugins:** Standalone **`p2rank`** (ML pocket predictor, requires Java JRE 11+), optional **`pdbfixer`** (`pdbfixer + openmm` from `conda-forge`), **`posebusters`**, **`spyrmsd`**, and isolated **`admet-ai`**.
+Every launch opens the **Start Lobby**, designed to keep project selection and workflow mode choice clear before docking starts:
 
-Each row supports **Browse...** (for binaries), **Install... / Reinstall** (with confirmation and a live progress dialog featuring HTTP download resume & cancel), and clickable paper citations. Click **Scan Folder for Tools...** to recursively register binaries in any folder.
+1. **Top Mode Selector (`Basic | Advanced`):** Choose your starting workspace via two icon cards with short descriptions directly below. Your last-used mode is pre-selected.
+2. **New / Open Project (Left Column):**
+   - **New Project:** Select a parent folder (defaults to `CarbonDock_Projects`) and project name. Creates `project.carbondock.json` (schema v1.1, backward-compatible with v1.0), `<project>.cdock` (transactional SQLite 3 store), `input/`, and `results/`.
+   - **Open Project:** Browse to an existing `.carbondock.json` or `.cdock` file (opens asynchronously with the loading overlay).
+3. **Recent Projects (Right Column, Equal Height):** Searchable list of recent projects with timestamps and quick open. Both Basic and Advanced can open any project interchangeably.
+4. **Bottom Tutorials & Guided Example Strip (Dismissible):** Separate from New/Open/Recent, click **Launch Walkthrough** to open the bundled **`4UWH` Kinase Redocking** guided example, or open the tutorials index (`Doc/Tutorials/README.md`).
 
-### Global Default Settings (Left Sidebar Categories)
-Settings changed here apply to **new** projects only (existing projects keep their own saved settings):
-- **Optimal defaults out of the box:** `exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, `protonation.program = "auto"` (uses `Dimorphite-DL` when installed, else Open Babel), `PDB2PQR forcefield = AMBER`, `pH = 7.4`, `consensus.method = "ecr"`, `pose_rmsd_cutoff = 2.0 Å`.
+**Switching Modes Mid-Project:** Toggle **`Basic | Advanced`** or click **Lobby** anytime in the slim `42px` top header bar without losing loaded receptors, ligands, boxes, or results.
 
 ---
 
-## 4. Step-by-Step Guided Workflow
+## 3. Basic Mode — Autopilot (3-Screen Guided Workflow)
+
+Basic mode is built for fast, publication-credible bench-chemist runs with minimal configuration:
+
+### Screen 1 — Setup & Preset
+A visual **3-stage pipeline readiness banner** sits at the top, followed by a 7:5 setup layout:
+- **Card 1 — Receptor:** Load a local `.pdb`/`.ent`/`.cif`/`.mmcif`/`.pdbqt` file, or fetch by 4-character **RCSB PDB ID** (e.g., `1M17`, `4ASD`) or **UniProt ID** (AlphaFold DB v6 with pLDDT warnings). Metadata chips summarize chains, ligands, and pocket status.
+  - **Co-Crystal Pocket Default:** When a co-crystallized ligand is present, CarbonDock centers the search box on it and fetches RCSB CCD chemical names asynchronously (with a live lookup indicator — no UI freeze). On apo targets without HET ligands, it falls back to **Auto-Pocket** detection.
+  - **Optional Co-Crystal Redocking:** Choose explicitly whether to add the co-crystallized ligand to the ligand list for redocking validation (CarbonDock does **not** silently add it).
+- **Card 2 — Ligands:** Drag/drop or browse ligand files (`.sdf`, `.mol`, `.mol2`, `.smi`, `.csv`/`.tsv`, `.pdb`, `.pdbqt`) or use **Paste SMILES**. A **live RDKit 2D thumbnail preview** renders the active structure alongside `MW`, `logP`, and `QED`.
+- **Card 3 — Protocol Preset:** Choose one of three framed-icon preset cards:
+  - **`Quick Screen`:** Fast exploratory screening with lower exhaustiveness.
+  - **`Balanced`:** Default reproducible setup (`exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, pH `7.4`).
+  - **`Protocol-Validated`:** Locks in the **Redock Gate** (`≤ 2.0 Å` co-crystal verification) alongside stricter QC checks.
+- **Right Column — Readiness Pills & Auditable Run Summary:** Shows receptor/ligand/pocket readiness status badges (`readiness_ok` when ready) and a human-readable **Run Summary** listing the exact parameters Autopilot will apply. Click **Run Autopilot** when ready.
+
+### Screen 2 — Run Autopilot
+Balanced 2-column execution screen:
+- **Left:** Live **4-stage pipeline checklist** (domain icons, active stage highlight, progress bar, elapsed timer, and **Cancel** button).
+- **Right:** Read-only **Run Summary** card mirroring your Screen 1 receptor, ligand count, preset, and protocol plan (contains no duplicate action buttons).
+
+### Screen 3 — Results & Evidence
+Displays the exact same Step 8 **Results Analysis** widget used in Advanced mode (`Docking & Poses`, `SAR & MedChem`, `Exports & Reproducibility`).
+- **Toggleable 3D Viewer:** Starts collapsed in Basic mode to keep tables roomy; click **Show 3D View** to inspect poses in `3Dmol.js`, or click **Open 3D in Browser** to launch a full-viewport interactive tab served over local loopback `127.0.0.1`.
+- Click **`Advanced`** in the header anytime to inspect raw Step 1–7 settings, pocket grids, or custom parameters.
+
+---
+
+## 4. Shell Controls, 3D+2D Inspector & Activity Log
+
+### Slim Top Header Bar (`42px`)
+- **`Lobby` button** — returns to Start Lobby.
+- **Brand, version & expandable `Local Tools` popover** — click to view detected local engines & Python libraries (`Vina`, `Smina`, `GNINA`, `AutoDock4`, `PyMOL`, `RDKit`, `PLIP`, `ProLIF`) without cluttering the header.
+- **Active project & engine/consensus badge** — e.g., `Single • AutoDock Vina` or `Consensus • 2 Engines`.
+- **`Basic | Advanced` pill switch** — seamless mode toggle.
+- **`Environment`**, **`Settings`**, **Theme (`Light / Dark`, Pine-Emerald + bundled IBM Plex fonts)**, **Animation toggle**, **`Reset`**, and **`About`**.
+
+### Horizontal 8-Stage `StepperRail` (Advanced, `46px`)
+- Displays domain SVG icons for Steps 1–8 with completion checkmarks, warning/error indicators, active emerald underline, and chevron dividers.
+- Automatically compacts labels below `1360px` window width so zero horizontal overflow occurs at `1280×720`.
+- Right-side **Inspector** button toggles the persistent 3D+2D inspector.
+
+### Closable, Resizable & Redistributable 3D+2D Molecular Inspector
+The shared **`RightMolecularInspector`** stays synchronized across tables and steps via `SelectionStore`. You can independently close/restore the **3D** or **2D** sub-panel, or redistribute the inspector to:
+- **Right** (default vertical stack: 3D on top, 2D below)
+- **Left**
+- **Bottom** (horizontal `3D | 2D` split)
+- **Float** (standalone floating window)
+
+Context adapts automatically per step:
+| Step | 3D Viewport (`3Dmol.js`) | 2D Context Panel |
+| :--- | :--- | :--- |
+| **Step 3 — Receptor** | 3D protein structure only | 1-letter **Sequence Viewer** with pocket highlights & missing-residue gaps |
+| **Steps 4–5 — Ligands / Prep** | 3D ligand conformer | **2D Kekulé depiction** (duplicate inline previews hide while inspector is open) |
+| **Step 6 — Pocket & Box** | 3D protein + auto-extracted orange co-crystal ligand + cyan wireframe search box | **Residue-only 2D Pocket Diagram** (real 2D ligand center, `Chain` + role class pills, **no** distance lines/Å clutter, SVG exportable) |
+| **Step 8 — Results** | Always-visible 3D pose with labeled PLIP/ProLIF interactions | Organic **2D Interaction Diagram** (transparent Kekulé center, LigPlot hydrophobic eyelash arcs, capsule pills) + **6-Dimension Evidence Profile** toggle |
+
+> **Open 3D in Browser:** Renders the active scene inside a full-viewport (`100vw × 100vh`) HTML page served temporarily via loopback `127.0.0.1` so Chromium/Brave browsers render WebGL reliably without `file://` restrictions.
+
+### Loading Overlay & Animations
+- Long operations (opening projects, fetching RCSB/CCD names, running pocket detection) run asynchronously with a lightweight 30 FPS **`MolecularSpinnerWidget`** / **`LoadingOverlayWidget`**.
+- Click **`Stop Animation`** on the overlay/log bar (or use the header toggle persisted in `config.json`) to pause animations anytime.
+
+### Per-App Filterable Activity Log Bar & Drawer
+- Collapsed **`32px` bottom bar** shows tonal counts for `Info`, `Process`, `Warn`, and `Error`.
+- Click to expand into a **`#0F1419` dark monospace console** with:
+  - **Per-tool source filter chips:** `App`, `Vina`, `Smina`, `GNINA`, `AutoDock4`, `RDKit / Prep`, `PDB2PQR / PDBFixer`, `Pockets`, `PLIP / ProLIF`.
+  - **Severity filter toggles**, **live text search**, **Clear**, and **Export `.log`**.
+
+---
+
+## 5. Environment Manager, Plugins & Settings
+
+### Environment Manager (3 Tabs)
+Open from the header **Environment** button or click **`Install Now...`** inside any missing-dependency popup:
+1. **`Conda / Binaries`:** `vina`, `smina`, `gnina`, `autodock4`, `autogrid4`, `fpocket`, `obabel`, `pdb2pqr`, `pymol`, `AD4Zn.dat`.
+2. **`Python (pip)`:** `PySide6`, `Bio`, `rdkit`, `gemmi`, `meeko`, `openbabel`, `plip`, `pyKVFinder`, `dimorphite-dl`, `scipy`, `pandas`, `lxml`, `xlsxwriter`, `numpy`.
+3. **`Plugins`:** Standalone **`p2rank`** (ML pocket predictor, requires Java 11+), optional **`pdbfixer`** (`pdbfixer + openmm` from `conda-forge`), **`posebusters`**, **`spyrmsd`**, **`prolif`**, and isolated **`admet-ai`**.
+
+Features: **Browse...** custom binary paths, **Install... / Reinstall** with resumable download progress & cancel, **Scan Folder for Tools...** (recursive discovery), and clickable paper citations.
+
+### Global Defaults vs. Per-Project `Step Settings`
+- **Global Default Settings** (header **Settings**, 7 sidebar categories) writes `~/.config/carbondock/config.json` and applies to **new** projects only.
+- **Collapsible `Step Settings`** on each Advanced step displays the parameters active for the **current** project (stored inside `project.carbondock.json` and `<project>.cdock`) so changing defaults never silently mutates existing projects. Click **`Save as Default`** to promote a step's settings to `config.json`.
+- **Key Out-of-the-Box Defaults:** `exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, `protonation.program = "auto"` (`Dimorphite-DL` if installed, else Open Babel), `PDB2PQR forcefield = AMBER`, `pH = 7.4`, `consensus.method = "ecr"`, `pose_rmsd_cutoff = 2.0 Å`.
+
+---
+
+## 6. Advanced Mode — 8-Step Workbench Walkthrough
 
 ### Step 1 — Project
-- Create a **New Project** by choosing a folder and project name.
-- CarbonDock creates:
-  - `project.carbondock.json` (human-readable manifest, schema v1.1, backward-compatible with v1.0)
-  - `<project>.cdock` (transactional **SQLite 3** store holding 8-level molecular identity lineage, pose audits, provenance log, and SHA-256 docking cache)
-  - `input/` and `results/` folders
-- Or click **Open Project...** to load any `.carbondock.json` or `.cdock` file, or pick from **Recent Projects**.
+Create a new project folder (`project.carbondock.json` + `<project>.cdock` SQLite store + `input/` + `results/`), open an existing project, or pick from Recent Projects.
 
 ### Step 2 — Engines & Consensus
-- Select **1 engine** (Single mode) or **2+ engines** (Consensus mode) from:
-  - **AutoDock Vina** (uses CLI `vina` or in-process Python `vina` API)
-  - **Smina** (supports `vinardo`, `vina`, and custom scoring)
-  - **GNINA** (CNN pose scoring; choose `cnn_model` such as `default` or `fast`, `cnn_scoring`, and **Force CPU `--no_gpu`** on CPU-only machines)
-  - **AutoDock4** / **AutoDock4Zn** (requires both `autodock4` and `autogrid4`; shows `"Missing autogrid4"` pill if `autogrid4` is absent)
-- Configure inline per-engine parameters (`exhaustiveness`, `num_poses`, `seed`, `CPU`, scoring function).
-- When 2+ engines are selected, choose the **Consensus Method** (`ECR` default, `Mean Rank`, or `Z-Score`), `ECR sigma`, and the pose agreement RMSD cutoff (`2.0 Å`).
+- Pick **1 engine** (Single mode) or **2+ engines** (Consensus mode): **AutoDock Vina**, **Smina** (`vinardo`/`vina`/custom scoring), **GNINA** (CNN scoring; select `cnn_model` such as `default`/`fast`, `cnn_scoring`, and **Force CPU `--no_gpu`**), and **AutoDock4 / AutoDock4Zn** (requires both `autodock4` and `autogrid4`).
+- Edit inline parameters (`exhaustiveness`, `num_poses`, `seed`, `CPU`, scoring function).
+- For 2+ engines, choose the **Consensus Method** (`ECR` default, `Mean Rank`, or `Z-Score`), `ECR sigma`, and the **Pose Agreement RMSD cutoff** (`2.0 Å`).
 
 ### Step 3 — Receptor
-- **Load Target (and optional Off-Target)** via:
-  - **Browse...** for local `.pdb`, `.ent`, `.cif`, `.mmcif`, or `.pdbqt` files (powered by **`Gemmi`** for mmCIF).
-  - **Fetch PDB / AF** using either a 4-character **RCSB PDB ID** (e.g., `1M17`, `4ASD`) or a **UniProt ID** (e.g., `P00533`, fetches the latest AlphaFold DB model dynamically and flags low-confidence pLDDT).
-- **Chain Focus:** Check specific chains (e.g., **Chain A Only**) or keep **All Chains**.
-- **HETATM Curation:**
-  - **Biological Cofactors** (`HEM`, `NAD`, `FAD`, `ATP`, `GTP`, `SAM`, `PLP`, `COA`, `GSH`, etc.) — keep in receptor or drop.
-  - **Metal Ions** — individual checkboxes and editable partial charges.
-  - **Co-Crystal Ligands** — click **Redock Co-Crystal** to extract the bound ligand, set it as the redocking RMSD reference, and automatically add it to Step 4 Ligands.
-- **Crystallographic Waters:** Optionally retain waters within a configurable distance (default `4.5 Å`) of the reference/co-crystal ligand.
-- **Pocket-Proximity Receptor Health Banner:** Automatically detects altlocs, chain breaks, missing backbone atoms, and missing side-chain heavy atoms, classifying them relative to the selected co-crystal ligand or docking box:
-  - **≤ 8 Å (Near Pocket):** Warning banner + **`Repair Missing Atoms (Recommended)...`**.
-  - **8–15 Å (Mid-range):** Standard warning banner with optional repair.
-  - **> 15 Å (Distal):** Green banner noting **"Distal Notes Only — Safe to Ignore"** for rigid-receptor docking.
-  - Click **Repair Missing Atoms (PDBFixer)...** for controlled opt-in repair (writes a `_repaired.pdb` copy and never modifies the original). If `PDBFixer` is not installed, click **Install Now...** in the popup.
+- **Load Target (and optional Off-Target):** Browse local `.pdb`/`.ent`/`.cif`/`.mmcif`/`.pdbqt` (`Gemmi`), fetch by **RCSB PDB ID**, or fetch **AlphaFold DB v6** by UniProt ID (flags low-confidence pLDDT regions).
+- **Curation Controls:**
+  - **Chains:** Keep specific chains (e.g., Chain A only) or all chains.
+  - **Biological Cofactors:** Retain or drop `HEM`, `NAD`, `FAD`, `ATP`, `GTP`, `SAM`, `PLP`, `COA`, `GSH`, etc.
+  - **Metal Ions:** Per-ion checkboxes with editable partial charges.
+  - **Co-Crystal Ligands:** Click **Redock Co-Crystal** to extract the bound ligand, set it as the RMSD reference, and add it to Step 4 Ligands.
+  - **Crystallographic Waters:** Optionally retain waters within a distance cutoff (default `4.5 Å`) of the reference ligand.
+- **Pocket-Proximity Receptor Health Banner:** Classifies missing backbone/side-chain heavy atoms, altlocs, and chain breaks relative to the selected ligand/box:
+  - **`≤ 8 Å` (Near Pocket):** Warning banner + **`Repair Missing Atoms (Recommended)...`**.
+  - **`8–15 Å` (Mid-Range):** Standard warning with optional repair.
+  - **`> 15 Å` (Distal):** Green banner — **Distal Notes Only — Safe to Ignore** for rigid-receptor docking.
+  - Clicking **Repair Missing Atoms (PDBFixer)...** writes a separate `_repaired.pdb` copy (original is untouched). Missing `PDBFixer` triggers an **`Install Now...`** popup.
 
 ### Step 4 — Ligands
-- **Add Files / Add Folder:** Supports `.sdf`/`.sd`, `.mol`, `.mol2`, `.smi`/`.smiles`, `.csv`/`.tsv`, `.pdb`, `.pdbqt`, `.xyz`, `.cml`. Protein/macromolecular structures are automatically blocked by the ingestion validator.
-- **Embedded Paste SMILES Drawer:** Paste `SMILES [name]` (CSV/TSV/whitespace-tolerant) for live RDKit validation, canonical SMILES deduplication, chiral-center warning badges, and instant 2D preview.
-  - Undefined chiral centers are flagged **off by default**; optionally enable stereo enumeration (up to `4` stereoisomers).
-- **MedChem Descriptors & Filtering:** Computes `MW`, `cLogP`, `HBD`, `HBA`, `TPSA`, `RotBonds`, `QED`, `Fsp3`, `PAINS`, `Brenk` alerts, `unspecified_chiral_centers`, and Morgan `Tanimoto (Tc)` vs. the active reference ligand.
-- **2D Structure Preview:** Kekulé aromatic rendering in both Light and Dark themes, resizable viewer, PNG export.
+- **Add Files / Add Folder:** `.sdf`/`.sd`, `.mol`, `.mol2`, `.smi`/`.smiles`, `.csv`/`.tsv`, `.pdb`, `.pdbqt`, `.xyz`, `.cml`. Protein/macromolecular structures are automatically rejected.
+- **Paste SMILES Drawer:** Paste `SMILES [name]` (CSV/TSV/whitespace-tolerant) for live RDKit validation, canonical deduplication, chiral-center warnings, and optional stereoisomer enumeration (off by default; up to `4` isomers).
+- **Descriptors & Filtering:** Computes `MW`, `cLogP`, `HBD`, `HBA`, `TPSA`, `RotBonds`, `QED`, `Fsp³`, `PAINS`, `Brenk`, `unspecified_chiral_centers`, and Morgan `Tanimoto (Tc)` vs. the active reference ligand.
 
 ### Step 5 — Preparation & QC
-- Runs receptor and ligand preparation sequentially/in parallel with streaming logs showing the exact backend used for each step:
-  - **Receptor:** Altloc resolution, chain/cofactor/metal/water curation, **PDB2PQR + PROPKA** (`AMBER`, target pH; Open Babel fallback if unavailable), and **Meeko** `mk_prepare_receptor` (or Open Babel `-xr` fallback) into `.pdbqt`.
-  - **Ligands:** Salt stripping, tautomer canonicalization, **Dimorphite-DL** pH protonation (when `auto`/`dimorphite_dl` and installed, else Open Babel `-p`), RDKit 3D embedding, and **Meeko** PDBQT generation (preserving SMILES metadata).
-- Records the **8-level molecular identity lineage** (`compound_id`, `original_smiles`, `standardized_smiles`, `inchikey`, `state_id`, `conformer_id`, `atom_map_id`, `pose_id`) inside `<project>.cdock` and displays pre-docking QC readiness.
+- **Receptor Prep:** Altloc resolution, chain/cofactor/metal/water curation, **PDB2PQR + PROPKA** (`AMBER`, target pH; Open Babel fallback), and **Meeko** `mk_prepare_receptor` (or Open Babel `-xr` fallback) to `.pdbqt`.
+- **Ligand Prep:** Salt stripping, tautomer canonicalization, **`Dimorphite-DL`** pH protonation (when `auto`/`dimorphite_dl` is installed; else Open Babel `-p`), RDKit 3D embedding, and **Meeko** PDBQT export with SMILES metadata.
+- Stores the **8-level molecular identity lineage** (`compound_id`, `original_smiles`, `standardized_smiles`, `inchikey`, `state_id`, `conformer_id`, `atom_map_id`, `pose_id`) inside `<project>.cdock` and refreshes `inchikey` from the prepared SDF.
 
 ### Step 6 — Pocket & Search Box
-Choose a box mode:
-- **Automatic / Pocket Detection:** Runs **`auto`** (uses **Consensus (`pyKVFinder` + `fpocket`)** when both are available, falling back to single detector or built-in), **`consensus`**, **`pyKVFinder`**, **`fpocket`**, standalone **`p2rank`** plugin (requires Java 11+), or **`builtin`**. If a selected backend is missing, click **Install Now...** in the popup.
-  - Ranked table shows `Rank`, `Pocket ID`, `Backend`, `Agreement`, `Volume`, `Center`, `Box Size`, `Ligand Fit (%)`, and lining residues.
-- **Co-Crystal Hetero:** Automatically synced to the reference ligand chosen in Step 3.
+Choose one box mode:
+- **Automatic / Pocket Detection (async):**
+  - `auto` *(default)* — uses **Consensus (`pyKVFinder` + `fpocket`)** when both exist, falling back to a single detector or built-in cavity finder.
+  - Explicit options: `consensus`, `pyKVFinder`, `fpocket`, standalone `p2rank` plugin (Java 11+), or `builtin`.
+  - Ranked table reports `Rank`, `Pocket ID`, `Backend`, `Agreement`, `Volume`, `Center`, `Box Size`, `Ligand Fit (%)`, and lining residues.
+- **Co-Crystal Hetero:** Synced with the Step 3 reference ligand.
 - **Residue Picker:** Enter `Chain:ResName:Number` selections with live validation.
-- **Custom Box:** Edit center `(X, Y, Z)`, size `(X, Y, Z)`, and AutoDock spacing (`0.375 Å`).
-- Click **Preview in PyMOL** to inspect the receptor, pocket residues, and search-box wireframe in 3D.
-- Click **Compute Boxes & Continue** to advance to Step 7.
+- **Custom Box:** Edit center `(X, Y, Z)`, size `(X, Y, Z)`, and spacing (`0.375 Å`).
+- Inspect the box & co-crystal in the right **3D+2D inspector** or click **Preview in PyMOL**, then click **Compute Boxes & Continue**.
 
 ### Step 7 — Run Docking
-- Displays a live **Ligand × Engine** status matrix.
-- **Use SHA-256 Docking Cache** (enabled by default): Reuses completed poses from `<project>.cdock` whenever the receptor, ligand, box, engine, and parameters match exactly (and pose files exist on disk).
-- **Controls:** Parallel workers, Skip failed ligands, Auto-run PLIP (Top N poses), **Start Docking**, **Cancel**, and **Re-run Failed**.
-- After docking completes, CarbonDock reconstructs docked poses with preserved bond orders (`.sdf` + `CONECT` `.pdb`), computes redocking RMSD when a reference ligand is set, calculates consensus rankings (if 2+ engines ran), and executes the **5-Layer Pose Audit**.
+- Monitor progress in the live **Ligand × Engine** status matrix.
+- **Use SHA-256 Docking Cache** *(default: on)*: Reuses completed poses from `<project>.cdock` whenever receptor, ligand, box, engine, and parameters match exactly and pose files remain on disk.
+- Controls: parallel workers, skip failed ligands, auto-run PLIP (Top N poses), **Start Docking**, **Cancel**, and **Re-run Failed**.
+- Post-docking automatically performs **bond-order-preserving pose reconstruction** (`.sdf` + `CONECT` `.pdb`), redocking RMSD calculation, consensus ranking (for 2+ engines), and the **5-Layer Pose Audit**.
 
-### Step 8 — Results Analysis (3 Sub-Pages)
-1. **Docking & Poses:** Single or consensus ranking (switch between **ECR**, **Mean Rank**, and **Z-Score** live without re-docking), all **GNINA** columns (`GNINA Affinity`, `CNN Score`, `CNN Affinity`, `CNN_VS`, `GNINA Intramol`), `Est. Ki`, `cLE`/`cLLE`/`cBEI`/`cSEI`, `QED`, `Ref RMSD (Å)`, `Pose Audit`, embedded PLIP/Batch PLIP table, and 6-Dimension Evidence Profile.
-2. **SAR & MedChem:** 2×2 HiDPI SVG charts (efficiency scatter, engine correlation, descriptor distributions, interaction hotspots), scrollable **Residue Interaction Fingerprint (IFP) Matrix**, and **MedChem Developability** summary strip (`QED`, `Fsp³`, `MMFF94s Strain`, `PAINS / Brenk`).
-3. **Exports & Reproducibility:** Checkable campaign artifacts (**4-sheet `.xlsx`**, **Standalone Interactive `.html`**, **`.pml / .svg` publication figures**, **`.carbondock.zip` reproducibility bundle**, optional **`.csv`**), live auto-generated **Methods** paragraph, and **BibTeX** citation preview/copy.
-  - **Honest scientific labels:** Cross-engine `RMSD ≤ 2.0 Å` is reported as **High Pose Agreement** (not experimental affinity or confidence). Cross-target differences are computational score gaps, not thermodynamic $\Delta\Delta G$.
-- **5-Layer Pose Audit & Redock Gate:** Hover over any **Pose Audit** cell (`Evidence Consistent`, `Review Required`, or `QC Failed`) to inspect:
-  1. Chemical Identity (bond orders & InChIKey connectivity match vs. prepared SDF)
-  2. Structural Compatibility (box containment & receptor steric clashes)
-  3. Physical Plausibility (optional `PoseBusters` checks)
-  4. Conformational Strain (heavy-atom-tethered `MMFF94s` local relaxation vs. unconstrained energy)
-  5. Binding-Mode Evidence (Redock Gate `≤ 2.0 Å`, PLIP contact recovery %, cross-engine RMSD)
-- **3D Visualization in PyMOL:**
-  - **PyMOL** — opens receptor + selected pose(s)
-  - **Align Ref** — superposes docked pose(s) onto the co-crystal reference ligand
-  - **Overlay Engines** — overlays top poses from every engine in consensus mode
-- **Embedded PLIP & Batch PLIP:** Inspect H-bonds, hydrophobic contacts, $\pi$–$\pi$, cation–$\pi$, salt bridges, halogen bonds, metal complexes, and water bridges directly inside the app.
-- **SAR Charts & Analytics Tab:** Interactive pure-Python SVG charts (efficiency scatter, correlation, score distribution, interaction hotspots) rendered crisply in Light and Dark themes.
-- **Export Series...** opens an **Export Options Dialog**:
-  - **Excel Workbook (`.xlsx`)** *(default: on when `XlsxWriter` installed)* — 4 formatted sheets with frozen headers, auto-fitted widths, and `Yes`/`No` booleans:
-    1. `Docking Results`
-    2. `Ligand Properties`
-    3. `Interaction Fingerprint`
-    4. `Detailed Interactions`
-  - **Interactive HTML Report (`.html`)** *(default: on)*
-  - **Interaction Fingerprint Heatmap (`.svg`)** *(default: on when PLIP reports exist)*
-  - **Citations (`.txt`)** *(default: on)*
-  - **Plain-text CSV tables (`.csv`)** *(default: off — optional for R, Python, DataWarrior, KNIME)*
-- **Repro Bundle...:** Exports a verifiable **`.carbondock.zip`** containing the manifest, workflow JSON, tool/package versions, SHA-256 checksums, structures, results, BibTeX citations, and an auto-generated Methods paragraph.
+### Step 8 — Results Analysis (3 Pages)
+1. **`Docking & Poses`:**
+   - Single or consensus ranking table (switch between **ECR**, **Mean Rank**, and **Z-Score** live without re-docking).
+   - Pose chip selector bar, GNINA columns (`GNINA Affinity`, `CNN Score`, `CNN Affinity`, `CNN_VS`, `GNINA Intramol`), `Est. Ki`, computational efficiency indices (`cLE`, `cLLE`, `cBEI`, `cSEI`), `QED`, `Ref RMSD (Å)`, and **Pose Audit** badge.
+   - Collapsible bottom detail drawer with **PLIP / Batch PLIP** table (H-bonds, hydrophobic, $\pi$–$\pi$, cation–$\pi$, salt bridges, halogen bonds, metal complexes, water bridges) and **6-Dimension Evidence Profile**.
+   - **PyMOL Menu:** Open Pose in PyMOL, **Align Ref**, and **Overlay Engines** (visible in consensus mode).
+   - **Honest Labels:** Cross-engine `RMSD ≤ 2.0 Å` is reported as **High Pose Agreement** (never "High Confidence"). Cross-target gaps are computational score differences, not experimental $\Delta\Delta G$.
+2. **`SAR & MedChem`:**
+   - 2×2 HiDPI SVG charts (efficiency scatter, engine correlation, descriptor distributions, interaction hotspots).
+   - Scrollable **Residue Interaction Fingerprint (IFP) Matrix**.
+   - **MedChem Developability** summary strip (`QED`, `Fsp³`, `MMFF94s Strain`, `PAINS / Brenk`).
+3. **`Exports & Reproducibility`:**
+   - Selectable artifacts via checkboxes / **Export Series...**:
+     - **4-sheet Excel Workbook (`.xlsx`)** *(default: on when `XlsxWriter` installed)*: `Docking Results`, `Ligand Properties`, `Interaction Fingerprint`, `Detailed Interactions`.
+     - **Interactive HTML Report (`.html`)** *(default: on)*.
+     - **SVG IFP Heatmap (`.svg`) & `.pml` figures** *(default: on when PLIP reports exist)*.
+     - **`.carbondock.zip` Reproducibility Bundle** (manifest, workflow JSON, tool/package versions, SHA-256 checksums, structures, results, BibTeX, Methods paragraph).
+     - **Citations (`.txt`)** *(default: on)*.
+     - **Plain-text CSV tables (`.csv`)** *(default: off — optional for R, Python, DataWarrior, KNIME)*.
+   - Live auto-generated **Methods** paragraph and copyable **BibTeX** references.
+
+#### Reading the 5-Layer Pose Audit
+Hover any **Pose Audit** badge (`Evidence Consistent`, `Review Required`, or `QC Failed`) to inspect:
+1. **Chemical Identity:** Bond-order preservation & refreshed InChIKey connectivity match vs. prepared SDF.
+2. **Structural Compatibility:** Search-box containment & receptor steric clashes.
+3. **Physical Plausibility:** Optional `PoseBusters` checks (marked skipped when not installed).
+4. **Conformational Strain:** Heavy-atom-tethered `MMFF94s` local relaxation vs. unconstrained energy.
+5. **Binding-Mode Evidence:** Redock Gate (`≤ 2.0 Å`), PLIP contact recovery %, and cross-engine RMSD.
 
 ---
 
-## 5. Quick Troubleshooting
+## 7. Practical Tips & Troubleshooting
 
-- **Missing tool or plugin popup:** Click **Install Now...** directly in the popup, or open **Environment** in the top header bar.
-- **`AD4` / `AD4Zn` says `Missing autogrid4`:** Both `autodock4` and `autogrid4` are required on Linux/macOS (install via Bioconda or click **Install...** in Environment).
-- **Slow GNINA runs on CPU:** Choose **CNN Model = `fast`** and enable **Force CPU (`--no_gpu`)**, or reduce `exhaustiveness` from `32` to `8` (default).
-- **Should I run PDBFixer on every PDB?** No — only click **Repair Missing Atoms** when Step 3 flags missing heavy atoms **≤ 8 Å from the binding pocket**. Distal surface loops/tails (`> 15 Å`) are safe to ignore for rigid docking.
-- **Existing project still shows old `QC Failed` after an upgrade:** Re-run **Step 5 (Preparation & QC)** and **Step 7 (Docking)** (or uncheck **Use Cache**) so the refreshed prepared InChIKey and tethered `MMFF94s` strain overwrite the old audit entry.
-- **Resetting defaults:** Open **Default Settings**, click **Reset Defaults**, and click **Save Configuration**.
+| Issue | Resolution |
+| :--- | :--- |
+| **Missing tool / plugin popup** | Click **`Install Now...`** directly in the popup, or open **Environment** in the top header. |
+| **`AD4` / `AD4Zn` reports `Missing autogrid4`** | Both `autodock4` and `autogrid4` are required (install via Bioconda or Environment on Linux/macOS). |
+| **Slow GNINA docking on CPU** | Choose **CNN Model = `fast`**, enable **Force CPU (`--no_gpu`)**, and keep `exhaustiveness = 8`. |
+| **Should I run PDBFixer on every PDB?** | No — only repair when Step 3 flags missing heavy atoms **`≤ 8 Å` from the binding pocket**. Distal loops (`> 15 Å`) are safe to ignore for rigid docking. |
+| **3D view blank or `Open 3D in Browser` issue** | Ensure `qt6-webengine` is installed in the environment, or use **Open 3D in Browser** (uses loopback `127.0.0.1`). |
+| **Old project still shows `QC Failed` after upgrade** | Re-run **Step 5 (Prep)** and **Step 7 (Docking)** with **Use Cache** unchecked so refreshed InChIKey and tethered `MMFF94s` strain update the audit. |
+| **Inspector or log drawer feels cramped** | Dock the inspector to **Bottom** or **Float**, close the 2D or 3D sub-panel independently, or collapse the Activity Log drawer back to `32px`. |
+| **Resetting global defaults** | Open **Settings → Reset Defaults → Save Configuration**. |

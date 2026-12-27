@@ -490,30 +490,33 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
         self.assertIn("PySide6-WebEngine", INSTALLABLE_KEYS)
 
     def test_main_window_worker_tasks_have_no_widget_accesses(self) -> None:
-        mw_path = Path(__file__).resolve().parent.parent / "src" / "carbondock" / "gui" / "main_window.py"
-        src = mw_path.read_text(encoding="utf-8")
-        tree = ast.parse(src)
-        forbidden = (
-            "self.step1_project",
-            "self.step2_engines",
-            "self.step3_receptor",
-            "self.step4_ligands",
-            "self.step5_prep",
-            "self.step6_pocket",
-            "self.step7_run",
-            "self.results_tab",
-            "self.basic_autopilot",
-            "self.start_lobby",
-            "self.top_header",
-            "self._build_engine_for",
+        gui_dir = Path(__file__).resolve().parent.parent / "src" / "carbondock" / "gui"
+        widget_names = (
+            "step1_project",
+            "step2_engines",
+            "step3_receptor",
+            "step4_ligands",
+            "step5_prep",
+            "step6_pocket",
+            "step7_run",
+            "results_tab",
+            "basic_autopilot",
+            "start_lobby",
+            "top_header",
+            "_build_engine_for",
+            "build_engine_for",
         )
-        checked = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name in {"_dock_task", "_autopilot_task", "_prep_task"}:
-                checked.append(node.name)
-                seg = ast.get_source_segment(src, node) or ""
-                for token in forbidden:
-                    self.assertNotIn(token, seg, f"Forbidden GUI access '{token}' inside {node.name}")
+        forbidden = tuple(f"{pfx}.{name}" for pfx in ("self", "mw", "self._mw") for name in widget_names)
+        checked: list[str] = []
+        for fname in ("main_window.py", "execution_controller.py"):
+            src = (gui_dir / fname).read_text(encoding="utf-8")
+            tree = ast.parse(src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name in {"_dock_task", "_autopilot_task", "_prep_task"}:
+                    checked.append(node.name)
+                    seg = ast.get_source_segment(src, node) or ""
+                    for token in forbidden:
+                        self.assertNotIn(token, seg, f"Forbidden GUI access '{token}' inside {fname}:{node.name}")
         self.assertEqual(sorted(checked), ["_autopilot_task", "_dock_task", "_prep_task"])
 
 if __name__ == "__main__":

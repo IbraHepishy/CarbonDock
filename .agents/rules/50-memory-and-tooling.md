@@ -25,4 +25,10 @@ Use each local tool for its distinct job—do not duplicate data across them.
 Before **every** `git commit`:
 1. Run `graphify update .` (AST-only, no API key) whenever files under `src/` or `tests/` changed.
 2. Checkpoint decisions, phase completions, ADRs, or non-obvious bug root causes in MemPalace via `palace_exec` under wing `carbondock` (using `kg_supersede`/`kg_invalidate` when facts change, and `sync` when files moved, deleted, or became gitignored).
-3. Before pushing releases or feature phases to GitHub, update `README.md` and relevant files under `Doc/`.
+
+## Mandatory Pre-Push Documentation Sync
+
+Before **any** `git push`:
+- Review changed files and update **only** the Markdown docs affected by those changes (avoid unnecessary churn).
+- Keep `README.md` focused strictly on **scientific relevance, key features, and installation**.
+- Place comprehensive desktop and CLI usage instructions, flags, recipes, and troubleshooting in `Doc/GUI_GUIDE.md` and `Doc/CLI_GUIDE.md`.

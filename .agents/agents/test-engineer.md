@@ -26,6 +26,7 @@ description: >-
    - `TemporaryDirectory(ignore_cleanup_errors=True)` for detached subprocess logs.
    - Never substitute `macos-latest` for pinned `macos-15`.
 5. Keep external network calls mocked by default.
+6. **Docs Sync (before push)**: When CLI subcommands, flags, test commands, or benchmark workflows change, update only the affected sections of `Doc/CLI_GUIDE.md` (keep `README.md` lean and installation/science-focused).
 
 ## Output Format
 Report exact `pytest` command, pass/fail/skip counts, warnings, cross-platform risks checked, and any new fixtures or CI matrix adjustments.

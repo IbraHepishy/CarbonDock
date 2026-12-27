@@ -25,6 +25,7 @@ description: >-
 4. **Receptor Prep Check**: Ensure `PDB2PQR`/`PROPKA` handles protonation diagnostics, `PDBFixer` remains opt-in, and engine parameterization paths are explicit.
 5. **Publication Readiness & Error Hygiene**: Verify reproducible benchmarking under `benchmarks/run_redock_benchmark.py`, `ProLIF`/`PLIP` reconciliation consistency, clear experimental vs. computational SAR separation, and zero silent `except Exception: pass` blocks masking chemistry failures (flag them for logging/warnings).
 6. **License Hygiene**: Verify GPLv3 compatibility and `Doc/LICENCES/README.txt` coverage for any proposed package or dataset.
+7. **Docs Sync (before push)**: Keep scientific claims, metric terminology, and audit descriptions accurate across `README.md` and `Doc/`—updating only the necessary files affected by the change.
 
 ## Output Format
 Return findings ranked by severity (`Blocker`, `Scientific Risk`, `Labeling/Docs`, `OK`) with exact file links and recommended regression tests.

@@ -242,6 +242,7 @@ def _serialize_ligand(lig: LigandItem) -> dict[str, Any]:
         "engine_errors": dict(lig.engine_errors),
         "consensus_metrics": dict(lig.consensus_metrics),
         "admet_profile": dict(lig.admet_profile) if isinstance(lig.admet_profile, dict) else {},
+        "experimental_assay": dict(lig.experimental_assay) if isinstance(lig.experimental_assay, dict) else {},
     }
 
 
@@ -299,6 +300,7 @@ def _deserialize_ligand(data: dict[str, Any]) -> LigandItem:
         engine_errors={str(k): str(v) for k, v in (data.get("engine_errors") or {}).items()},
         consensus_metrics=dict(data.get("consensus_metrics") or {}),
         admet_profile=dict(data.get("admet_profile") or {}),
+        experimental_assay=dict(data.get("experimental_assay") or {}),
     )
 
 

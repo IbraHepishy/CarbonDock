@@ -149,6 +149,7 @@ class ResultsTab(QWidget):
     run_plip_batch_requested = Signal(int)  # top_k_poses
     run_prolif_pose_requested = Signal(object, int)  # (LigandItem, pose_id)
     run_admet_requested = Signal()
+    import_assays_requested = Signal(str)
     open_pymol_requested = Signal(object, list)  # (LigandItem, list[PoseResult])
     open_pymol_consensus_requested = Signal(object)  # LigandItem
     compute_redock_rmsd_requested = Signal()
@@ -502,6 +503,7 @@ class ResultsTab(QWidget):
         self.export_cit_btn.clicked.connect(self._export_citations)
         self.sar_panel.export_html_requested.connect(self._export_html_report)
         self.sar_panel.run_admet_requested.connect(self.run_admet_requested.emit)
+        self.sar_panel.import_assays_requested.connect(self.import_assays_requested.emit)
         self.exports_panel.export_selected_requested.connect(self._export_selected_artifacts)
         self.exports_panel.copy_bibtex_requested.connect(
             lambda: self.log_message.emit("info", "Copied BibTeX citations to clipboard.")

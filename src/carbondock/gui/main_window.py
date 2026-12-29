@@ -441,6 +441,7 @@ class MainWindow(QMainWindow):
         self.results_tab.run_plip_batch_requested.connect(self.viz_ctrl.run_plip_batch)
         self.results_tab.run_prolif_pose_requested.connect(self.viz_ctrl.run_prolif_single)
         self.results_tab.run_admet_requested.connect(self.viz_ctrl.run_admet_batch)
+        self.results_tab.import_assays_requested.connect(self.viz_ctrl.import_experimental_assays)
         self.results_tab.open_pymol_requested.connect(self.viz_ctrl.open_pymol)
         self.results_tab.open_pymol_consensus_requested.connect(self.viz_ctrl.open_pymol_consensus)
         self.results_tab.compute_redock_rmsd_requested.connect(self._compute_redock_rmsd)

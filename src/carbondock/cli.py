@@ -481,6 +481,57 @@ def _cmd_admet(project_path: Path, *, use_cache: bool = True) -> int:
     return 0
 
 
+def _cmd_import_assays(project_path: Path, table_path: Path) -> int:
+    from carbondock.analysis.medchem_sar import import_experimental_assays
+    from carbondock.core.project_io import save_project
+
+    proj = load_project(project_path)
+    summary = import_experimental_assays(proj, table_path)
+    save_project(proj)
+    print(
+        f"Imported experimental assays: matched={summary['matched']}, "
+        f"unmatched={summary['unmatched']}, skipped={summary['skipped']}, "
+        f"types={', '.join(summary['assay_types']) or '-'}"
+    )
+    return 0
+
+
+def _cmd_sar(project_path: Path, *, core_smarts: str | None = None, min_tanimoto: float = 0.55) -> int:
+    from carbondock.analysis.medchem_sar import (
+        compute_activity_cliffs,
+        compute_pareto_mpo,
+        compute_rgroup_decomposition,
+    )
+
+    proj = load_project(project_path)
+    pareto = compute_pareto_mpo(proj.ligands)
+    cliffs = compute_activity_cliffs(proj.ligands, min_tanimoto=min_tanimoto)
+    rgroup = compute_rgroup_decomposition(proj.ligands, core_smarts=core_smarts)
+
+    print(f"=== Pareto MPO ({len(pareto)} ligand(s)) ===")
+    for row in pareto[:10]:
+        opt = "*" if row["pareto_optimal"] else " "
+        print(
+            f"  F{row['pareto_front']}{opt} {row['ligand_id']:<12} {row['ligand_name']:<20} "
+            f"[{row['potency_basis']}] val={row['potency_value']} QED={row['qed']}"
+        )
+
+    cliff_pairs = cliffs["pairs"]
+    n_cliffs = sum(1 for p in cliff_pairs if p["is_cliff"])
+    print(f"\n=== Activity Cliffs ({n_cliffs} cliff(s) / {len(cliff_pairs)} pair(s), basis={cliffs['metric_basis']}) ===")
+    for p in cliff_pairs[:10]:
+        tag = "CLIFF" if p["is_cliff"] else ("MMP" if p["is_mmp_candidate"] else "pair")
+        print(
+            f"  [{tag:5s}] {p['ligand_a_name']} vs {p['ligand_b_name']}: "
+            f"Tc={p['tanimoto']:.3f} {cliffs['metric_label']}={p['delta_metric']:.2f} SALI={p['sali']:.1f}"
+        )
+
+    print(f"\n=== R-Group Series (matched={rgroup['matched_count']}, R={','.join(rgroup['rgroup_labels']) or '-'}) ===")
+    if rgroup.get("note"):
+        print(f"  Note: {rgroup['note']}")
+    return 0
+
+
 def _cmd_install_tool(name: str, *, dry_run: bool = False) -> int:
     plan = build_install_plan(name)
     print(f"Component  : {plan.display_name}")
@@ -594,6 +645,15 @@ def build_parser() -> argparse.ArgumentParser:
     admet_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
     admet_p.add_argument("--no-cache", action="store_true", help="Bypass cached ADMET-AI predictions in .cdock")
 
+    imp_p = sub.add_parser("import-assays", help="Import experimental IC50/Ki/Kd/pActivity CSV/TSV into a project")
+    imp_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
+    imp_p.add_argument("table_path", type=Path, help="CSV or TSV bioactivity table")
+
+    sar_p = sub.add_parser("sar", help="Summarize Pareto MPO, activity cliffs, and R-group decomposition")
+    sar_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
+    sar_p.add_argument("--core-smarts", default=None, help="Optional core SMARTS/SMILES for R-group decomposition")
+    sar_p.add_argument("--min-tanimoto", type=float, default=0.55, help="Minimum Tanimoto cutoff for cliffs (default: 0.55)")
+
     inst_p = sub.add_parser("install-tool", help="Install an optional engine, Python package, or plugin")
     inst_p.add_argument("name", help=f"Component name ({', '.join(INSTALLABLE_KEYS)})")
     inst_p.add_argument("--dry-run", action="store_true", help="Show install plan without downloading or installing")
@@ -657,6 +717,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_reproduce(args.bundle_zip, verify_only=True)
     if args.command == "admet":
         return _cmd_admet(args.project_path, use_cache=not args.no_cache)
+    if args.command == "import-assays":
+        return _cmd_import_assays(args.project_path, args.table_path)
+    if args.command == "sar":
+        return _cmd_sar(args.project_path, core_smarts=args.core_smarts, min_tanimoto=args.min_tanimoto)
     if args.command == "install-tool":
         return _cmd_install_tool(args.name, dry_run=args.dry_run)
     parser.print_help()

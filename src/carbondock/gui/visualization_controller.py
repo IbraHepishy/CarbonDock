@@ -231,6 +231,31 @@ class VisualizationController:
 
         mw._submit_worker(FunctionWorker("admet_batch", _task), busy_message="Running ADMET-AI (ML)...", on_finished=_done)
 
+    def import_experimental_assays(self, table_path: str) -> None:
+        from carbondock.analysis.medchem_sar import import_experimental_assays
+
+        mw = self._mw
+        proj = mw.project
+        if proj is None or not proj.ligands:
+            QMessageBox.warning(mw, "No Ligands", "Load a project with ligands before importing bioactivity data.")
+            return
+        try:
+            summary = import_experimental_assays(proj, table_path)
+            save_project(proj)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(mw, "Assay Import Failed", str(exc))
+            return
+        mw.results_tab.refresh_ranking(
+            select_ligand_id=mw.results_tab._current_ligand.id if mw.results_tab._current_ligand else None,
+            recompute_rmsd=False,
+        )
+        msg = (
+            f"Imported experimental assays: {summary['matched']} matched, "
+            f"{summary['unmatched']} unmatched, {summary['skipped']} skipped."
+        )
+        mw.activity_log.append_log("success" if summary["matched"] else "warning", msg, source="App")
+        QMessageBox.information(mw, "Experimental Assays Imported", msg)
+
     def launch_pymol_script(self, task_name: str, pml_path: Path, label: str) -> None:
         mw = self._mw
 

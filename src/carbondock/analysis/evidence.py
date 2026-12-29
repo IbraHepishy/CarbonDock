@@ -305,14 +305,47 @@ def build_compound_evidence(
     )
 
     # 6. Experimental SAR Support (Experimental)
-    dim_sar = EvidenceDimension(
-        key="experimental_sar",
-        title="Experimental SAR Support",
-        category="Experimental",
-        status="not_available",
-        summary="No experimental assay linked yet.",
-        details=["Assay-aware ChEMBL / BindingDB import arrives in Phase 4."],
-    )
+    assay = ligand.experimental_assay if isinstance(ligand.experimental_assay, dict) else {}
+    p_act = assay.get("p_activity")
+    if isinstance(p_act, (int, float)):
+        a_type = str(assay.get("assay_type") or "Activity")
+        rel = str(assay.get("relation") or "=")
+        val = assay.get("value")
+        unit = str(assay.get("unit") or "")
+        censored = bool(assay.get("censored"))
+        d6_details = [f"{a_type}: {rel}{val} {unit} (pActivity = {float(p_act):.2f}) [Experimental]"]
+        for k, lbl in (("e_le", "eLE"), ("e_lle", "eLLE"), ("e_bei", "eBEI"), ("e_sei", "eSEI")):
+            ev_val = assay.get(k)
+            if isinstance(ev_val, (int, float)):
+                d6_details.append(f"{lbl} (Experimental): {float(ev_val):.2f}")
+        if assay.get("assay_id"):
+            d6_details.append(f"Assay ID: {assay['assay_id']}")
+        if assay.get("source"):
+            d6_details.append(f"Source: {assay['source']}")
+        if censored:
+            d6_status = "review"
+            d6_summary = f"Censored experimental value ({a_type} {rel}{val} {unit})."
+            reasons.append(d6_summary)
+        else:
+            d6_status = "consistent"
+            d6_summary = f"Linked {a_type} assay (pActivity = {float(p_act):.2f})."
+        dim_sar = EvidenceDimension(
+            key="experimental_sar",
+            title="Experimental SAR Support",
+            category="Experimental",
+            status=d6_status,
+            summary=d6_summary,
+            details=d6_details,
+        )
+    else:
+        dim_sar = EvidenceDimension(
+            key="experimental_sar",
+            title="Experimental SAR Support",
+            category="Experimental",
+            status="not_available",
+            summary="No experimental assay linked yet.",
+            details=["Import CSV/TSV bioactivity data in Step 8 (SAR & MedChem) or via carbondock-cli import-assays."],
+        )
 
     dims = [dim_structure, dim_geometry, dim_agreement, dim_interaction, dim_admet, dim_sar]
 

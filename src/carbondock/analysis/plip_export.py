@@ -740,6 +740,60 @@ def export_series_xlsx(
                 fmt,
                 center_keys={"status", "domain"},
             )
+
+        # Optional Sheet: Experimental SAR (only added when experimental assays exist)
+        exp_rows: list[dict[str, Any]] = []
+        for lig in project.ligands:
+            assay = lig.experimental_assay if isinstance(lig.experimental_assay, dict) else {}
+            if assay.get("p_activity") is None:
+                continue
+            exp_rows.append(
+                {
+                    "ligand_id": lig.id,
+                    "ligand_name": lig.name,
+                    "assay_type": str(assay.get("assay_type") or ""),
+                    "relation": str(assay.get("relation") or "="),
+                    "value": assay.get("value"),
+                    "unit": str(assay.get("unit") or ""),
+                    "p_activity": assay.get("p_activity"),
+                    "censored": "Yes" if assay.get("censored") else "No",
+                    "e_le": assay.get("e_le"),
+                    "e_lle": assay.get("e_lle"),
+                    "e_bei": assay.get("e_bei"),
+                    "e_sei": assay.get("e_sei"),
+                    "assay_id": str(assay.get("assay_id") or ""),
+                    "source": str(assay.get("source") or ""),
+                    "metric_basis": "experimental",
+                }
+            )
+        if exp_rows:
+            exp_cols: list[tuple[str, str]] = [
+                ("ligand_id", "Ligand ID"),
+                ("ligand_name", "Ligand Name"),
+                ("assay_type", "Assay Type"),
+                ("relation", "Relation"),
+                ("value", "Value"),
+                ("unit", "Unit"),
+                ("p_activity", "pActivity (Exp)"),
+                ("censored", "Censored"),
+                ("e_le", "eLE (Exp)"),
+                ("e_lle", "eLLE (Exp)"),
+                ("e_bei", "eBEI (Exp)"),
+                ("e_sei", "eSEI (Exp)"),
+                ("assay_id", "Assay ID"),
+                ("source", "Source"),
+                ("metric_basis", "Metric Basis"),
+            ]
+            ws_exp = workbook.add_worksheet("Experimental SAR")
+            _write_xlsx_table_sheet(
+                ws_exp,
+                f"Experimental Bioactivity & Efficiency — {project.name}",
+                exp_cols,
+                exp_rows,
+                fmt,
+                num3_keys={"p_activity", "e_le", "e_lle"},
+                center_keys={"assay_type", "relation", "unit", "censored", "metric_basis"},
+            )
     finally:
         workbook.close()
     return out

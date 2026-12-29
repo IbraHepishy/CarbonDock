@@ -16,11 +16,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -125,6 +127,7 @@ class SARChartsPanel(QWidget):
 
     export_html_requested = Signal()
     run_admet_requested = Signal()
+    import_assays_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -183,11 +186,16 @@ class SARChartsPanel(QWidget):
         bar.addWidget(self.eng_y_combo)
         bar.addStretch(1)
 
+        self.import_assays_btn = QPushButton("Import Assays…", body)
+        self.import_assays_btn.setObjectName("sar_btn_import_assays")
+        self.import_assays_btn.setProperty("header_btn", "bordered")
+        self.import_assays_btn.setToolTip("Import experimental IC50/Ki/Kd/pActivity table (CSV or TSV)")
         self.export_svg_btn = QPushButton("Save SVGs...", body)
         self.export_svg_btn.setObjectName("sar_btn_export_svg")
         self.export_html_btn = QPushButton("HTML Report...", body)
         self.export_html_btn.setObjectName("sar_btn_export_html")
         self.export_html_btn.setProperty("variant", "primary")
+        bar.addWidget(self.import_assays_btn)
         bar.addWidget(self.export_svg_btn)
         bar.addWidget(self.export_html_btn)
         root.addLayout(bar)
@@ -304,6 +312,87 @@ class SARChartsPanel(QWidget):
         self.admet_card.hide()
         root.addWidget(self.admet_card)
 
+        # Card 6 — MedChem SAR Analytics (Pareto MPO, Activity Cliffs/MMPs, R-Group Series)
+        self.sar_analytics_card = QFrame(body)
+        self.sar_analytics_card.setObjectName("sar_analytics_card")
+        self.sar_analytics_card.setProperty("surface", "card")
+        sal = QVBoxLayout(self.sar_analytics_card)
+        sal.setContentsMargins(12, 10, 12, 10)
+        sal.setSpacing(6)
+
+        sa_hdr = QHBoxLayout()
+        sa_title = QLabel("MedChem SAR Analytics", self.sar_analytics_card)
+        sa_title.setProperty("role", "card_title")
+        self.sar_basis_pill = QLabel("Basis: Computational", self.sar_analytics_card)
+        self.sar_basis_pill.setObjectName("sar_basis_pill")
+        self.sar_basis_pill.setProperty("pill", "info")
+        sa_hdr.addWidget(sa_title, 1)
+        sa_hdr.addWidget(self.sar_basis_pill)
+        sal.addLayout(sa_hdr)
+
+        self.sar_analytics_tabs = QTabWidget(self.sar_analytics_card)
+        self.sar_analytics_tabs.setObjectName("sar_analytics_tabs")
+
+        # Tab 1: Pareto MPO
+        self.pareto_table = QTableWidget(0, 7, self.sar_analytics_tabs)
+        self.pareto_table.setObjectName("sar_pareto_table")
+        self.pareto_table.setHorizontalHeaderLabels(
+            ["Front", "Ligand", "Basis", "Potency / Affinity", "QED", "Strain", "Pareto Optimal"]
+        )
+        self.pareto_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.pareto_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.pareto_table.setAlternatingRowColors(True)
+        self.pareto_table.verticalHeader().setVisible(False)
+        self.pareto_table.setMinimumHeight(110)
+        self.pareto_table.setMaximumHeight(240)
+        self.sar_analytics_tabs.addTab(self.pareto_table, "Pareto MPO")
+
+        # Tab 2: Activity Cliffs & MMPs
+        self.cliffs_table = QTableWidget(0, 7, self.sar_analytics_tabs)
+        self.cliffs_table.setObjectName("sar_cliffs_table")
+        self.cliffs_table.setHorizontalHeaderLabels(
+            ["Pair", "Tanimoto", "ΔMetric", "SALI", "Cliff", "MMP?", "Basis"]
+        )
+        self.cliffs_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.cliffs_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.cliffs_table.setAlternatingRowColors(True)
+        self.cliffs_table.verticalHeader().setVisible(False)
+        self.cliffs_table.setMinimumHeight(110)
+        self.cliffs_table.setMaximumHeight(240)
+        self.sar_analytics_tabs.addTab(self.cliffs_table, "Activity Cliffs && MMPs")
+
+        # Tab 3: R-Group Series
+        rg_tab = QWidget(self.sar_analytics_tabs)
+        rg_lay = QVBoxLayout(rg_tab)
+        rg_lay.setContentsMargins(6, 6, 6, 6)
+        rg_lay.setSpacing(6)
+        rg_bar = QHBoxLayout()
+        self.core_smarts_edit = QLineEdit(rg_tab)
+        self.core_smarts_edit.setObjectName("sar_core_smarts_edit")
+        self.core_smarts_edit.setPlaceholderText("Auto MCS / Murcko core (or enter SMARTS)")
+        self.rgroup_run_btn = QPushButton("Decompose", rg_tab)
+        self.rgroup_run_btn.setObjectName("sar_btn_rgroup_run")
+        self.rgroup_run_btn.setProperty("header_btn", "bordered")
+        rg_bar.addWidget(self.core_smarts_edit, 1)
+        rg_bar.addWidget(self.rgroup_run_btn)
+        rg_lay.addLayout(rg_bar)
+        self.rgroup_note_lbl = QLabel("", rg_tab)
+        self.rgroup_note_lbl.setProperty("role", "muted")
+        rg_lay.addWidget(self.rgroup_note_lbl)
+        self.rgroup_table = QTableWidget(0, 4, rg_tab)
+        self.rgroup_table.setObjectName("sar_rgroup_table")
+        self.rgroup_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.rgroup_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.rgroup_table.setAlternatingRowColors(True)
+        self.rgroup_table.verticalHeader().setVisible(False)
+        self.rgroup_table.setMinimumHeight(110)
+        self.rgroup_table.setMaximumHeight(240)
+        rg_lay.addWidget(self.rgroup_table)
+        self.sar_analytics_tabs.addTab(rg_tab, "R-Group Series")
+
+        sal.addWidget(self.sar_analytics_tabs)
+        root.addWidget(self.sar_analytics_card)
+
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
 
@@ -311,9 +400,11 @@ class SARChartsPanel(QWidget):
         self.y_combo.currentIndexChanged.connect(self.refresh_charts)
         self.eng_x_combo.currentIndexChanged.connect(self.refresh_charts)
         self.eng_y_combo.currentIndexChanged.connect(self.refresh_charts)
+        self.import_assays_btn.clicked.connect(self._browse_assays_file)
         self.export_svg_btn.clicked.connect(self._export_svgs)
         self.export_html_btn.clicked.connect(self.export_html_requested.emit)
         self.run_admet_btn.clicked.connect(self.run_admet_requested.emit)
+        self.rgroup_run_btn.clicked.connect(self._refresh_rgroup_table)
 
         self.eng_x_lbl.hide()
         self.eng_x_combo.hide()
@@ -330,6 +421,7 @@ class SARChartsPanel(QWidget):
         self._refresh_ifp_table()
         self._refresh_developability_strip()
         self._refresh_admet_table()
+        self._refresh_sar_analytics()
 
     def set_data(self, project: Project | None, reports: list[PLIPReport]) -> None:
         self._project = project
@@ -364,6 +456,7 @@ class SARChartsPanel(QWidget):
         self._refresh_ifp_table()
         self._refresh_developability_strip()
         self._refresh_admet_table()
+        self._refresh_sar_analytics()
 
     def set_admet_running(self, running: bool, message: str = "") -> None:
         self.run_admet_btn.setEnabled(not running)
@@ -552,7 +645,7 @@ class SARChartsPanel(QWidget):
                     else Qt.AlignmentFlag.AlignCenter
                 )
                 if c_idx == 1 and dom == "out_of_domain":
-                    item.setForeground(QColor(p["warn"]))
+                    item.setForeground(QColor(p["warning"]))
                 if c_idx == 8 and prof.get("high_risk_flags"):
                     item.setForeground(QColor(p["danger"]))
                 item.setToolTip(txt)
@@ -563,6 +656,134 @@ class SARChartsPanel(QWidget):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
             self.admet_table.setColumnWidth(col, 92)
         hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+
+    def _browse_assays_file(self) -> None:
+        default_dir = str(self._project.work_dir) if self._project is not None else str(Path.home())
+        path_str, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Experimental Bioactivity Table",
+            default_dir,
+            "CSV/TSV Files (*.csv *.tsv);;All Files (*)",
+        )
+        if path_str:
+            self.import_assays_requested.emit(path_str)
+
+    def _refresh_sar_analytics(self) -> None:
+        self._refresh_pareto_table()
+        self._refresh_cliffs_table()
+        self._refresh_rgroup_table()
+
+    def _refresh_pareto_table(self) -> None:
+        if self._project is None or not self._project.ligands:
+            self.pareto_table.setRowCount(0)
+            self.sar_basis_pill.setText("Basis: —")
+            self.sar_basis_pill.setProperty("pill", "neutral")
+            repolish(self.sar_basis_pill)
+            return
+        from carbondock.analysis.medchem_sar import compute_pareto_mpo
+
+        rows = compute_pareto_mpo(self._project.ligands)
+        basis = rows[0]["potency_basis"] if rows else "computational"
+        self.sar_basis_pill.setText(f"Basis: {basis.capitalize()}")
+        self.sar_basis_pill.setProperty("pill", "ok" if basis == "experimental" else "info")
+        repolish(self.sar_basis_pill)
+
+        self.pareto_table.setRowCount(len(rows))
+        for r_idx, row in enumerate(rows):
+            vals = [
+                f"F{row['pareto_front']}",
+                row["ligand_name"] or row["ligand_id"],
+                row["potency_basis"],
+                f"{row['potency_value']:.2f}",
+                f"{row['qed']:.2f}" if row["qed"] is not None else "-",
+                f"{row['strain_kcal']:.1f}" if row["strain_kcal"] is not None else "-",
+                "Yes" if row["pareto_optimal"] else "No",
+            ]
+            for c_idx, txt in enumerate(vals):
+                item = QTableWidgetItem(txt)
+                item.setTextAlignment(
+                    (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    if c_idx == 1
+                    else Qt.AlignmentFlag.AlignCenter
+                )
+                self.pareto_table.setItem(r_idx, c_idx, item)
+        hdr = self.pareto_table.horizontalHeader()
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for col in (0, 2, 3, 4, 5, 6):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+
+    def _refresh_cliffs_table(self) -> None:
+        if self._project is None or len(self._project.ligands) < 2:
+            self.cliffs_table.setRowCount(0)
+            return
+        from carbondock.analysis.medchem_sar import compute_activity_cliffs
+
+        res = compute_activity_cliffs(self._project.ligands)
+        pairs = res["pairs"]
+        self.cliffs_table.setRowCount(len(pairs))
+        p = get_palette(self._theme)
+        for r_idx, pair in enumerate(pairs):
+            vals = [
+                f"{pair['ligand_a_name']} ↔ {pair['ligand_b_name']}",
+                f"{pair['tanimoto']:.2f}",
+                f"{pair['delta_metric']:.2f}",
+                f"{pair['sali']:.1f}",
+                "Yes" if pair["is_cliff"] else "No",
+                "Yes" if pair["is_mmp_candidate"] else "No",
+                pair["metric_basis"],
+            ]
+            for c_idx, txt in enumerate(vals):
+                item = QTableWidgetItem(txt)
+                item.setTextAlignment(
+                    (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    if c_idx == 0
+                    else Qt.AlignmentFlag.AlignCenter
+                )
+                if c_idx == 4 and pair["is_cliff"]:
+                    item.setForeground(QColor(p["warning"]))
+                self.cliffs_table.setItem(r_idx, c_idx, item)
+        hdr = self.cliffs_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in range(1, 7):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+
+    def _refresh_rgroup_table(self) -> None:
+        if self._project is None or not self._project.ligands:
+            self.rgroup_table.setRowCount(0)
+            self.rgroup_note_lbl.setText("")
+            return
+        from carbondock.analysis.medchem_sar import compute_rgroup_decomposition
+
+        core_txt = self.core_smarts_edit.text().strip() or None
+        res = compute_rgroup_decomposition(self._project.ligands, core_smarts=core_txt)
+        r_labels: list[str] = list(res.get("rgroup_labels") or [])
+        rows: list[dict[str, Any]] = list(res.get("rows") or [])
+        if not rows:
+            self.rgroup_table.setRowCount(0)
+            self.rgroup_note_lbl.setText(str(res.get("note") or "No matching R-group series found."))
+            return
+        self.rgroup_note_lbl.setText(
+            f"Core: {res.get('core_smiles') or res.get('core_smarts')}  •  Matched: {res['matched_count']}/{len(self._project.ligands)}"
+        )
+        headers = ["Ligand", "Core", *r_labels, "pActivity (Exp)", "Affinity (kcal/mol)"]
+        self.rgroup_table.setColumnCount(len(headers))
+        self.rgroup_table.setHorizontalHeaderLabels(headers)
+        self.rgroup_table.setRowCount(len(rows))
+        for r_idx, row in enumerate(rows):
+            p_act = row.get("p_activity")
+            aff = row.get("affinity_kcal")
+            vals = [
+                str(row.get("ligand_name") or row.get("ligand_id")),
+                str(row.get("Core") or ""),
+                *(str(row.get(lbl) or "") for lbl in r_labels),
+                f"{float(p_act):.2f}" if isinstance(p_act, (int, float)) else "-",
+                f"{float(aff):.2f}" if isinstance(aff, (int, float)) else "-",
+            ]
+            for c_idx, txt in enumerate(vals):
+                item = QTableWidgetItem(txt)
+                item.setToolTip(txt)
+                self.rgroup_table.setItem(r_idx, c_idx, item)
+        self.rgroup_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
 
     def _export_svgs(self) -> None:
         default_dir = str(self._project.results_dir) if self._project is not None else str(Path.home())

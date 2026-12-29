@@ -254,6 +254,55 @@ def export_html_report(
     init_dark = "dark" if str(theme).lower() == "dark" else "light"
     gen_ts = datetime.now().strftime("%Y-%m-%d %H:%M")
 
+    # Optional Experimental Bioactivity & Pareto MPO section
+    exp_rows_html: list[str] = []
+    has_exp_assays = any(
+        isinstance(lig_obj.experimental_assay, dict) and lig_obj.experimental_assay.get("p_activity") is not None
+        for lig_obj in project.ligands
+    )
+    if has_exp_assays:
+        from carbondock.analysis.medchem_sar import compute_pareto_mpo
+
+        pareto_by_id = {r["ligand_id"]: r for r in compute_pareto_mpo(project.ligands)}
+        for lig_obj in project.ligands:
+            assay = lig_obj.experimental_assay if isinstance(lig_obj.experimental_assay, dict) else {}
+            if assay.get("p_activity") is None:
+                continue
+            pr = pareto_by_id.get(lig_obj.id) or {}
+            front_txt = f"F{pr['pareto_front']}" if pr.get("pareto_front") is not None else "-"
+            opt_txt = "Yes" if pr.get("pareto_optimal") else ("No" if pr else "-")
+            val_txt = f"{assay.get('relation', '=')}{assay.get('value', '')} {assay.get('unit', '')}".strip()
+            exp_rows_html.append(
+                "<tr>"
+                f"<td><code>{html.escape(lig_obj.id)}</code></td>"
+                f'<td class="name-col">{html.escape(lig_obj.name)}</td>'
+                f"<td>{html.escape(str(assay.get('assay_type') or '-'))}</td>"
+                f"<td>{html.escape(val_txt)}</td>"
+                f"<td>{_fmt(assay.get('p_activity'), 2)}</td>"
+                f"<td>{_fmt(assay.get('e_le'), 3)}</td>"
+                f"<td>{_fmt(assay.get('e_lle'), 2)}</td>"
+                f"<td>{html.escape(front_txt)}</td>"
+                f"<td>{html.escape(opt_txt)}</td>"
+                "</tr>"
+            )
+    exp_section_html = ""
+    if exp_rows_html:
+        exp_section_html = (
+            '<section class="card" style="margin-bottom:18px;">'
+            '<h2 class="section-title">Experimental Bioactivity &amp; Pareto MPO</h2>'
+            '<div class="muted" style="margin-bottom:8px;">'
+            "Experimental IC50/Ki/Kd/pActivity data kept strictly separate from computational docking scores."
+            "</div>"
+            '<div class="table-wrap"><table>'
+            "<thead><tr>"
+            "<th>Ligand</th><th>Name</th><th>Assay</th><th>Reported</th>"
+            "<th>pActivity (Exp)</th><th>eLE (Exp)</th><th>eLLE (Exp)</th>"
+            "<th>Pareto Front</th><th>Optimal</th>"
+            "</tr></thead>"
+            f"<tbody>{''.join(exp_rows_html)}</tbody>"
+            "</table></div></section>"
+        )
+
     doc = f"""<!DOCTYPE html>
 <html lang="en" data-theme="{init_dark}">
 <head>
@@ -344,6 +393,7 @@ def export_html_report(
   </section>
 
   {admet_section_html}
+  {exp_section_html}
 
   <section class="card">
     <h2 class="section-title">Citations</h2>

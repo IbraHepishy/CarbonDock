@@ -260,6 +260,7 @@ class LigandItem:
     engine_errors: dict[str, str] = field(default_factory=dict)
     consensus_metrics: dict[str, Any] = field(default_factory=dict)
     admet_profile: dict[str, Any] = field(default_factory=dict)
+    experimental_assay: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, LigandStatus):

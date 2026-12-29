@@ -79,9 +79,12 @@ SCATTER_X_AXES: tuple[tuple[str, str], ...] = (
 
 SCATTER_Y_AXES: tuple[tuple[str, str], ...] = (
     ("pki", "Predicted pKi"),
+    ("p_activity", "Experimental pActivity"),
     ("affinity_kcal", "Affinity (kcal/mol)"),
     ("le", "LE (kcal/mol/HA)"),
     ("lle", "LLE (LipE)"),
+    ("e_le", "eLE (Experimental)"),
+    ("e_lle", "eLLE (Experimental)"),
     ("bei", "BEI"),
     ("sei", "SEI"),
     ("cnn_score", "GNINA CNN Score"),
@@ -234,6 +237,7 @@ def extract_sar_records(
             eng_affs[eng_names[0]] = float(best.affinity_kcal)
             eng_scores[eng_names[0]] = float(best.cnn_score if (eng_names[0] == DockingProgram.GNINA.value and best.cnn_score is not None) else best.affinity_kcal)
 
+        assay = lig.experimental_assay if isinstance(lig.experimental_assay, dict) else {}
         records.append(
             {
                 "rank": rank,
@@ -258,6 +262,13 @@ def extract_sar_records(
                 "lle": eff["lle"],
                 "bei": eff["bei"],
                 "sei": eff["sei"],
+                "p_activity": assay.get("p_activity"),
+                "e_le": assay.get("e_le"),
+                "e_lle": assay.get("e_lle"),
+                "e_bei": assay.get("e_bei"),
+                "e_sei": assay.get("e_sei"),
+                "assay_type": assay.get("assay_type", ""),
+                "assay_censored": bool(assay.get("censored", False)),
                 "mw": d.mw,
                 "logp": d.logp,
                 "tpsa": d.tpsa,

@@ -107,6 +107,18 @@ def generate_methods_paragraph(project: Project, config: CarbonDockConfig | None
             " ADMET endpoints were estimated locally via the isolated ADMET-AI plugin "
             "(machine-learning predictions with RDKit applicability-domain checks; experimental confirmation required)."
         )
+    exp_assays = [
+        lig.experimental_assay
+        for lig in project.ligands
+        if isinstance(lig.experimental_assay, dict) and lig.experimental_assay.get("p_activity") is not None
+    ]
+    if exp_assays:
+        assay_types = sorted({str(a.get("assay_type") or "Activity") for a in exp_assays})
+        parts.append(
+            f"Experimental bioactivity data ({len(exp_assays)} compound(s); {', '.join(assay_types)}) "
+            "were imported separately from computational docking scores to calculate experimental efficiency "
+            "metrics (eLE, eLLE, eBEI, eSEI) and SAR analytics."
+        )
     parts.append(
         "Docked poses were evaluated with CarbonDock's 5-layer Pose Audit (chemical identity, box/steric compatibility, "
         "optional PoseBusters plausibility, MMFF94s conformational strain estimate, and redocking/interaction evidence). "

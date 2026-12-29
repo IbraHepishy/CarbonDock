@@ -491,7 +491,16 @@ def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) ->
 
         # 4. Basic mode shows inline 2D preview in ResultsTab; Advanced mode hides duplicate previews
         win.basic_autopilot.go_to_screen(2)
-        assert not win.results_tab.preview_widget.isHidden()
+        # Basic mode: mini 2D preview is removed; 2D View & 3D View toggles are visible
+        assert win.results_tab.preview_widget.isHidden()
+        assert not win.results_tab.toggle_2d_btn.isHidden()
+        assert not win.results_tab.toggle_3d_btn.isHidden()
+        win.results_tab.toggle_2d_btn.setChecked(True)
+        qtbot.wait(10)
+        assert not win.results_tab.interaction_2d.isHidden()
+        win.results_tab.toggle_2d_btn.setChecked(False)
+        qtbot.wait(10)
+        assert win.results_tab.interaction_2d.isHidden()
 
         win.set_ui_mode("advanced", persist=False)
         win.go_to_step(3)

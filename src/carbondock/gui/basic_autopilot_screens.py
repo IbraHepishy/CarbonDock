@@ -8,6 +8,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -219,50 +221,6 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
     meta_chips_row.addWidget(widget.meta_ph_chip)
     meta_chips_row.addStretch(1)
     rl.addLayout(meta_chips_row)
-
-    pocket_box = QFrame(rec_card)
-    pocket_box.setProperty("surface", "subtle")
-    pb_lay = QVBoxLayout(pocket_box)
-    pb_lay.setContentsMargins(10, 8, 10, 8)
-    pb_lay.setSpacing(6)
-
-    widget.pocket_summary_lbl = QLabel("Default Pocket: Auto-Pocket fallback ready.", pocket_box)
-    widget.pocket_summary_lbl.setObjectName("basic_pocket_summary")
-    widget.pocket_summary_lbl.setWordWrap(True)
-    widget.pocket_summary_lbl.setProperty("role", "muted")
-    pb_lay.addWidget(widget.pocket_summary_lbl)
-
-    widget.ccd_status_lbl = QLabel("", pocket_box)
-    widget.ccd_status_lbl.setObjectName("basic_ccd_status_lbl")
-    widget.ccd_status_lbl.setProperty("pill", "info")
-    widget.ccd_status_lbl.setWordWrap(True)
-    widget.ccd_status_lbl.hide()
-    pb_lay.addWidget(widget.ccd_status_lbl)
-
-    cc_row = QHBoxLayout()
-    cc_row.setSpacing(8)
-    widget.cocrystal_lbl = QLabel("Co-Crystal Site:", pocket_box)
-    widget.cocrystal_combo = QComboBox(pocket_box)
-    widget.cocrystal_combo.setObjectName("basic_cocrystal_combo")
-    widget.add_cocrystal_btn = QPushButton("Add Co-Crystal to Ligands", pocket_box)
-    widget.add_cocrystal_btn.setObjectName("basic_btn_add_cocrystal")
-    widget.add_cocrystal_btn.setToolTip(
-        "Extract the selected co-crystal ligand and add it to your ligand list for Redock Gate validation"
-    )
-    cc_row.addWidget(widget.cocrystal_lbl)
-    cc_row.addWidget(widget.cocrystal_combo, 1)
-    cc_row.addWidget(widget.add_cocrystal_btn)
-    pb_lay.addLayout(cc_row)
-    widget.cocrystal_lbl.hide()
-    widget.cocrystal_combo.hide()
-    widget.add_cocrystal_btn.hide()
-
-    widget.redock_ref_cb = QCheckBox("Add selected co-crystal to ligands for Redock Gate", pocket_box)
-    widget.redock_ref_cb.setObjectName("basic_chk_redock_ref")
-    widget.redock_ref_cb.setChecked(False)
-    widget.redock_ref_cb.hide()
-    pb_lay.addWidget(widget.redock_ref_cb)
-    rl.addWidget(pocket_box)
     left_col.addWidget(rec_card)
 
     # Card 2 — Add Ligands (5:7 inner split)
@@ -362,7 +320,159 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
     ll.addLayout(lig_split)
     left_col.addWidget(lig_card)
 
-    # Card 3 — Docking Preset
+    # Card 3 — Binding Pocket (mini-step 3)
+    pocket_card = QFrame(body)
+    pocket_card.setObjectName("basic_pocket_group")
+    pocket_card.setProperty("surface", "card")
+    pk_lay = QVBoxLayout(pocket_card)
+    pk_lay.setContentsMargins(16, 14, 16, 14)
+    pk_lay.setSpacing(8)
+
+    pk_hdr = QHBoxLayout()
+    pk_hdr.setSpacing(8)
+    pk_hdr.addWidget(_make_step_circle("3", pocket_card))
+    pk_title = QLabel("Binding Pocket", pocket_card)
+    pk_title.setProperty("role", "card_title")
+    pk_hdr.addWidget(pk_title)
+    pk_hdr.addStretch(1)
+    widget.pocket_mode_pill = QLabel("Auto-Pocket", pocket_card)
+    widget.pocket_mode_pill.setObjectName("basic_pocket_mode_pill")
+    widget.pocket_mode_pill.setProperty("pill", "info")
+    pk_hdr.addWidget(widget.pocket_mode_pill)
+    pk_lay.addLayout(pk_hdr)
+
+    pk_mode_row = QHBoxLayout()
+    pk_mode_row.setSpacing(8)
+    pk_mode_lbl = QLabel("Method:", pocket_card)
+    widget.pocket_mode_combo = QComboBox(pocket_card)
+    widget.pocket_mode_combo.setObjectName("basic_pocket_mode_combo")
+    widget.pocket_mode_combo.addItem("Co-Crystal Ligand", "hetero")
+    widget.pocket_mode_combo.addItem("Auto-Pocket Detection", "auto")
+    widget.pocket_mode_combo.addItem("Center on Residues", "residue")
+    widget.pocket_mode_combo.addItem("Custom Box (X, Y, Z)", "custom")
+    pk_mode_row.addWidget(pk_mode_lbl)
+    pk_mode_row.addWidget(widget.pocket_mode_combo, 1)
+    pk_lay.addLayout(pk_mode_row)
+
+    # Sub-panel A: Co-crystal ligand selector
+    widget.pocket_hetero_panel = QFrame(pocket_card)
+    widget.pocket_hetero_panel.setProperty("surface", "subtle")
+    ph_lay = QVBoxLayout(widget.pocket_hetero_panel)
+    ph_lay.setContentsMargins(10, 8, 10, 8)
+    ph_lay.setSpacing(6)
+    widget.ccd_status_lbl = QLabel("", widget.pocket_hetero_panel)
+    widget.ccd_status_lbl.setObjectName("basic_ccd_status_lbl")
+    widget.ccd_status_lbl.setProperty("pill", "info")
+    widget.ccd_status_lbl.setWordWrap(True)
+    widget.ccd_status_lbl.hide()
+    ph_lay.addWidget(widget.ccd_status_lbl)
+    cc_row = QHBoxLayout()
+    cc_row.setSpacing(8)
+    widget.cocrystal_lbl = QLabel("Co-Crystal:", widget.pocket_hetero_panel)
+    widget.cocrystal_combo = QComboBox(widget.pocket_hetero_panel)
+    widget.cocrystal_combo.setObjectName("basic_cocrystal_combo")
+    widget.add_cocrystal_btn = QPushButton("Add Co-Crystal to Ligands", widget.pocket_hetero_panel)
+    widget.add_cocrystal_btn.setObjectName("basic_btn_add_cocrystal")
+    widget.add_cocrystal_btn.setToolTip(
+        "Extract the selected co-crystal ligand and add it to your ligand list for Redock Gate validation"
+    )
+    cc_row.addWidget(widget.cocrystal_lbl)
+    cc_row.addWidget(widget.cocrystal_combo, 1)
+    cc_row.addWidget(widget.add_cocrystal_btn)
+    ph_lay.addLayout(cc_row)
+    widget.redock_ref_cb = QCheckBox("Add selected co-crystal to ligands for Redock Gate", widget.pocket_hetero_panel)
+    widget.redock_ref_cb.setObjectName("basic_chk_redock_ref")
+    widget.redock_ref_cb.setChecked(False)
+    ph_lay.addWidget(widget.redock_ref_cb)
+    widget.pocket_hetero_panel.hide()
+    pk_lay.addWidget(widget.pocket_hetero_panel)
+
+    # Sub-panel B: Auto-pocket detection backend & rank
+    widget.pocket_auto_panel = QFrame(pocket_card)
+    widget.pocket_auto_panel.setProperty("surface", "subtle")
+    pa_lay = QHBoxLayout(widget.pocket_auto_panel)
+    pa_lay.setContentsMargins(10, 8, 10, 8)
+    pa_lay.setSpacing(8)
+    pa_lay.addWidget(QLabel("Detector:", widget.pocket_auto_panel))
+    widget.basic_pocket_backend_combo = QComboBox(widget.pocket_auto_panel)
+    widget.basic_pocket_backend_combo.setObjectName("basic_pocket_backend_combo")
+    for lbl, key in (
+        ("Auto (Consensus if available)", "auto"),
+        ("Consensus (pyKVFinder + fpocket)", "consensus"),
+        ("pyKVFinder", "pykvfinder"),
+        ("fpocket", "fpocket"),
+        ("P2Rank (Plugin)", "p2rank"),
+        ("Built-in Cavity", "builtin"),
+    ):
+        widget.basic_pocket_backend_combo.addItem(lbl, key)
+    pa_lay.addWidget(widget.basic_pocket_backend_combo, 1)
+    widget.basic_pocket_rank_spin = QSpinBox(widget.pocket_auto_panel)
+    widget.basic_pocket_rank_spin.setObjectName("basic_pocket_rank_spin")
+    widget.basic_pocket_rank_spin.setRange(1, 10)
+    widget.basic_pocket_rank_spin.setPrefix("Pocket #")
+    pa_lay.addWidget(widget.basic_pocket_rank_spin)
+    pk_lay.addWidget(widget.pocket_auto_panel)
+
+    # Sub-panel C: Center on residues
+    widget.pocket_residue_panel = QFrame(pocket_card)
+    widget.pocket_residue_panel.setProperty("surface", "subtle")
+    pr_lay = QHBoxLayout(widget.pocket_residue_panel)
+    pr_lay.setContentsMargins(10, 8, 10, 8)
+    pr_lay.setSpacing(8)
+    pr_lay.addWidget(QLabel("Residues:", widget.pocket_residue_panel))
+    widget.basic_residue_edit = QLineEdit(widget.pocket_residue_panel)
+    widget.basic_residue_edit.setObjectName("basic_residue_edit")
+    widget.basic_residue_edit.setPlaceholderText("e.g. A:MET:793;A:ASP:855")
+    pr_lay.addWidget(widget.basic_residue_edit, 1)
+    widget.basic_res_size_spin = QDoubleSpinBox(widget.pocket_residue_panel)
+    widget.basic_res_size_spin.setObjectName("basic_res_size_spin")
+    widget.basic_res_size_spin.setRange(8.0, 60.0)
+    widget.basic_res_size_spin.setValue(float(widget._config.box.default_box_size))
+    widget.basic_res_size_spin.setSuffix(" Å")
+    pr_lay.addWidget(widget.basic_res_size_spin)
+    widget.pocket_residue_panel.hide()
+    pk_lay.addWidget(widget.pocket_residue_panel)
+
+    # Sub-panel D: Custom Box center/size
+    widget.pocket_custom_panel = QFrame(pocket_card)
+    widget.pocket_custom_panel.setProperty("surface", "subtle")
+    pcu_lay = QVBoxLayout(widget.pocket_custom_panel)
+    pcu_lay.setContentsMargins(10, 8, 10, 8)
+    pcu_lay.setSpacing(6)
+    c_row = QHBoxLayout()
+    c_row.addWidget(QLabel("Center:", widget.pocket_custom_panel))
+    for attr, prefix in (("basic_cx_spin", "X "), ("basic_cy_spin", "Y "), ("basic_cz_spin", "Z ")):
+        sp = QDoubleSpinBox(widget.pocket_custom_panel)
+        sp.setObjectName(attr)
+        sp.setRange(-9999.0, 9999.0)
+        sp.setDecimals(2)
+        sp.setPrefix(prefix)
+        setattr(widget, attr, sp)
+        c_row.addWidget(sp, 1)
+    s_row = QHBoxLayout()
+    s_row.addWidget(QLabel("Size (Å):", widget.pocket_custom_panel))
+    for attr, prefix in (("basic_sx_spin", "X "), ("basic_sy_spin", "Y "), ("basic_sz_spin", "Z ")):
+        sp = QDoubleSpinBox(widget.pocket_custom_panel)
+        sp.setObjectName(attr)
+        sp.setRange(8.0, 120.0)
+        sp.setDecimals(1)
+        sp.setValue(float(widget._config.box.default_box_size))
+        sp.setPrefix(prefix)
+        setattr(widget, attr, sp)
+        s_row.addWidget(sp, 1)
+    pcu_lay.addLayout(c_row)
+    pcu_lay.addLayout(s_row)
+    widget.pocket_custom_panel.hide()
+    pk_lay.addWidget(widget.pocket_custom_panel)
+
+    widget.pocket_summary_lbl = QLabel("Default Pocket: Auto-Pocket fallback ready.", pocket_card)
+    widget.pocket_summary_lbl.setObjectName("basic_pocket_summary")
+    widget.pocket_summary_lbl.setWordWrap(True)
+    widget.pocket_summary_lbl.setProperty("role", "muted")
+    pk_lay.addWidget(widget.pocket_summary_lbl)
+    left_col.addWidget(pocket_card)
+
+    # Card 4 — Docking Preset
     preset_card = QFrame(body)
     preset_card.setObjectName("basic_preset_group")
     preset_card.setProperty("surface", "card")
@@ -372,7 +482,7 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
 
     p_hdr = QHBoxLayout()
     p_hdr.setSpacing(8)
-    p_hdr.addWidget(_make_step_circle("3", preset_card))
+    p_hdr.addWidget(_make_step_circle("4", preset_card))
     p_title = QLabel("Docking Preset", preset_card)
     p_title.setProperty("role", "card_title")
     p_hdr.addWidget(p_title)
@@ -502,6 +612,20 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
     widget.fetch_rec_btn.clicked.connect(widget._emit_fetch_receptor)
     widget.pdb_fetch_edit.returnPressed.connect(widget._emit_fetch_receptor)
     widget.cocrystal_combo.currentIndexChanged.connect(widget._on_cocrystal_combo_changed)
+    widget.pocket_mode_combo.currentIndexChanged.connect(widget._on_pocket_mode_changed)
+    widget.basic_pocket_backend_combo.currentIndexChanged.connect(widget._emit_pocket_config_changed)
+    widget.basic_pocket_rank_spin.valueChanged.connect(widget._emit_pocket_config_changed)
+    widget.basic_residue_edit.editingFinished.connect(widget._emit_pocket_config_changed)
+    widget.basic_res_size_spin.valueChanged.connect(widget._emit_pocket_config_changed)
+    for sp in (
+        widget.basic_cx_spin,
+        widget.basic_cy_spin,
+        widget.basic_cz_spin,
+        widget.basic_sx_spin,
+        widget.basic_sy_spin,
+        widget.basic_sz_spin,
+    ):
+        sp.valueChanged.connect(widget._emit_pocket_config_changed)
     widget.add_cocrystal_btn.clicked.connect(widget._emit_add_cocrystal)
     widget.redock_ref_cb.toggled.connect(widget.redock_ref_toggled.emit)
     widget.add_lig_btn.clicked.connect(widget._browse_ligands)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import threading
@@ -33,7 +34,7 @@ from carbondock.core.models import (
     DockingProgram,
     Project,
 )
-from carbondock.core.paths import ToolRegistry
+from carbondock.core.paths import ToolRegistry, has_python_vina
 from carbondock.core.runner import TaskRunner
 from carbondock.gui.about_dialog import _AboutDialog
 from carbondock.gui.activity_log import ActivityLogBar
@@ -88,6 +89,7 @@ class MainWindow(QMainWindow):
     _cocrystal_lookup_state = Signal(bool, str)  # (fetching, message)
     _autopilot_stage = Signal(int, str, str)  # (stage_idx, state, detail)
     _autopilot_progress = Signal(int)
+    _update_check_done = Signal(object)  # UpdateCheckResult
 
     def __init__(self, config: CarbonDockConfig | None = None) -> None:
         super().__init__()
@@ -101,6 +103,8 @@ class MainWindow(QMainWindow):
         self._skip_online_ccd_lookup = os.environ.get("QT_QPA_PLATFORM") == "offscreen"
         self._ui_mode = "advanced" if self.config.ui.ui_mode == "advanced" else "basic"
         self._basic_3d_visible = False
+        self._basic_2d_visible = False
+        self._latest_update: object | None = None
         self._in_lobby = True
         self._advanced_steps_dirty = True
         self._dirty_steps: set[int] = set()
@@ -279,6 +283,16 @@ class MainWindow(QMainWindow):
         self._update_header_badges()
         self._update_step_statuses()
 
+        is_headless_test = (
+            os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+            or "PYTEST_CURRENT_TEST" in os.environ
+        )
+        if not is_headless_test:
+            if not getattr(self.config.ui, "first_run_check_done", False):
+                QTimer.singleShot(350, self._show_startup_environment_dialog)
+            if getattr(self.config.ui, "check_updates_on_startup", True):
+                QTimer.singleShot(1200, lambda: self.check_for_updates(interactive=False))
+
     # ------------------------------------------------------------------
     # Lazy Secondary Dialogs & Tool Availability
     # ------------------------------------------------------------------
@@ -289,6 +303,8 @@ class MainWindow(QMainWindow):
             self._settings_tab = SettingsTab(self.config, self)
             self._settings_tab.hide()
             self._settings_tab.config_changed.connect(self._on_config_changed)
+            self._settings_tab.check_updates_requested.connect(lambda: self.check_for_updates(interactive=True))
+            self._settings_tab.startup_check_requested.connect(self._show_startup_environment_dialog)
         return self._settings_tab
 
     @property
@@ -316,15 +332,28 @@ class MainWindow(QMainWindow):
         ):
             try:
                 found = self.tools.resolve_tool(key) is not None
+                if not found and key == "vina":
+                    found = has_python_vina()
             except Exception:  # noqa: BLE001
                 found = False
             statuses.append((label, found))
             if found:
                 detected.append(label)
-        for label, mod in (("RDKit", "rdkit"), ("PLIP", "plip"), ("ProLIF", "prolif")):
+        for label, found_fn in (
+            ("RDKit", lambda: importlib.util.find_spec("rdkit") is not None),
+            (
+                "PLIP",
+                lambda: importlib.util.find_spec("plip") is not None
+                or self.tools.resolve_tool("plip") is not None,
+            ),
+            (
+                "ProLIF",
+                lambda: importlib.util.find_spec("prolif") is not None
+                and importlib.util.find_spec("MDAnalysis") is not None,
+            ),
+        ):
             try:
-                __import__(mod)
-                found = True
+                found = bool(found_fn())
             except Exception:  # noqa: BLE001
                 found = False
             statuses.append((label, found))
@@ -350,6 +379,8 @@ class MainWindow(QMainWindow):
         self.top_header.mode_changed.connect(self._on_header_mode_changed)
         self.top_header.lobby_requested.connect(self.show_start_lobby)
         self.top_header.animations_toggled.connect(self._on_animations_toggled)
+        self.top_header.update_clicked.connect(self._show_update_dialog)
+        self.top_header.startup_check_requested.connect(self._show_startup_environment_dialog)
 
         # Start Lobby
         self.start_lobby.project_created.connect(self.project_ctrl.on_lobby_project_created)
@@ -362,6 +393,7 @@ class MainWindow(QMainWindow):
         self.basic_autopilot.receptor_file_selected.connect(self._on_basic_receptor_file)
         self.basic_autopilot.receptor_fetch_requested.connect(self.project_ctrl.on_basic_fetch_receptor)
         self.basic_autopilot.cocrystal_changed.connect(self._on_basic_cocrystal_changed)
+        self.basic_autopilot.pocket_config_changed.connect(self.project_ctrl.on_basic_pocket_config_changed)
         self.basic_autopilot.add_cocrystal_requested.connect(self._on_basic_add_cocrystal_to_ligands)
         self.basic_autopilot.redock_ref_toggled.connect(self.project_ctrl.on_basic_redock_toggled)
         self.basic_autopilot.ligand_files_selected.connect(self.project_ctrl.on_basic_ligand_files)
@@ -372,6 +404,7 @@ class MainWindow(QMainWindow):
         self.basic_autopilot.switch_to_advanced_requested.connect(lambda: self.set_ui_mode("advanced"))
 
         self.results_tab.toggle_3d_btn.toggled.connect(self._on_results_3d_toggled)
+        self.results_tab.toggle_2d_btn.toggled.connect(self._on_results_2d_toggled)
 
         # Navigation & Inspector
         self.stepper_rail.step_selected.connect(self.go_to_step)
@@ -460,6 +493,7 @@ class MainWindow(QMainWindow):
         self._cocrystal_lookup_state.connect(self._on_cocrystal_lookup_state)
         self._autopilot_stage.connect(self.basic_autopilot.set_run_stage)
         self._autopilot_progress.connect(self.basic_autopilot.run_progress.setValue)
+        self._update_check_done.connect(self._on_update_check_done)
 
     # ------------------------------------------------------------------
     # Dual-UI Workspace Switching, Theme, Dialogs & Navigation
@@ -468,6 +502,76 @@ class MainWindow(QMainWindow):
     def _on_results_3d_toggled(self, visible: bool) -> None:
         if self._ui_mode == "basic":
             self._basic_3d_visible = bool(visible)
+
+    def _on_results_2d_toggled(self, visible: bool) -> None:
+        if self._ui_mode == "basic":
+            self._basic_2d_visible = bool(visible)
+
+    def _show_startup_environment_dialog(self) -> None:
+        from carbondock.gui.startup_check_dialog import StartupEnvironmentDialog
+
+        dlg = StartupEnvironmentDialog(
+            self.config,
+            self.tools,
+            on_install=self._install_component_interactive,
+            on_open_env=self._open_environment_dialog,
+            parent=self,
+        )
+        dlg.exec()
+        self._update_detected_engines_footer()
+
+    def check_for_updates(self, *, interactive: bool = False) -> None:
+        from carbondock.core.updater import check_for_github_update
+
+        cur_ver = __version__
+
+        def _fetch() -> object:
+            return check_for_github_update(cur_ver)
+
+        worker = FunctionWorker("github_update_check", _fetch)
+        self._running_workers.add(worker)
+
+        def _done(res: object) -> None:
+            self._running_workers.discard(worker)
+            self._latest_update = res
+            self._on_update_check_done(res, interactive=interactive)
+
+        def _err(_msg: str) -> None:
+            self._running_workers.discard(worker)
+            if interactive:
+                QMessageBox.information(self, "Update Check", "Could not reach GitHub releases right now.")
+
+        worker.signals.finished.connect(_done)
+        worker.signals.error.connect(_err)
+        self.thread_pool.start(worker)
+
+    def _on_update_check_done(self, res: object, *, interactive: bool = False) -> None:
+        latest = str(getattr(res, "latest_version", "") or "")
+        avail = bool(getattr(res, "update_available", False))
+        err = str(getattr(res, "error", "") or "")
+        url = str(getattr(res, "release_url", "") or "")
+        skipped = str(getattr(self.config.ui, "skipped_update_version", "") or "").strip().lstrip("vV")
+        if err:
+            if interactive:
+                QMessageBox.information(self, "Update Check", f"Could not check GitHub for updates:\n{err}")
+            return
+        if avail and (interactive or latest.lstrip("vV") != skipped):
+            self.top_header.set_update_available(latest, url)
+            self.activity_log.append_log("info", f"CarbonDock update available: v{latest} (current v{__version__}).", source="App")
+            if interactive:
+                self._show_update_dialog()
+        else:
+            self.top_header.set_update_available(None)
+            if interactive:
+                QMessageBox.information(self, "Up to Date", f"CarbonDock v{__version__} is up to date.")
+
+    def _show_update_dialog(self) -> None:
+        if self._latest_update is None:
+            self.check_for_updates(interactive=True)
+            return
+        from carbondock.gui.startup_check_dialog import show_update_available_dialog
+
+        show_update_available_dialog(self, self._latest_update, current_version=__version__)
 
     def _on_animations_toggled(self, enabled: bool) -> None:
         flag = bool(enabled)

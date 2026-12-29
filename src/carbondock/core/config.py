@@ -162,6 +162,9 @@ class UIConfig:
     recent_projects: list[str] = field(default_factory=list)
     animations_enabled: bool = True
     inspector_dock: str = "right"  # "right" | "left" | "bottom" | "float"
+    check_updates_on_startup: bool = True
+    skipped_update_version: str = ""
+    first_run_check_done: bool = False
 
 
 @dataclass
@@ -229,6 +232,9 @@ class CarbonDockConfig:
                 recent_projects=recent_projects,
                 animations_enabled=anim_val,
                 inspector_dock=inspector_dock,
+                check_updates_on_startup=bool(raw_ui.get("check_updates_on_startup", True)),
+                skipped_update_version=str(raw_ui.get("skipped_update_version") or "").strip(),
+                first_run_check_done=bool(raw_ui.get("first_run_check_done", False)),
             ),
             tool_paths=tool_paths,
         )

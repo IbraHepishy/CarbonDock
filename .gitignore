@@ -54,6 +54,9 @@ docking_cache.sqlite*
 .carbondock_cache/
 
 # Local AI / Antigravity / Graphify / MemPalace artifacts
+AGENTS.md
+.agents/
+docs/
 graphify-out/
 .mempalace/
 *.mempalace.lock

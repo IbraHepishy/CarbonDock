@@ -242,7 +242,54 @@ def evaluate_autopilot_plan(
         site_coords: list[tuple[float, float, float]] = []
         if project.reference_ligand_selection:
             site_coords = info.coords_for_selection(project.reference_ligand_selection)
-        if lig_hets:
+        user_box = project.target_box
+        if user_box.mode == BoxMode.CUSTOM and user_box.center is not None:
+            box_mode = BoxMode.CUSTOM.value
+            box_selection = f"({user_box.center[0]:.1f}, {user_box.center[1]:.1f}, {user_box.center[2]:.1f})"
+            sz_txt = (
+                f"{user_box.size[0]:.1f}×{user_box.size[1]:.1f}×{user_box.size[2]:.1f} Å"
+                if user_box.size is not None
+                else "auto"
+            )
+            decisions.append(
+                AutopilotDecision(
+                    rule_id="user_custom_box",
+                    category="box",
+                    title=f"Using custom docking box {box_selection}",
+                    summary=f"Explicit user-defined box size {sz_txt}.",
+                    severity="info",
+                    parameter_updates={"box.mode": BoxMode.CUSTOM.value},
+                )
+            )
+        elif user_box.mode == BoxMode.RESIDUES and user_box.selection:
+            box_mode = BoxMode.RESIDUES.value
+            box_selection = user_box.selection
+            site_coords = info.coords_for_selection(user_box.selection) or site_coords
+            sz_val = f"{user_box.size[0]:.1f} Å" if user_box.size is not None else "auto"
+            decisions.append(
+                AutopilotDecision(
+                    rule_id="user_residue_box",
+                    category="box",
+                    title=f"Centered on residue(s) {box_selection}",
+                    summary=f"Box centered on selected residue(s) with {sz_val} edge.",
+                    severity="info",
+                    parameter_updates={"box.selection": user_box.selection},
+                )
+            )
+        elif user_box.mode == BoxMode.AUTOMATIC and user_box.selection == "__auto__":
+            box_mode = BoxMode.AUTOMATIC.value
+            box_selection = "__auto__"
+            decisions.append(
+                AutopilotDecision(
+                    rule_id="user_auto_pocket",
+                    category="box",
+                    title="Auto-pocket detection selected",
+                    summary="Pocket center and box dimensions will be detected automatically.",
+                    severity="info",
+                    parameter_updates={"box.mode": BoxMode.AUTOMATIC.value},
+                )
+            )
+        elif lig_hets:
             chosen_het = (
                 next((h for h in lig_hets if h.selection == project.reference_ligand_selection), lig_hets[0])
             )

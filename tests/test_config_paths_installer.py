@@ -219,6 +219,9 @@ class TestConfigPathsInstaller(unittest.TestCase):
         self.assertIn("windows-latest", wf_text)
         self.assertTrue("macos-15" in wf_text or "macos-latest" in wf_text)
         self.assertIn("packaging/build_constructor.py", wf_text)
+        self.assertIn("actions: write", wf_text)
+        self.assertIn("retention-days: 1", wf_text)
+        self.assertIn("deleteArtifact", wf_text)
 
         cmd = build_constructor_command(recipe_dir=recipe_dir, output_dir=REPO_ROOT / "dist" / "installers")
         self.assertEqual(cmd[0], "constructor")

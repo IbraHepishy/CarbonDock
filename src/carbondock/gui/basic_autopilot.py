@@ -27,7 +27,7 @@ from carbondock.core.autopilot import (
     is_preset_unlocked,
 )
 from carbondock.core.config import CarbonDockConfig
-from carbondock.core.models import Project
+from carbondock.core.models import BoxMode, DockingBox, Project
 from carbondock.core.paths import ToolRegistry
 from carbondock.gui.basic_autopilot_screens import (
     _PRESET_CHIPS,
@@ -47,10 +47,12 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import (
         QCheckBox,
         QComboBox,
+        QDoubleSpinBox,
         QLabel,
         QLineEdit,
         QListWidget,
         QProgressBar,
+        QSpinBox,
         QTextEdit,
     )
     from carbondock.gui.busy_indicator import MolecularSpinnerWidget
@@ -63,6 +65,7 @@ class BasicAutopilotWidget(QWidget):
     receptor_file_selected = Signal(str)
     receptor_fetch_requested = Signal(str)
     cocrystal_changed = Signal(str)
+    pocket_config_changed = Signal(object, str, int)  # (DockingBox | None, backend, rank)
     add_cocrystal_requested = Signal(str)
     redock_ref_toggled = Signal(bool)
     ligand_files_selected = Signal(list)  # list[str]
@@ -87,6 +90,22 @@ class BasicAutopilotWidget(QWidget):
         meta_chains_chip: QLabel
         meta_site_chip: QLabel
         meta_ph_chip: QLabel
+        pocket_mode_pill: QLabel
+        pocket_mode_combo: QComboBox
+        pocket_hetero_panel: QFrame
+        pocket_auto_panel: QFrame
+        pocket_residue_panel: QFrame
+        pocket_custom_panel: QFrame
+        basic_pocket_backend_combo: QComboBox
+        basic_pocket_rank_spin: QSpinBox
+        basic_residue_edit: QLineEdit
+        basic_res_size_spin: QDoubleSpinBox
+        basic_cx_spin: QDoubleSpinBox
+        basic_cy_spin: QDoubleSpinBox
+        basic_cz_spin: QDoubleSpinBox
+        basic_sx_spin: QDoubleSpinBox
+        basic_sy_spin: QDoubleSpinBox
+        basic_sz_spin: QDoubleSpinBox
         pocket_summary_lbl: QLabel
         ccd_status_lbl: QLabel
         cocrystal_lbl: QLabel
@@ -164,6 +183,7 @@ class BasicAutopilotWidget(QWidget):
         self._cached_target_key: tuple[str, tuple[str, ...]] | None = None
         self._cached_chains: list[str] = []
         self._cached_het_ligands: list[HetResidueInfo] = []
+        self._pocket_user_mode: str | None = None
         self._last_plan: AutopilotPlan | None = None
         self._running = False
         self._elapsed_secs = 0
@@ -260,6 +280,7 @@ class BasicAutopilotWidget(QWidget):
         self._cached_target_key = None
         self._cached_chains = []
         self._cached_het_ligands = []
+        self._pocket_user_mode = None
         self.ccd_status_lbl.hide()
         self.refresh_from_project(project)
 
@@ -289,6 +310,7 @@ class BasicAutopilotWidget(QWidget):
             self.receptor_state_pill.setText("Empty")
             self.receptor_state_pill.setProperty("pill", "neutral")
             self.pocket_summary_lbl.setText("Default Pocket: Auto-Pocket fallback ready.")
+            self.pocket_hetero_panel.hide()
             self.cocrystal_lbl.hide()
             self.cocrystal_combo.hide()
             self.add_cocrystal_btn.hide()
@@ -298,10 +320,12 @@ class BasicAutopilotWidget(QWidget):
             self._cached_het_ligands = []
             self.sum_receptor_lbl.setText("Not loaded")
             self.sum_pocket_lbl.setText("Auto-Pocket fallback")
+            self._sync_pocket_mode_ui("auto", has_het=False)
         else:
             src_path = Path(project.target.source_path)
             tkey = (str(src_path), tuple(project.target.selected_chains or ()))
             if tkey != self._cached_target_key:
+                self._pocket_user_mode = None
                 local_names = extract_pdb_hetnam(src_path)
                 for k, v in local_names.items():
                     self._cocrystal_names.setdefault(k, v)
@@ -334,7 +358,7 @@ class BasicAutopilotWidget(QWidget):
                 self.cocrystal_combo.addItem(lbl, h.selection)
             target_sel = (
                 project.reference_ligand_selection
-                or (project.target_box.selection if project.target_box.selection else "")
+                or (project.target_box.selection if (project.target_box.mode == BoxMode.HETERO and project.target_box.selection) else "")
                 or prev_sel
             )
             if target_sel:
@@ -343,26 +367,44 @@ class BasicAutopilotWidget(QWidget):
                     self.cocrystal_combo.setCurrentIndex(idx)
             self.cocrystal_combo.blockSignals(False)
 
-            if self._het_ligands:
+            has_het = bool(self._het_ligands)
+            if self._pocket_user_mode is not None:
+                active_pmode = self._pocket_user_mode
+            elif project.target_box.mode == BoxMode.CUSTOM and project.target_box.center is not None:
+                active_pmode = "custom"
+            elif project.target_box.mode == BoxMode.RESIDUES and project.target_box.selection:
+                active_pmode = "residue"
+            elif project.target_box.mode == BoxMode.AUTOMATIC and project.target_box.selection == "__auto__":
+                active_pmode = "auto"
+            else:
+                active_pmode = "hetero" if has_het else "auto"
+
+            self._sync_pocket_mode_ui(active_pmode, has_het=has_het)
+            if active_pmode == "hetero" and has_het:
                 chosen_sel = str(self.cocrystal_combo.currentData() or self._het_ligands[0].selection)
                 chosen_h = next((h for h in self._het_ligands if h.selection == chosen_sel), self._het_ligands[0])
                 cname = self._cocrystal_names.get(chosen_h.res_name.strip().upper(), "")
                 disp = f"{chosen_h.selection} — {cname}" if cname else chosen_h.selection
-                self.pocket_summary_lbl.setText(f"Default Pocket: Centered on co-crystal ligand ({disp})")
+                self.pocket_summary_lbl.setText(f"Pocket centered on co-crystal ligand: {disp}")
                 self.sum_pocket_lbl.setText(f"{chosen_h.res_name} site ({disp})")
-                self.cocrystal_lbl.show()
-                self.cocrystal_combo.show()
-                self.add_cocrystal_btn.show()
-                self.redock_ref_cb.show()
-            else:
+            elif active_pmode == "residue":
+                res_txt = self.basic_residue_edit.text().strip() or project.target_box.selection or "Enter residues"
+                sz = self.basic_res_size_spin.value()
+                self.pocket_summary_lbl.setText(f"Pocket centered on residue(s): {res_txt} ({sz:.0f} Å cube)")
+                self.sum_pocket_lbl.setText(f"Residues ({res_txt[:22]})")
+            elif active_pmode == "custom":
+                cx, cy, cz = self.basic_cx_spin.value(), self.basic_cy_spin.value(), self.basic_cz_spin.value()
+                sx, sy, sz = self.basic_sx_spin.value(), self.basic_sy_spin.value(), self.basic_sz_spin.value()
                 self.pocket_summary_lbl.setText(
-                    "Default Pocket: No co-crystal ligand found — falling back to Auto-Pocket detection."
+                    f"Custom box at ({cx:.1f}, {cy:.1f}, {cz:.1f}), size ({sx:.0f}×{sy:.0f}×{sz:.0f} Å)"
                 )
-                self.sum_pocket_lbl.setText("Auto-Pocket detection")
-                self.cocrystal_lbl.hide()
-                self.cocrystal_combo.hide()
-                self.add_cocrystal_btn.hide()
-                self.redock_ref_cb.hide()
+                self.sum_pocket_lbl.setText(f"Custom ({cx:.1f}, {cy:.1f}, {cz:.1f})")
+            else:
+                b_lbl = self.basic_pocket_backend_combo.currentText()
+                rk = self.basic_pocket_rank_spin.value()
+                prefix = "No co-crystal ligand detected — " if not has_het else ""
+                self.pocket_summary_lbl.setText(f"{prefix}Auto-Pocket ({b_lbl}, Pocket #{rk}).")
+                self.sum_pocket_lbl.setText(f"Auto-Pocket #{rk}")
         repolish(self.receptor_state_pill)
 
         # Sync metadata chips & readiness banner/checklist
@@ -654,9 +696,90 @@ class BasicAutopilotWidget(QWidget):
         if code:
             self.receptor_fetch_requested.emit(code)
 
+    def pocket_selection_config(self) -> tuple[str, DockingBox | None, str, int]:
+        """Return ``(mode_key, explicit_box_or_None, backend, pocket_rank)`` from mini-step 3."""
+        mode_key = str(self.pocket_mode_combo.currentData() or "auto")
+        backend = str(self.basic_pocket_backend_combo.currentData() or "auto")
+        rank = int(self.basic_pocket_rank_spin.value())
+        if mode_key == "hetero":
+            sel = str(self.cocrystal_combo.currentData() or "").strip()
+            if sel:
+                sz = float(self._config.box.default_box_size)
+                return ("hetero", DockingBox(mode=BoxMode.HETERO, selection=sel, size=(sz, sz, sz)), backend, rank)
+            return ("auto", DockingBox(mode=BoxMode.AUTOMATIC, selection="__auto__"), backend, rank)
+        if mode_key == "residue":
+            res_sel = self.basic_residue_edit.text().strip()
+            sz = float(self.basic_res_size_spin.value())
+            return (
+                "residue",
+                DockingBox(mode=BoxMode.RESIDUES, selection=res_sel, size=(sz, sz, sz)),
+                backend,
+                rank,
+            )
+        if mode_key == "custom":
+            center = (
+                float(self.basic_cx_spin.value()),
+                float(self.basic_cy_spin.value()),
+                float(self.basic_cz_spin.value()),
+            )
+            size = (
+                float(self.basic_sx_spin.value()),
+                float(self.basic_sy_spin.value()),
+                float(self.basic_sz_spin.value()),
+            )
+            return ("custom", DockingBox(mode=BoxMode.CUSTOM, center=center, size=size), backend, rank)
+        return ("auto", DockingBox(mode=BoxMode.AUTOMATIC, selection="__auto__"), backend, rank)
+
+    def _sync_pocket_mode_ui(self, mode_key: str, *, has_het: bool) -> None:
+        self.pocket_mode_combo.blockSignals(True)
+        idx_h = self.pocket_mode_combo.findData("hetero")
+        model = self.pocket_mode_combo.model()
+        if idx_h >= 0 and hasattr(model, "item"):
+            item = model.item(idx_h)  # type: ignore[attr-defined]
+            if item is not None:
+                item.setEnabled(bool(has_het))
+        if mode_key == "hetero" and not has_het:
+            mode_key = "auto"
+        idx_m = self.pocket_mode_combo.findData(mode_key)
+        if idx_m >= 0:
+            self.pocket_mode_combo.setCurrentIndex(idx_m)
+        self.pocket_mode_combo.blockSignals(False)
+
+        self.pocket_hetero_panel.setVisible(mode_key == "hetero" and has_het)
+        self.cocrystal_lbl.setVisible(mode_key == "hetero" and has_het)
+        self.cocrystal_combo.setVisible(mode_key == "hetero" and has_het)
+        self.add_cocrystal_btn.setVisible(mode_key == "hetero" and has_het)
+        self.redock_ref_cb.setVisible(mode_key == "hetero" and has_het)
+        self.pocket_auto_panel.setVisible(mode_key == "auto")
+        self.pocket_residue_panel.setVisible(mode_key == "residue")
+        self.pocket_custom_panel.setVisible(mode_key == "custom")
+
+        pill_map = {
+            "hetero": ("Co-Crystal", "ok"),
+            "auto": ("Auto-Pocket", "info"),
+            "residue": ("Residues", "info"),
+            "custom": ("Custom Box", "warn"),
+        }
+        p_txt, p_style = pill_map.get(mode_key, ("Auto-Pocket", "info"))
+        self.pocket_mode_pill.setText(p_txt)
+        self.pocket_mode_pill.setProperty("pill", p_style)
+        repolish(self.pocket_mode_pill)
+
+    def _on_pocket_mode_changed(self) -> None:
+        mode_key = str(self.pocket_mode_combo.currentData() or "auto")
+        self._pocket_user_mode = mode_key
+        self._sync_pocket_mode_ui(mode_key, has_het=bool(self._het_ligands))
+        self._emit_pocket_config_changed()
+
+    def _emit_pocket_config_changed(self) -> None:
+        _mode, box, backend, rank = self.pocket_selection_config()
+        self.pocket_config_changed.emit(box, backend, rank)
+        self.refresh_from_project(self._project)
+
     def _on_cocrystal_combo_changed(self) -> None:
         sel = str(self.cocrystal_combo.currentData() or "").strip()
         if sel:
+            self._pocket_user_mode = "hetero"
             self.cocrystal_changed.emit(sel)
             self.refresh_from_project(self._project)
 

@@ -36,6 +36,7 @@ class InspectorController:
             mw.basic_autopilot.mount_results_widget(mw.results_tab)
             mw.results_tab.set_3d_toggle_available(True)
             mw.results_tab.set_3d_viewer_visible(mw._basic_3d_visible)
+            mw.results_tab.set_2d_viewer_visible(mw._basic_2d_visible)
 
     def on_inspector_float_closed(self) -> None:
         if self._mw._inspector_dock_mode != "float":

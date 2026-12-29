@@ -349,11 +349,24 @@ class ExecutionController:
                 eng_cfg.num_poses = num_poses
             engine_impls.append((eng, eng_impl))
 
-        chosen_het_sel = (
-            proj.target_box.selection
-            if (proj.target_box.mode == BoxMode.HETERO and proj.target_box.selection)
-            else (plan.box_selection if plan.box_mode == BoxMode.HETERO.value else "")
-        )
+        chosen_het_sel = ""
+        base_box: DockingBox | None = None
+        pocket_backend = "auto"
+        pocket_rank = 1
+        if hasattr(mw.basic_autopilot, "pocket_selection_config"):
+            pmode, pbox, pback, prank = mw.basic_autopilot.pocket_selection_config()
+            pocket_backend = pback
+            pocket_rank = prank
+            if pmode == "hetero" and pbox is not None and pbox.selection:
+                chosen_het_sel = pbox.selection
+            elif pmode in ("residue", "custom") and pbox is not None:
+                base_box = pbox
+        if not chosen_het_sel and base_box is None:
+            chosen_het_sel = (
+                proj.target_box.selection
+                if (proj.target_box.mode == BoxMode.HETERO and proj.target_box.selection)
+                else (plan.box_selection if plan.box_mode == BoxMode.HETERO.value else "")
+            )
         box_label_override = (
             f"{chosen_het_sel} — {plan.box_selection_name}"
             if (chosen_het_sel and plan.box_selection_name)
@@ -379,6 +392,8 @@ class ExecutionController:
                 tools=tools,
                 engine_impls=engine_impls,
                 chosen_het_sel=chosen_het_sel,
+                base_box=base_box,
+                pocket_rank=pocket_rank,
                 box_label_override=box_label_override,
                 exhaustiveness=exhaust,
                 num_poses=num_poses,
@@ -388,6 +403,7 @@ class ExecutionController:
                 pose_rmsd_cutoff=rmsd_cutoff,
                 default_box_size=default_box_size,
                 box_strategy=box_strategy,
+                pocket_backend=pocket_backend,
                 cancel_event=cancel_event,
                 callbacks=callbacks,
             )

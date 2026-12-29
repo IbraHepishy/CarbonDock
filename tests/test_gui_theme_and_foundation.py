@@ -733,7 +733,8 @@ def test_qtbot_right_inspector_context_switching_and_selection_sync(qtbot, tmp_p
 
         # Switching to Basic reclaims the SINGLE shared viewer_3d back into ResultsTab
         win.set_ui_mode("basic", persist=False)
-        assert win.results_tab.viewer_3d.parent() is win.results_tab.main_results_splitter
+        assert win.results_tab.viewer_3d.parent() is win.results_tab.basic_viz_splitter
+        assert win.results_tab.basic_viz_splitter.parent() is win.results_tab.main_results_splitter
         win.set_ui_mode("advanced", persist=False)
         assert win.results_tab.viewer_3d.parent() is win.right_inspector.viewer_3d_host
 

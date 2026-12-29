@@ -10,6 +10,7 @@ from typing import Any
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QFrame,
@@ -79,6 +80,7 @@ def _render_mol_png(
     dark: bool,
     *,
     transparent: bool = False,
+    atom_indices: bool = False,
 ) -> bytes | None:
     if not _HAS_RDKIT_DRAW or rdMolDraw2D is None or rdDepictor is None or Chem is None:
         return None
@@ -99,6 +101,10 @@ def _render_mol_png(
         opts.padding = 0.08
         if hasattr(opts, "kekulize"):
             opts.kekulize = True
+        if hasattr(opts, "addStereoAnnotation"):
+            opts.addStereoAnnotation = True
+        if hasattr(opts, "addAtomIndices"):
+            opts.addAtomIndices = bool(atom_indices)
         if hasattr(opts, "minFontSize"):
             opts.minFontSize = 14
         if dark:
@@ -123,6 +129,51 @@ def _render_mol_png(
         return None
 
 
+def _render_mol_svg(
+    mol,
+    width: int,
+    height: int,
+    dark: bool,
+    *,
+    atom_indices: bool = False,
+) -> str | None:
+    if not _HAS_RDKIT_DRAW or rdMolDraw2D is None or rdDepictor is None or Chem is None:
+        return None
+    try:
+        mol_2d = Chem.RemoveHs(Chem.Mol(mol))
+        try:
+            Chem.SanitizeMol(mol_2d)
+        except Exception:
+            pass
+        mol_2d.RemoveAllConformers()
+        rdDepictor.Compute2DCoords(mol_2d)
+        try:
+            mol_2d = rdMolDraw2D.PrepareMolForDrawing(mol_2d, kekulize=True)
+        except Exception:
+            pass
+        drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
+        opts = drawer.drawOptions()
+        opts.padding = 0.08
+        if hasattr(opts, "kekulize"):
+            opts.kekulize = True
+        if hasattr(opts, "addStereoAnnotation"):
+            opts.addStereoAnnotation = True
+        if hasattr(opts, "addAtomIndices"):
+            opts.addAtomIndices = bool(atom_indices)
+        if dark:
+            rdMolDraw2D.SetDarkMode(opts)
+            if hasattr(opts, "updateAtomPalette"):
+                opts.updateAtomPalette(_DARK_ATOM_PALETTE)
+            opts.setBackgroundColour((0.059, 0.090, 0.165, 1.0))
+        else:
+            opts.setBackgroundColour((1.0, 1.0, 1.0, 1.0))
+        drawer.DrawMolecule(mol_2d)
+        drawer.FinishDrawing()
+        return str(drawer.GetDrawingText())
+    except Exception:
+        return None
+
+
 class _ClickableImageLabel(QLabel):
     """QLabel that emits clicked() when left-clicked with a rendered pixmap."""
 
@@ -137,7 +188,7 @@ class _ClickableImageLabel(QLabel):
 
 
 class _LigandImageDialog(QDialog):
-    """Full-size 2D chemical structure viewer with background toggle, OS viewer launch, and PNG export."""
+    """Full-size 2D chemical structure viewer with SMILES copy, atom numbering, PNG & SVG export."""
 
     def __init__(
         self,
@@ -151,8 +202,9 @@ class _LigandImageDialog(QDialog):
         self._mol = mol
         self._title = title
         self._dark = bool(dark)
+        self._atom_nums = False
         self.setWindowTitle(f"2D Structure — {title}")
-        self.resize(820, 620)
+        self.resize(840, 640)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
@@ -171,19 +223,32 @@ class _LigandImageDialog(QDialog):
 
         btn_row = QHBoxLayout()
         self.bg_btn = QPushButton(self)
+        self.atom_nums_btn = QPushButton("Atom #", self)
+        self.atom_nums_btn.setObjectName("mol2d_btn_atom_nums")
+        self.atom_nums_btn.setCheckable(True)
+        self.copy_smiles_btn = QPushButton("Copy SMILES", self)
+        self.copy_smiles_btn.setObjectName("mol2d_btn_copy_smiles")
         self.open_ext_btn = QPushButton("Open in System Viewer", self)
+        self.save_svg_btn = QPushButton("Save SVG…", self)
+        self.save_svg_btn.setObjectName("mol2d_btn_save_svg")
         self.save_btn = QPushButton("Save PNG...", self)
         self.save_btn.setProperty("variant", "primary")
         close_btn = QPushButton("Close", self)
         btn_row.addWidget(self.bg_btn)
+        btn_row.addWidget(self.atom_nums_btn)
+        btn_row.addWidget(self.copy_smiles_btn)
         btn_row.addWidget(self.open_ext_btn)
+        btn_row.addWidget(self.save_svg_btn)
         btn_row.addWidget(self.save_btn)
         btn_row.addStretch(1)
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
 
         self.bg_btn.clicked.connect(self._toggle_bg)
+        self.atom_nums_btn.toggled.connect(self._toggle_atom_nums)
+        self.copy_smiles_btn.clicked.connect(self._copy_smiles)
         self.open_ext_btn.clicked.connect(self._open_in_system_viewer)
+        self.save_svg_btn.clicked.connect(self._save_svg)
         self.save_btn.clicked.connect(self._save_png)
         close_btn.clicked.connect(self.accept)
 
@@ -197,30 +262,73 @@ class _LigandImageDialog(QDialog):
         self.bg_btn.setText("White Background" if self._dark else "Dark Background")
         self.img_label.setProperty("mol_canvas", "dark" if self._dark else "light")
         repolish(self.img_label)
-        png_bytes = _render_mol_png(self._mol, 1080, 740, dark=self._dark)
+        png_bytes = _render_mol_png(
+            self._mol,
+            1520,
+            1040,
+            dark=self._dark,
+            atom_indices=self._atom_nums,
+        )
         if not png_bytes:
             self.img_label.setText("Could not render 2D depiction.")
             return
         img = QImage.fromData(png_bytes)
         pm = QPixmap.fromImage(img).scaled(
-            760,
-            520,
+            1520,
+            1040,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
+        pm.setDevicePixelRatio(2.0)
         self.img_label.setPixmap(pm)
 
     def _toggle_bg(self) -> None:
         self._dark = not self._dark
         self._render()
 
+    def _toggle_atom_nums(self, checked: bool) -> None:
+        self._atom_nums = bool(checked)
+        self._render()
+
+    def _copy_smiles(self) -> None:
+        if Chem is None or self._mol is None:
+            return
+        try:
+            smi = Chem.MolToSmiles(self._mol, isomericSmiles=True)
+            cb = QApplication.clipboard()
+            if cb is not None and smi:
+                cb.setText(smi)
+                self.copy_smiles_btn.setText("Copied!")
+        except Exception:  # noqa: BLE001
+            pass
+
     def _open_in_system_viewer(self) -> None:
-        png_bytes = _render_mol_png(self._mol, 1200, 900, dark=self._dark)
+        png_bytes = _render_mol_png(
+            self._mol,
+            1200,
+            900,
+            dark=self._dark,
+            atom_indices=self._atom_nums,
+        )
         if not png_bytes:
             return
         out_path = Path(tempfile.gettempdir()) / f"carbondock_{self._safe_filename()}.png"
         out_path.write_bytes(png_bytes)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_path)))
+
+    def _save_svg(self) -> None:
+        default_name = f"{self._safe_filename()}_2d.svg"
+        path_str, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save 2D Structure SVG",
+            default_name,
+            "SVG Images (*.svg);;All Files (*)",
+        )
+        if not path_str:
+            return
+        svg_txt = _render_mol_svg(self._mol, 600, 440, dark=self._dark, atom_indices=self._atom_nums)
+        if svg_txt:
+            Path(path_str).write_text(svg_txt, encoding="utf-8")
 
     def _save_png(self) -> None:
         default_name = f"{self._safe_filename()}_2d.png"
@@ -232,7 +340,13 @@ class _LigandImageDialog(QDialog):
         )
         if not path_str:
             return
-        png_bytes = _render_mol_png(self._mol, 1200, 900, dark=self._dark)
+        png_bytes = _render_mol_png(
+            self._mol,
+            1600,
+            1200,
+            dark=self._dark,
+            atom_indices=self._atom_nums,
+        )
         if png_bytes:
             Path(path_str).write_bytes(png_bytes)
 
@@ -382,11 +496,12 @@ class LigandPreviewWidget(QFrame):
 
         img = QImage.fromData(png_bytes)
         pm = QPixmap.fromImage(img).scaled(
-            self._canvas_w,
-            self._canvas_h,
+            self._canvas_w * 2,
+            self._canvas_h * 2,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
+        pm.setDevicePixelRatio(2.0)
         formula = rdMolDescriptors.CalcMolFormula(mol_clean) if rdMolDescriptors is not None else ""
         desc_mod: Any = Descriptors
         mw = desc_mod.MolWt(mol_clean) if desc_mod is not None else 0.0

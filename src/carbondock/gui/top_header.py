@@ -21,6 +21,8 @@ class TopHeaderBar(QFrame):
     mode_changed = Signal(str)  # "basic" | "advanced"
     lobby_requested = Signal()
     animations_toggled = Signal(bool)
+    update_clicked = Signal()
+    startup_check_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -65,6 +67,14 @@ class TopHeaderBar(QFrame):
         self.version_pill.setProperty("role", "muted")
         self.version_lbl = self.version_pill
         brand_row.addWidget(self.version_pill)
+
+        self.update_btn = QPushButton("", self)
+        self.update_btn.setObjectName("header_btn_update")
+        self.update_btn.setProperty("header_tools", True)
+        self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_btn.setToolTip("A newer CarbonDock release is available on GitHub")
+        self.update_btn.hide()
+        brand_row.addWidget(self.update_btn)
         layout.addLayout(brand_row)
 
         # Expandable Local Engines & Tools Popover Pill (spares space in both Lobby & Workspace)
@@ -184,6 +194,7 @@ class TopHeaderBar(QFrame):
         self.theme_btn.clicked.connect(self.theme_toggled.emit)
         self.reset_btn.clicked.connect(self.reset_requested.emit)
         self.about_btn.clicked.connect(self.about_requested.emit)
+        self.update_btn.clicked.connect(self.update_clicked.emit)
 
         self.set_ui_mode("basic", in_lobby=True)
         self.apply_theme("light")
@@ -203,6 +214,16 @@ class TopHeaderBar(QFrame):
             self.tools_btn.setText(f"Tools ({ready_count}/{total_count})")
         self._rebuild_tools_menu()
 
+    def set_update_available(self, version: str | None, url: str = "") -> None:
+        """Show or hide the compact update-available pill next to the brand version."""
+        clean = str(version or "").strip().lstrip("vV")
+        if clean:
+            self.update_btn.setText(f"Update v{clean}")
+            self.update_btn.setToolTip(f"CarbonDock v{clean} is available on GitHub — click to view release notes" + (f"\n{url}" if url else ""))
+            self.update_btn.show()
+        else:
+            self.update_btn.hide()
+
     def _rebuild_tools_menu(self) -> None:
         self.tools_menu.clear()
         p = get_palette(self._theme)
@@ -214,6 +235,11 @@ class TopHeaderBar(QFrame):
             act.setEnabled(False)
         if self._tools_status:
             self.tools_menu.addSeparator()
+        check_act = self.tools_menu.addAction(
+            svg_icon("shield-check", color=p["primary"], size=13, theme=self._theme),
+            "Run Library Readiness Check…",
+        )
+        check_act.triggered.connect(self.startup_check_requested.emit)
         manage_act = self.tools_menu.addAction(
             svg_icon("puzzle", color=p["primary"], size=13, theme=self._theme),
             "Manage Environment / Plugins…",

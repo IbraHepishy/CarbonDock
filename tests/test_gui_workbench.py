@@ -245,7 +245,8 @@ class TestGuiWorkbench(unittest.TestCase):
             tab = ResultsTab()
             try:
                 tab.set_project(proj)
-                self.assertEqual(tab._reports_cache, {})
+                # set_project() eagerly discovers on-disk PLIP reports for the full-series SAR IFP matrix
+                self.assertIn(("lig_0001", 1), tab._reports_cache)
                 found = tab._collect_all_plip_reports()
                 self.assertEqual(len(found), 1)
                 self.assertEqual(found[0].ligand_name, "Alpha")

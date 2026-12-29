@@ -350,6 +350,17 @@ class ProjectController:
         mw.step6_pocket.sync_reference_selection(selection, switch_to_hetero=True)
         mw.basic_autopilot.refresh_from_project(mw.project)
 
+    def on_basic_pocket_config_changed(self, box: object, backend: str, rank: int) -> None:
+        mw = self._mw
+        _ = (backend, rank)
+        if mw.project is None or not isinstance(box, DockingBox):
+            return
+        mw.project.target_box = box
+        if box.mode == BoxMode.HETERO and box.selection:
+            mw.project.reference_ligand_selection = box.selection
+            mw.step6_pocket.sync_reference_selection(box.selection, switch_to_hetero=True)
+        mw._advanced_steps_dirty = True
+
     def on_basic_add_cocrystal_to_ligands(self, selection: str) -> None:
         mw = self._mw
         if mw.project is None or mw.project.target is None or not selection:

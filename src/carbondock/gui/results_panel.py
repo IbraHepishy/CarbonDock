@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     )
     from carbondock.gui.evidence_panel import EvidenceProfileWidget
     from carbondock.gui.exports_panel import ExportsReproPanel
+    from carbondock.gui.interaction_diagram_2d import InteractionDiagram2DWidget
     from carbondock.gui.molecule_2d_preview import LigandPreviewWidget
     from carbondock.gui.sar_panel import SARChartsPanel
     from carbondock.gui.step_settings import CollapsibleSettingsPanel
@@ -85,6 +86,9 @@ class ResultsTab(QWidget):
         pymol_overlay_btn: QPushButton
         pymol_btn: QPushButton
         toggle_3d_btn: QPushButton
+        toggle_2d_btn: QPushButton
+        basic_viz_splitter: QSplitter
+        interaction_2d: InteractionDiagram2DWidget
         new_docking_btn: QPushButton
         inner_tabs: QTabWidget
         main_results_splitter: QSplitter
@@ -178,6 +182,7 @@ class ResultsTab(QWidget):
         self.new_docking_btn.setIcon(svg_icon("reset", color=p["danger"], size=14, theme=self._theme))
         self.preview_widget.set_theme(self._theme)
         self.viewer_3d.apply_theme(self._theme)
+        self.interaction_2d.apply_theme(self._theme)
         self.evidence_panel.apply_theme(self._theme)
         self.sar_panel.apply_theme(self._theme)
         self.exports_panel.apply_theme(self._theme)
@@ -194,22 +199,43 @@ class ResultsTab(QWidget):
         self.toggle_3d_btn.blockSignals(True)
         self.toggle_3d_btn.setChecked(bool(visible))
         self.toggle_3d_btn.blockSignals(False)
+        self._sync_basic_viz_splitter()
+
+    def set_2d_viewer_visible(self, visible: bool) -> None:
+        """Show or hide the Basic-mode interactive 2D Interactions diagram."""
+        self.interaction_2d.setVisible(bool(visible))
+        self.toggle_2d_btn.blockSignals(True)
+        self.toggle_2d_btn.setChecked(bool(visible))
+        self.toggle_2d_btn.blockSignals(False)
+        self._sync_basic_viz_splitter()
+
+    def _sync_basic_viz_splitter(self) -> None:
+        if not self.toggle_3d_btn.isVisible():
+            self.basic_viz_splitter.hide()
+            return
+        any_on = self.toggle_3d_btn.isChecked() or self.toggle_2d_btn.isChecked()
+        self.basic_viz_splitter.setVisible(any_on)
 
     def reclaim_3d_viewer(self) -> None:
         """Re-attach the shared 3Dmol.js viewer back into ResultsTab for Basic Autopilot."""
-        if self.viewer_3d.parent() is not self.main_results_splitter:
-            self.viewer_3d.setParent(self.main_results_splitter)
-            self.main_results_splitter.addWidget(self.viewer_3d)
-            self.main_results_splitter.setStretchFactor(0, 3)
-            self.main_results_splitter.setStretchFactor(1, 2)
+        if self.viewer_3d.parent() is not self.basic_viz_splitter:
+            self.viewer_3d.setParent(self.basic_viz_splitter)
+            self.basic_viz_splitter.insertWidget(0, self.viewer_3d)
+            self.basic_viz_splitter.setStretchFactor(0, 3)
+            self.basic_viz_splitter.setStretchFactor(1, 2)
         self.viewer_3d.set_scene_mode("results")
 
     def set_3d_toggle_available(self, enabled: bool) -> None:
-        """Keep 3D always visible in Advanced Mode; show toggle & inline 2D preview in Basic Autopilot."""
+        """Keep 3D/2D toggles in Basic Autopilot; hide mini 2D preview everywhere."""
         self.toggle_3d_btn.setVisible(bool(enabled))
-        self.preview_widget.setVisible(bool(enabled))
+        self.toggle_2d_btn.setVisible(bool(enabled))
+        self.preview_widget.hide()
         if not enabled:
+            self.interaction_2d.hide()
+            self.basic_viz_splitter.hide()
             self.set_3d_viewer_visible(True)
+        else:
+            self._sync_basic_viz_splitter()
 
     def set_plip_running(self, running: bool, message: str | None = None) -> None:
         self.plip_pose_btn.setEnabled(not running)
@@ -240,6 +266,7 @@ class ResultsTab(QWidget):
         else:
             self.preview_widget.clear()
             self.viewer_3d.clear()
+            self.interaction_2d.clear()
             self.evidence_panel.clear()
             self.plip_summary_lbl.setText("Select a pose to view or run PLIP / ProLIF interactions.")
         self.exports_panel.set_xlsx_available(_has_xlsxwriter())
@@ -384,6 +411,7 @@ class ResultsTab(QWidget):
     ) -> None:
         if lig is None:
             self.viewer_3d.clear()
+            self.interaction_2d.clear()
             self.evidence_panel.clear()
             self.pose_context_changed.emit(None, None, None)
             return
@@ -446,6 +474,11 @@ class ResultsTab(QWidget):
             interactions=inter_payload,
             title=title,
             mode="results",
+        )
+        self.interaction_2d.set_interactions(
+            lig,
+            active_rep,
+            pose_id=active_pose.pose_id if active_pose is not None else None,
         )
         self.pose_context_changed.emit(lig, active_pose, active_rep)
 

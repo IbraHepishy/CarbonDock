@@ -44,6 +44,8 @@ class SettingsTab(QWidget):
     """Manage all CarbonDock default settings organized by left-sidebar categories."""
 
     config_changed = Signal(object)  # CarbonDockConfig
+    check_updates_requested = Signal()
+    startup_check_requested = Signal()
 
     def __init__(self, config: CarbonDockConfig | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -134,6 +136,24 @@ class SettingsTab(QWidget):
         f_log.addRow(self.log_show)
         f_log.addRow("Verbosity:", self.log_level)
         l_gen.addWidget(log_box)
+
+        upd_box = QGroupBox("Updates && Startup Checks", p_gen)
+        f_upd = QFormLayout(upd_box)
+        self.chk_updates_cb = QCheckBox("Automatically check GitHub for updates on startup", upd_box)
+        self.chk_updates_cb.setObjectName("settings_chk_updates_startup")
+        upd_btns = QHBoxLayout()
+        self.check_updates_now_btn = QPushButton("Check for Updates Now", upd_box)
+        self.check_updates_now_btn.setObjectName("settings_btn_check_updates")
+        self.run_startup_check_btn = QPushButton("Run Startup Library Check…", upd_box)
+        self.run_startup_check_btn.setObjectName("settings_btn_startup_check")
+        upd_btns.addWidget(self.check_updates_now_btn)
+        upd_btns.addWidget(self.run_startup_check_btn)
+        upd_btns.addStretch(1)
+        f_upd.addRow(self.chk_updates_cb)
+        f_upd.addRow(upd_btns)
+        l_gen.addWidget(upd_box)
+        self.check_updates_now_btn.clicked.connect(self.check_updates_requested.emit)
+        self.run_startup_check_btn.clicked.connect(self.startup_check_requested.emit)
         l_gen.addStretch(1)
 
         # Page 1: Receptor Prep
@@ -492,6 +512,7 @@ class SettingsTab(QWidget):
         self.log_level.setCurrentIndex(0 if cfg.log.level <= 1 else 1)
         idx_theme = self.theme_combo.findData(str(cfg.ui.theme).lower())
         self.theme_combo.setCurrentIndex(idx_theme if idx_theme >= 0 else 0)
+        self.chk_updates_cb.setChecked(bool(getattr(cfg.ui, "check_updates_on_startup", True)))
 
     def current_config(self) -> CarbonDockConfig:
         cfg = self._config
@@ -558,6 +579,7 @@ class SettingsTab(QWidget):
         cfg.log.show_window = self.log_show.isChecked()
         cfg.log.level = 1 if self.log_level.currentIndex() == 0 else 2
         cfg.ui.theme = str(self.theme_combo.currentData() or "light")
+        cfg.ui.check_updates_on_startup = self.chk_updates_cb.isChecked()
         return cfg
 
     def apply_theme(self, theme_name: str) -> None:

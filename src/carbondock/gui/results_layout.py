@@ -32,6 +32,7 @@ from carbondock.analysis.consensus import CONSENSUS_METHODS
 from carbondock.analysis.plip_service import _has_xlsxwriter
 from carbondock.gui.evidence_panel import EvidenceProfileWidget
 from carbondock.gui.exports_panel import ExportsReproPanel
+from carbondock.gui.interaction_diagram_2d import InteractionDiagram2DWidget
 from carbondock.gui.molecule_2d_preview import LigandPreviewWidget
 from carbondock.gui.sar_panel import SARChartsPanel
 from carbondock.gui.step_settings import CollapsibleSettingsPanel
@@ -86,6 +87,12 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.toggle_3d_btn.setChecked(True)
     tab.toggle_3d_btn.setToolTip("Show or hide the embedded 3Dmol.js viewer")
     tab.toggle_3d_btn.hide()
+    tab.toggle_2d_btn = QPushButton("2D View", tab)
+    tab.toggle_2d_btn.setObjectName("results_btn_toggle_2d")
+    tab.toggle_2d_btn.setCheckable(True)
+    tab.toggle_2d_btn.setChecked(False)
+    tab.toggle_2d_btn.setToolTip("Show or hide the interactive 2D Interactions diagram")
+    tab.toggle_2d_btn.hide()
     tab.new_docking_btn = QPushButton("Reset", tab)
     tab.new_docking_btn.setObjectName("results_btn_new_docking")
     tab.new_docking_btn.setProperty("variant", "danger")
@@ -153,6 +160,7 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.consensus_bar.addWidget(tab.save_btn)
     tab.consensus_bar.addWidget(tab.redock_rmsd_btn)
     tab.consensus_bar.addWidget(tab.toggle_3d_btn)
+    tab.consensus_bar.addWidget(tab.toggle_2d_btn)
     tab.consensus_bar.addWidget(tab.pymol_menu_btn)
     tab.consensus_bar.addWidget(tab.export_btn)
     tab.consensus_bar.addWidget(tab.toggle_details_btn)
@@ -178,20 +186,16 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     rh_lay.addWidget(rh_units)
     rc_lay.addWidget(rank_hdr)
 
-    top_splitter = QSplitter(Qt.Orientation.Horizontal, rank_card)
-    tab.ranking_table = QTableWidget(0, 14, top_splitter)
+    tab.ranking_table = QTableWidget(0, 14, rank_card)
     tab.ranking_table.setObjectName("results_table_ranking")
     tab.ranking_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     tab.ranking_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     tab.ranking_table.setAlternatingRowColors(True)
     tab.ranking_table.verticalHeader().setVisible(False)
     tab.ranking_table.setSortingEnabled(True)
-    tab.preview_widget = LigandPreviewWidget(top_splitter, canvas_width=200, canvas_height=140)
-    top_splitter.addWidget(tab.ranking_table)
-    top_splitter.addWidget(tab.preview_widget)
-    top_splitter.setStretchFactor(0, 5)
-    top_splitter.setStretchFactor(1, 1)
-    rc_lay.addWidget(top_splitter, 1)
+    tab.preview_widget = LigandPreviewWidget(rank_card, canvas_width=200, canvas_height=140)
+    tab.preview_widget.hide()
+    rc_lay.addWidget(tab.ranking_table, 1)
     rp_lay.addWidget(rank_card, 3)
 
     # Stitch Pose Selector Chip Bar directly below ranking table
@@ -325,11 +329,22 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     splitter.setStretchFactor(1, 5)
     rp_lay.addWidget(splitter, 3)
 
-    # Right Pane: Always-visible 3Dmol.js viewer in Advanced Mode (toggleable in Basic Autopilot)
-    tab.viewer_3d = Embedded3DViewerWidget(tab.main_results_splitter)
+    # Right Pane (Basic mode): Vertical splitter with toggleable 3Dmol.js (top) + 2D Interactions (bottom)
+    tab.basic_viz_splitter = QSplitter(Qt.Orientation.Vertical, tab.main_results_splitter)
+    tab.basic_viz_splitter.setObjectName("results_basic_viz_splitter")
+    tab.basic_viz_splitter.setChildrenCollapsible(False)
+    tab.viewer_3d = Embedded3DViewerWidget(tab.basic_viz_splitter)
     tab.viewer_3d.setMinimumWidth(340)
+    tab.interaction_2d = InteractionDiagram2DWidget(tab.basic_viz_splitter)
+    tab.interaction_2d.setObjectName("results_interaction_2d")
+    tab.interaction_2d.setMinimumWidth(320)
+    tab.interaction_2d.hide()
+    tab.basic_viz_splitter.addWidget(tab.viewer_3d)
+    tab.basic_viz_splitter.addWidget(tab.interaction_2d)
+    tab.basic_viz_splitter.setStretchFactor(0, 3)
+    tab.basic_viz_splitter.setStretchFactor(1, 2)
     tab.main_results_splitter.addWidget(tab.ranking_page)
-    tab.main_results_splitter.addWidget(tab.viewer_3d)
+    tab.main_results_splitter.addWidget(tab.basic_viz_splitter)
     tab.main_results_splitter.setStretchFactor(0, 3)
     tab.main_results_splitter.setStretchFactor(1, 2)
 
@@ -395,7 +410,15 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.plip_batch_btn.clicked.connect(lambda: tab.run_plip_batch_requested.emit(tab.plip_batch_spin.value()))
     tab.viewer_3d.open_pymol_requested.connect(tab._emit_open_pymol)
     tab.viewer_3d.install_component_requested.connect(tab.install_component_requested.emit)
+    tab.interaction_2d.residue_clicked.connect(
+        lambda ch, resi, resn: tab.viewer_3d.highlight_interaction(
+            {"chain": ch, "resi": str(resi), "resn": resn, "label": f"{resn}{resi}"}
+        )
+        if resi >= 0
+        else None
+    )
     tab.toggle_3d_btn.toggled.connect(tab.set_3d_viewer_visible)
+    tab.toggle_2d_btn.toggled.connect(tab.set_2d_viewer_visible)
     tab.toggle_details_btn.toggled.connect(tab.detail_splitter.setVisible)
     tab.settings_panel.save_as_default_requested.connect(tab._save_as_default)
     tab.settings_panel.reset_to_default_requested.connect(lambda: tab.apply_config(tab._config))

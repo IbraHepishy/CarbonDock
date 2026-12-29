@@ -680,6 +680,66 @@ def export_series_xlsx(
             fmt,
             center_keys={"bsid", "kind", "residue", "chain"},
         )
+
+        # Optional Sheet 5: ADMET Predictions (only added when ADMET-AI predictions exist)
+        admet_rows: list[dict[str, Any]] = []
+        for lig in project.ligands:
+            prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
+            raw_preds = prof.get("predictions")
+            if not isinstance(raw_preds, dict) or not raw_preds:
+                continue
+            preds: dict[str, Any] = raw_preds
+            raw_app = prof.get("applicability")
+            app_info: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
+            flags = [*list(prof.get("high_risk_flags") or []), *list(prof.get("caution_flags") or [])]
+            admet_rows.append(
+                {
+                    "ligand_id": lig.id,
+                    "ligand_name": lig.name,
+                    "status": str(prof.get("status") or ""),
+                    "domain": str(app_info.get("domain_status") or ""),
+                    "hERG": preds.get("hERG"),
+                    "AMES": preds.get("AMES"),
+                    "DILI": preds.get("DILI"),
+                    "ClinTox": preds.get("ClinTox"),
+                    "Solubility_AqSolDB": preds.get("Solubility_AqSolDB"),
+                    "Caco2_Wang": preds.get("Caco2_Wang"),
+                    "HIA_Hou": preds.get("HIA_Hou"),
+                    "BBB_Martins": preds.get("BBB_Martins"),
+                    "CYP2D6_Veith": preds.get("CYP2D6_Veith"),
+                    "CYP3A4_Veith": preds.get("CYP3A4_Veith"),
+                    "risk_flags": "; ".join(str(f) for f in flags),
+                    "disclaimer": str(prof.get("disclaimer") or "Computational ML ADMET prediction — requires experimental confirmation."),
+                }
+            )
+        if admet_rows:
+            admet_cols: list[tuple[str, str]] = [
+                ("ligand_id", "Ligand ID"),
+                ("ligand_name", "Ligand Name"),
+                ("status", "Status"),
+                ("domain", "Applicability Domain"),
+                ("hERG", "hERG (ML)"),
+                ("AMES", "AMES (ML)"),
+                ("DILI", "DILI (ML)"),
+                ("ClinTox", "ClinTox (ML)"),
+                ("Solubility_AqSolDB", "Solubility logS (ML)"),
+                ("Caco2_Wang", "Caco-2 (ML)"),
+                ("HIA_Hou", "HIA (ML)"),
+                ("BBB_Martins", "BBB (ML)"),
+                ("CYP2D6_Veith", "CYP2D6 (ML)"),
+                ("CYP3A4_Veith", "CYP3A4 (ML)"),
+                ("risk_flags", "Risk Flags"),
+                ("disclaimer", "Disclaimer"),
+            ]
+            ws5 = workbook.add_worksheet("ADMET Predictions")
+            _write_xlsx_table_sheet(
+                ws5,
+                f"ADMET-AI ML Predictions — {project.name}",
+                admet_cols,
+                admet_rows,
+                fmt,
+                center_keys={"status", "domain"},
+            )
     finally:
         workbook.close()
     return out

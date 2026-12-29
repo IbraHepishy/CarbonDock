@@ -110,6 +110,127 @@ class VisualizationController:
 
         mw._submit_worker(FunctionWorker("plip_batch", _task), on_finished=_done)
 
+    def run_prolif_single(self, ligand: LigandItem, pose_id: int) -> None:
+        from carbondock.analysis.prolif_service import analyze_pose_prolif, has_prolif
+
+        mw = self._mw
+        proj = mw.project
+        if proj is None or proj.target is None:
+            return
+        if not has_prolif():
+            msg = QMessageBox(mw)
+            msg.setIcon(QMessageBox.Icon.Information)
+            msg.setWindowTitle("ProLIF Plugin Not Installed")
+            msg.setText(
+                "Optional ProLIF interaction fingerprinting requires prolif + MDAnalysis.\n"
+                "Install it from Environment -> Plugins now?"
+            )
+            install_btn = msg.addButton("Install Now...", QMessageBox.ButtonRole.AcceptRole)
+            msg.addButton(QMessageBox.StandardButton.Cancel)
+            msg.exec()
+            if msg.clickedButton() is install_btn:
+                mw._install_component_interactive("prolif")
+            return
+
+        pool = list(ligand.target_poses)
+        for e_poses in ligand.engine_poses.values():
+            pool.extend(e_poses)
+        pose = next((p for p in pool if p.pose_id == pose_id), None)
+        if pose is None or (pose.sdf_path is None and pose.pdb_path is None):
+            QMessageBox.warning(mw, "Pose Missing", "Selected pose has no SDF/PDB file for ProLIF analysis.")
+            return
+        rec_pdb = proj.target.prepared_pdb or proj.target.source_path
+        rec_name = proj.target.name
+        pose_pdb = pose.pdb_path or pose.sdf_path
+        pose_sdf = pose.sdf_path
+        assert pose_pdb is not None
+        mw.results_tab.set_plip_running(True, f"Running ProLIF for {ligand.id} ({ligand.name}) pose {pose.pose_id}...")
+
+        def _task() -> PLIPReport:
+            rep = analyze_pose_prolif(
+                rec_pdb,
+                pose_pdb,
+                ligand_sdf_path=pose_sdf,
+                ligand_id=ligand.id,
+                ligand_name=ligand.name,
+                receptor_name=rec_name,
+                pose_id=pose.pose_id,
+            )
+            pose.prolif_summary = rep.total_counts()
+            proj.record_tool("prolif")
+            save_project(proj)
+            return rep
+
+        def _done(rep: PLIPReport) -> None:
+            mw.results_tab.set_plip_running(False)
+            recon = mw.results_tab.register_prolif_report(rep)
+            if recon is not None:
+                save_project(proj)
+                mw.activity_log.append_log(
+                    "success",
+                    f"ProLIF complete for {ligand.id} pose {pose_id} "
+                    f"(PLIP/ProLIF agreement: {recon.get('agreement_pct', 0.0):.1f}%).",
+                    source="PLIP / ProLIF",
+                )
+            else:
+                mw.activity_log.append_log(
+                    "success",
+                    f"ProLIF complete for {ligand.id} pose {pose_id}.",
+                    source="PLIP / ProLIF",
+                )
+
+        mw._submit_worker(FunctionWorker(f"prolif:{ligand.id}:{pose_id}", _task), on_finished=_done)
+
+    def run_admet_batch(self) -> None:
+        from carbondock.analysis.admet_service import has_admet_ai, predict_admet_for_project
+
+        mw = self._mw
+        proj = mw.project
+        if proj is None or not proj.ligands:
+            QMessageBox.warning(mw, "No Ligands", "Load a project with ligands before running ADMET-AI.")
+            return
+        if not has_admet_ai(mw.config):
+            msg = QMessageBox(mw)
+            msg.setIcon(QMessageBox.Icon.Information)
+            msg.setWindowTitle("ADMET-AI Plugin Not Installed")
+            msg.setText(
+                "ADMET-AI runs inside an isolated optional plugin environment (~1.5–2.5 GB).\n"
+                "Open the installer for ADMET-AI now?"
+            )
+            install_btn = msg.addButton("Install Now...", QMessageBox.ButtonRole.AcceptRole)
+            msg.addButton(QMessageBox.StandardButton.Cancel)
+            msg.exec()
+            if msg.clickedButton() is install_btn:
+                mw._install_component_interactive("admet-ai")
+            return
+
+        cfg = mw.config
+        cancel_event = mw._cancel_event
+        mw.results_tab.set_admet_running(True, "ADMET: Running…")
+
+        def _task() -> dict[str, dict]:
+            return predict_admet_for_project(
+                proj,
+                config=cfg,
+                use_cache=True,
+                cancel_event=cancel_event,
+                save=True,
+            )
+
+        def _done(results: dict[str, dict]) -> None:
+            mw.results_tab.set_admet_running(False)
+            mw.results_tab.refresh_ranking(
+                select_ligand_id=mw.results_tab._current_ligand.id if mw.results_tab._current_ligand else None,
+                recompute_rmsd=False,
+            )
+            mw.activity_log.append_log(
+                "success",
+                f"ADMET-AI (ML) predictions complete for {len(results)}/{len(proj.ligands)} ligand(s).",
+                source="RDKit / Prep",
+            )
+
+        mw._submit_worker(FunctionWorker("admet_batch", _task), busy_message="Running ADMET-AI (ML)...", on_finished=_done)
+
     def launch_pymol_script(self, task_name: str, pml_path: Path, label: str) -> None:
         mw = self._mw
 

@@ -124,3 +124,65 @@ class DockingCache:
         with _connect(self.db_path) as conn:
             cur = conn.execute("DELETE FROM cache_entries")
             return int(cur.rowcount or 0)
+
+
+def compute_admet_cache_key(canonical_smiles: str, plugin_version: str = "") -> str:
+    """Compute a canonical SHA-256 cache key for an ADMET-AI ML prediction."""
+    canonical = {
+        "schema": 1,
+        "stage": "admet",
+        "smiles": str(canonical_smiles).strip(),
+        "plugin_version": str(plugin_version).strip(),
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+class ADMETCache:
+    """Persistent SHA-256 ADMET prediction cache backed by `cache_entries` in `.cdock`."""
+
+    def __init__(self, db_path: Path | str) -> None:
+        self.db_path = Path(db_path)
+        init_project_db(self.db_path)
+
+    def get(self, cache_key: str) -> dict[str, Any] | None:
+        """Return cached ADMET profile dict if present and valid JSON."""
+        with _connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM cache_entries WHERE cache_key = ? AND stage = 'admet'",
+                (cache_key,),
+            ).fetchone()
+        if row is None or not row[0]:
+            return None
+        try:
+            data = json.loads(str(row[0]))
+            profile = data.get("profile")
+            return dict(profile) if isinstance(profile, dict) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def put(
+        self,
+        cache_key: str,
+        profile: dict[str, Any],
+        *,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """Store an ADMET prediction profile under cache_key inside `.cdock`."""
+        payload = {
+            "profile": dict(profile),
+            "meta": dict(meta or {}),
+        }
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with _connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO cache_entries (cache_key, stage, created_at, payload_json)
+                VALUES (?, 'admet', ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    stage=excluded.stage,
+                    created_at=excluded.created_at,
+                    payload_json=excluded.payload_json
+                """,
+                (cache_key, now, json.dumps(payload)),
+            )

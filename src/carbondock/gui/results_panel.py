@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
@@ -46,6 +47,10 @@ from carbondock.analysis.pose_audit import format_audit_tooltip
 from carbondock.analysis.plip_export import export_series_csv, export_series_xlsx, series_export_prefix
 from carbondock.analysis.plip_models import PLIPReport, parse_plip_xml
 from carbondock.analysis.plip_service import _has_xlsxwriter
+from carbondock.analysis.prolif_service import (
+    build_consensus_interaction_report,
+    reconcile_interactions,
+)
 from carbondock.analysis.pymol_bridge import generate_results_pml
 from carbondock.analysis.sar_charts import export_sar_chart_svg
 from carbondock.core.citations import export_citations_txt
@@ -142,6 +147,8 @@ class ResultsTab(QWidget):
     project_loaded = Signal(object)  # Project
     run_plip_pose_requested = Signal(object, int)  # (LigandItem, pose_id)
     run_plip_batch_requested = Signal(int)  # top_k_poses
+    run_prolif_pose_requested = Signal(object, int)  # (LigandItem, pose_id)
+    run_admet_requested = Signal()
     open_pymol_requested = Signal(object, list)  # (LigandItem, list[PoseResult])
     open_pymol_consensus_requested = Signal(object)  # LigandItem
     compute_redock_rmsd_requested = Signal()
@@ -162,6 +169,8 @@ class ResultsTab(QWidget):
         self._current_ligand: LigandItem | None = None
         self._current_report: PLIPReport | None = None
         self._reports_cache: dict[tuple[str, int], PLIPReport] = {}
+        self._prolif_cache: dict[tuple[str, int], PLIPReport] = {}
+        self._reconciliation_cache: dict[tuple[str, int], dict[str, Any]] = {}
         self._active_engine_cols: list[str] = []
         self._pose_chips: list[QPushButton] = []
         self._theme = "light"
@@ -265,7 +274,7 @@ class ResultsTab(QWidget):
         self.toggle_details_btn.setProperty("inspector_tab", True)
         self.toggle_details_btn.setCheckable(True)
         self.toggle_details_btn.setChecked(True)
-        self.toggle_details_btn.setToolTip("Show or hide Poses & PLIP detail drawer")
+        self.toggle_details_btn.setToolTip("Show or hide Poses & Interactions detail drawer")
 
         self.consensus_bar.addWidget(self.consensus_badge)
         self.consensus_bar.addWidget(self.redock_gate_badge)
@@ -377,29 +386,44 @@ class ResultsTab(QWidget):
         plip_layout.setContentsMargins(6, 6, 6, 6)
 
         plip_bar = QHBoxLayout()
-        plip_bar.addWidget(QLabel("Filter:", plip_box))
+        plip_bar.setSpacing(4)
+        self.interaction_source_combo = QComboBox(plip_box)
+        self.interaction_source_combo.setObjectName("results_interaction_source_combo")
+        self.interaction_source_combo.setToolTip("Interaction source: PLIP, ProLIF, or reconciled Consensus")
+        self.interaction_source_combo.addItem("PLIP", "plip")
+        self.interaction_source_combo.addItem("ProLIF", "prolif")
+        self.interaction_source_combo.addItem("Consensus", "consensus")
+        plip_bar.addWidget(self.interaction_source_combo)
         self.plip_filter = QComboBox(plip_box)
         self.plip_filter.setObjectName("results_plip_filter")
+        self.plip_filter.setToolTip("Filter interactions by type")
         self.plip_filter.addItems(
             ["All", "hbond", "hydrophobic", "pi_stack", "pi_cation", "salt_bridge", "water_bridge", "halogen", "metal"]
         )
-        self.plip_pose_btn = QPushButton("Run PLIP (Pose)", plip_box)
+        self.plip_pose_btn = QPushButton("PLIP", plip_box)
         self.plip_pose_btn.setObjectName("results_btn_plip_pose")
+        self.plip_pose_btn.setToolTip("Run PLIP interaction profiling on selected pose")
         self.plip_pose_btn.setProperty("variant", "primary")
+        self.prolif_pose_btn = QPushButton("ProLIF", plip_box)
+        self.prolif_pose_btn.setObjectName("results_btn_prolif_pose")
+        self.prolif_pose_btn.setProperty("header_btn", "bordered")
+        self.prolif_pose_btn.setToolTip("Run optional ProLIF interaction fingerprinting on selected pose")
         self.plip_batch_spin = QSpinBox(plip_box)
         self.plip_batch_spin.setObjectName("results_plip_batch_spin")
         self.plip_batch_spin.setRange(1, 50)
         self.plip_batch_spin.setValue(max(1, self._config.plip.top_n_poses))
-        self.plip_batch_btn = QPushButton("Batch PLIP", plip_box)
+        self.plip_batch_btn = QPushButton("Batch", plip_box)
         self.plip_batch_btn.setObjectName("results_btn_plip_batch")
+        self.plip_batch_btn.setToolTip("Run Batch PLIP on top N poses per ligand")
         plip_bar.addWidget(self.plip_filter)
         plip_bar.addStretch(1)
         plip_bar.addWidget(self.plip_pose_btn)
+        plip_bar.addWidget(self.prolif_pose_btn)
         plip_bar.addWidget(self.plip_batch_spin)
         plip_bar.addWidget(self.plip_batch_btn)
         plip_layout.addLayout(plip_bar)
 
-        self.plip_summary_lbl = QLabel("Select a pose to view or run PLIP analysis.", plip_box)
+        self.plip_summary_lbl = QLabel("Select a pose to view or run PLIP / ProLIF interactions.", plip_box)
         self.plip_summary_lbl.setProperty("role", "muted")
         plip_layout.addWidget(self.plip_summary_lbl)
 
@@ -424,7 +448,7 @@ class ResultsTab(QWidget):
         plip_layout.addWidget(self.plip_table)
 
         self.evidence_panel = EvidenceProfileWidget(self.detail_tabs)
-        self.detail_tabs.addTab(plip_box, "PLIP Interactions")
+        self.detail_tabs.addTab(plip_box, "Interactions")
         self.detail_tabs.addTab(self.evidence_panel, "6-Dim Evidence")
 
         splitter.addWidget(self.poses_box)
@@ -450,7 +474,7 @@ class ResultsTab(QWidget):
         root.addWidget(self.inner_tabs, 1)
 
         # Collapsible Step Settings
-        self.settings_panel = CollapsibleSettingsPanel("Step 8 Settings — Results Analysis && PLIP", self)
+        self.settings_panel = CollapsibleSettingsPanel("Step 8 Settings — Results Analysis && Interactions", self)
         sf = QFormLayout()
         self.plip_xlsx_cb = QCheckBox("Generate styled Excel (.xlsx) reports", self.settings_panel.body_widget)
         self.plip_xlsx_cb.setObjectName("results_chk_plip_xlsx")
@@ -477,6 +501,7 @@ class ResultsTab(QWidget):
         self.repro_bundle_btn.clicked.connect(self._export_repro_bundle)
         self.export_cit_btn.clicked.connect(self._export_citations)
         self.sar_panel.export_html_requested.connect(self._export_html_report)
+        self.sar_panel.run_admet_requested.connect(self.run_admet_requested.emit)
         self.exports_panel.export_selected_requested.connect(self._export_selected_artifacts)
         self.exports_panel.copy_bibtex_requested.connect(
             lambda: self.log_message.emit("info", "Copied BibTeX citations to clipboard.")
@@ -493,8 +518,10 @@ class ResultsTab(QWidget):
         self.ranking_table.itemSelectionChanged.connect(self._on_ligand_selected)
         self.poses_table.itemSelectionChanged.connect(self._on_pose_selected)
         self.plip_filter.currentTextChanged.connect(self._refresh_plip_table)
+        self.interaction_source_combo.currentIndexChanged.connect(self._on_interaction_source_changed)
         self.plip_table.itemSelectionChanged.connect(self._on_plip_row_selected)
         self.plip_pose_btn.clicked.connect(self._emit_run_plip_pose)
+        self.prolif_pose_btn.clicked.connect(self._emit_run_prolif_pose)
         self.plip_batch_btn.clicked.connect(lambda: self.run_plip_batch_requested.emit(self.plip_batch_spin.value()))
         self.viewer_3d.open_pymol_requested.connect(self._emit_open_pymol)
         self.viewer_3d.install_component_requested.connect(self.install_component_requested.emit)
@@ -569,13 +596,19 @@ class ResultsTab(QWidget):
 
     def set_plip_running(self, running: bool, message: str | None = None) -> None:
         self.plip_pose_btn.setEnabled(not running)
+        self.prolif_pose_btn.setEnabled(not running)
         self.plip_batch_btn.setEnabled(not running)
         if message is not None:
             self.plip_summary_lbl.setText(message)
 
+    def set_admet_running(self, running: bool, message: str = "") -> None:
+        self.sar_panel.set_admet_running(running, message)
+
     def set_project(self, project: Project | None) -> None:
         self._project = project
         self._reports_cache.clear()
+        self._prolif_cache.clear()
+        self._reconciliation_cache.clear()
         self._consensus_by_id.clear()
         self._current_ligand = None
         self._current_report = None
@@ -591,7 +624,7 @@ class ResultsTab(QWidget):
             self.preview_widget.clear()
             self.viewer_3d.clear()
             self.evidence_panel.clear()
-            self.plip_summary_lbl.setText("Select a pose to view or run PLIP analysis.")
+            self.plip_summary_lbl.setText("Select a pose to view or run PLIP / ProLIF interactions.")
         self.exports_panel.set_xlsx_available(_has_xlsxwriter())
         self.exports_panel.set_project(project, self._config)
         self.refresh_ranking()
@@ -631,8 +664,78 @@ class ResultsTab(QWidget):
                     names.append(k)
         return names
 
+    def _active_interaction_report(
+        self,
+        lig_id: str,
+        pose_id: int,
+    ) -> tuple[PLIPReport | None, dict[str, Any] | None]:
+        key = (lig_id, pose_id)
+        plip_rep = self._reports_cache.get(key)
+        prolif_rep = self._prolif_cache.get(key)
+        recon = self._reconciliation_cache.get(key)
+        source = str(self.interaction_source_combo.currentData() or "plip")
+        if source == "prolif":
+            return prolif_rep, recon
+        if source == "consensus":
+            if plip_rep is not None and prolif_rep is not None:
+                cons_rep, recon_now = build_consensus_interaction_report(plip_rep, prolif_rep)
+                self._reconciliation_cache[key] = recon_now
+                return cons_rep, recon_now
+            return (plip_rep or prolif_rep), recon
+        return plip_rep, recon
+
+    def _on_interaction_source_changed(self) -> None:
+        if self._current_ligand is None:
+            return
+        poses = self._selected_poses()
+        pose = poses[0] if poses else self._current_ligand.best_target_pose
+        if pose is None:
+            return
+        rep, _recon = self._active_interaction_report(self._current_ligand.id, pose.pose_id)
+        if rep is not None:
+            self._show_plip_report(rep)
+        else:
+            self._current_report = None
+            src_lbl = self.interaction_source_combo.currentText()
+            self.plip_summary_lbl.setText(
+                f"No {src_lbl} report yet for {self._current_ligand.id} ({self._current_ligand.name}) pose {pose.pose_id}."
+            )
+            self._refresh_plip_table()
+            self._update_viewer_and_evidence(self._current_ligand, pose=pose, plip_report=None)
+
+    def register_prolif_report(self, report: PLIPReport) -> dict[str, Any] | None:
+        key = (report.ligand_id, report.pose_id)
+        self._prolif_cache[key] = report
+        plip_rep = self._reports_cache.get(key)
+        recon: dict[str, Any] | None = None
+        if plip_rep is not None:
+            recon = reconcile_interactions(plip_rep, report)
+            self._reconciliation_cache[key] = recon
+            if self._project is not None:
+                lig = self._project.get_ligand(report.ligand_id)
+                if lig is not None:
+                    for pose in (*lig.target_poses, *(p for ep in lig.engine_poses.values() for p in ep)):
+                        if pose.pose_id == report.pose_id:
+                            pose.prolif_reconciliation = dict(recon)
+        if self._current_ligand and self._current_ligand.id == report.ligand_id:
+            self._populate_poses(self._current_ligand, select_pose_id=report.pose_id)
+            active_rep, _ = self._active_interaction_report(report.ligand_id, report.pose_id)
+            self._show_plip_report(active_rep or report)
+        return recon
+
     def register_plip_report(self, report: PLIPReport) -> None:
-        self._reports_cache[(report.ligand_id, report.pose_id)] = report
+        key = (report.ligand_id, report.pose_id)
+        self._reports_cache[key] = report
+        prolif_rep = self._prolif_cache.get(key)
+        if prolif_rep is not None:
+            recon = reconcile_interactions(report, prolif_rep)
+            self._reconciliation_cache[key] = recon
+            if self._project is not None:
+                lig = self._project.get_ligand(report.ligand_id)
+                if lig is not None:
+                    for pose in (*lig.target_poses, *(p for ep in lig.engine_poses.values() for p in ep)):
+                        if pose.pose_id == report.pose_id:
+                            pose.prolif_reconciliation = dict(recon)
         prev_lig_id = self._current_ligand.id if self._current_ligand else None
         selected_poses = self._selected_poses()
         prev_pose_id = selected_poses[0].pose_id if selected_poses else None
@@ -640,7 +743,8 @@ class ResultsTab(QWidget):
         self.refresh_ranking(select_ligand_id=prev_lig_id or report.ligand_id, recompute_rmsd=False)
         if self._current_ligand and self._current_ligand.id == report.ligand_id:
             self._populate_poses(self._current_ligand, select_pose_id=report.pose_id)
-            self._show_plip_report(report)
+            active_rep, _ = self._active_interaction_report(report.ligand_id, report.pose_id)
+            self._show_plip_report(active_rep or report)
         elif self._current_ligand and prev_pose_id is not None:
             self._populate_poses(self._current_ligand, select_pose_id=prev_pose_id)
 
@@ -987,13 +1091,17 @@ class ResultsTab(QWidget):
             return
         active_pose = pose or (self._selected_poses()[0] if self._selected_poses() else lig.best_target_pose)
         active_rep = plip_report
-        if active_rep is None and active_pose is not None:
-            active_rep = self._reports_cache.get((lig.id, active_pose.pose_id))
+        recon: dict[str, Any] | None = None
+        if active_pose is not None:
+            cached_rep, recon = self._active_interaction_report(lig.id, active_pose.pose_id)
+            if active_rep is None:
+                active_rep = cached_rep
         profile = build_compound_evidence(
             lig,
             pose=active_pose,
             plip_report=active_rep,
             project=self._project,
+            prolif_reconciliation=recon,
         )
         self.evidence_panel.set_profile(profile)
 
@@ -1240,7 +1348,8 @@ class ResultsTab(QWidget):
             chip.setChecked(chip.objectName() == f"results_pose_chip_{pose.pose_id}")
         cached = self._reports_cache.get((self._current_ligand.id, pose.pose_id))
         if cached is not None:
-            self._show_plip_report(cached)
+            active_rep, _ = self._active_interaction_report(self._current_ligand.id, pose.pose_id)
+            self._show_plip_report(active_rep or cached)
             return
         if pose.plip_report_path and Path(pose.plip_report_path).is_file():
             rep = parse_plip_xml(
@@ -1341,6 +1450,13 @@ class ResultsTab(QWidget):
         poses = self._selected_poses()
         pose_id = poses[0].pose_id if poses else 1
         self.run_plip_pose_requested.emit(self._current_ligand, pose_id)
+
+    def _emit_run_prolif_pose(self) -> None:
+        if self._current_ligand is None:
+            return
+        poses = self._selected_poses()
+        pose_id = poses[0].pose_id if poses else 1
+        self.run_prolif_pose_requested.emit(self._current_ligand, pose_id)
 
     def _emit_open_pymol(self) -> None:
         if self._current_ligand is None:

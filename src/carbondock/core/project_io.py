@@ -161,6 +161,8 @@ def _serialize_pose(pose: PoseResult) -> dict[str, Any]:
         "intramol_kcal": pose.intramol_kcal,
         "engine": pose.engine,
         "audit": dict(pose.audit) if isinstance(pose.audit, dict) else {},
+        "prolif_summary": dict(pose.prolif_summary) if isinstance(pose.prolif_summary, dict) else {},
+        "prolif_reconciliation": dict(pose.prolif_reconciliation) if isinstance(pose.prolif_reconciliation, dict) else {},
     }
 
 
@@ -184,6 +186,8 @@ def _deserialize_pose(data: dict[str, Any]) -> PoseResult:
         intramol_kcal=float(data["intramol_kcal"]) if data.get("intramol_kcal") is not None else None,
         engine=str(data.get("engine", "")),
         audit=dict(data.get("audit") or {}),
+        prolif_summary=dict(data.get("prolif_summary") or {}),
+        prolif_reconciliation=dict(data.get("prolif_reconciliation") or {}),
     )
 
 
@@ -237,6 +241,7 @@ def _serialize_ligand(lig: LigandItem) -> dict[str, Any]:
         "engine_statuses": dict(lig.engine_statuses),
         "engine_errors": dict(lig.engine_errors),
         "consensus_metrics": dict(lig.consensus_metrics),
+        "admet_profile": dict(lig.admet_profile) if isinstance(lig.admet_profile, dict) else {},
     }
 
 
@@ -293,6 +298,7 @@ def _deserialize_ligand(data: dict[str, Any]) -> LigandItem:
         engine_statuses={str(k): str(v) for k, v in (data.get("engine_statuses") or {}).items()},
         engine_errors={str(k): str(v) for k, v in (data.get("engine_errors") or {}).items()},
         consensus_metrics=dict(data.get("consensus_metrics") or {}),
+        admet_profile=dict(data.get("admet_profile") or {}),
     )
 
 

@@ -195,6 +195,8 @@ def build_compound_evidence(
             f"PLIP contacts: {counts['total']} (H-bond {counts['hbonds']}, Hydrophobic {counts['hydrophobics']}, "
             f"π-Stack {counts['pistacks']}, Salt {counts['sbridges']}, Metal {counts['metal']})"
         )
+    if prolif_reconciliation is None and active_pose is not None and active_pose.prolif_reconciliation:
+        prolif_reconciliation = active_pose.prolif_reconciliation
     if prolif_reconciliation is not None:
         d4_details.append(f"PLIP/ProLIF agreement: {prolif_reconciliation.get('agreement_pct', 0.0):.1f}%")
 
@@ -238,17 +240,57 @@ def build_compound_evidence(
     if n_pains or n_brenk:
         d5_details.append(f"Alerts: {n_pains} PAINS, {n_brenk} Brenk")
 
+    admet = ligand.admet_profile if isinstance(ligand.admet_profile, dict) else {}
+    raw_preds = admet.get("predictions")
+    admet_preds: dict[str, Any] = raw_preds if isinstance(raw_preds, dict) else {}
+    raw_app = admet.get("applicability")
+    admet_app: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
+    admet_high = list(admet.get("high_risk_flags") or [])
+    admet_caution = list(admet.get("caution_flags") or [])
+    domain_status = str(admet_app.get("domain_status") or "")
+    has_admet = bool(admet_preds)
+
+    if has_admet:
+        if domain_status:
+            d5_details.append(f"Applicability domain: {domain_status}")
+        for ep_key, ep_label in (
+            ("hERG", "hERG"),
+            ("AMES", "AMES"),
+            ("DILI", "DILI"),
+            ("Solubility_AqSolDB", "Solubility logS"),
+            ("BBB_Martins", "BBB"),
+            ("CYP3A4_Veith", "CYP3A4"),
+        ):
+            if ep_key in admet_preds:
+                d5_details.append(f"{ep_label} (ML): {float(admet_preds[ep_key]):.2f}")
+        for flag in admet_high:
+            d5_details.append(f"High risk (ML): {flag}")
+        for flag in admet_caution:
+            d5_details.append(f"Caution (ML): {flag}")
+
     if n_pains > 0:
         d5_status = "review"
         d5_summary = f"{n_pains} PAINS structural alert(s) flagged."
+        reasons.append(d5_summary)
+    elif has_admet and (admet_high or domain_status == "out_of_domain"):
+        review_bits = []
+        if admet_high:
+            review_bits.append(f"{len(admet_high)} high-risk ML flag(s)")
+        if domain_status == "out_of_domain":
+            review_bits.append("out-of-domain")
+        d5_status = "review"
+        d5_summary = "ML ADMET review: " + "; ".join(review_bits) + "."
         reasons.append(d5_summary)
     elif n_brenk > 0 or (d.lipinski_violations is not None and d.lipinski_violations > 1):
         d5_status = "review"
         d5_summary = "MedChem liabilities or Brenk alert(s) require review."
         reasons.append(d5_summary)
+    elif has_admet:
+        d5_status = "consistent"
+        d5_summary = "RDKit & ADMET-AI (ML) profile consistent within applicability domain."
     elif d.mw is not None or d.qed is not None:
         d5_status = "consistent"
-        d5_summary = "Clean RDKit drug-likeness profile (local ADMET-AI plugin arrives in Phase 3)."
+        d5_summary = "Clean RDKit drug-likeness profile (optional ADMET-AI plugin available)."
     else:
         d5_status = "not_available"
         d5_summary = "Compute ligand descriptors during preparation."
@@ -269,7 +311,7 @@ def build_compound_evidence(
         category="Experimental",
         status="not_available",
         summary="No experimental assay linked yet.",
-        details=["Assay-aware ChEMBL / BindingDB import arrives in Phase 3."],
+        details=["Assay-aware ChEMBL / BindingDB import arrives in Phase 4."],
     )
 
     dims = [dim_structure, dim_geometry, dim_agreement, dim_interaction, dim_admet, dim_sar]

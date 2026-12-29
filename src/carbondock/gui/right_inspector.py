@@ -387,7 +387,7 @@ class RightMolecularInspector(QFrame):
                 self._viewer_3d.set_scene_mode("pocket")
         elif step_index == 7:
             self.stack_2d.setCurrentIndex(4)
-            self.title_3d_lbl.setText("3Dmol.js · Active Pose + PLIP 3D")
+            self.title_3d_lbl.setText("3Dmol.js · Active Pose + Interactions 3D")
             if self._viewer_3d is not None:
                 self._viewer_3d.set_scene_mode("results")
         else:

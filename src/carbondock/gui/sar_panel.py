@@ -124,6 +124,7 @@ class SARChartsPanel(QWidget):
     """2x2 pure-Python SVG SAR chart dashboard + IFP heatmap + MedChem developability strip."""
 
     export_html_requested = Signal()
+    run_admet_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -258,7 +259,50 @@ class SARChartsPanel(QWidget):
         self.dev_alerts_lbl = QLabel("PAINS / Brenk: —", dev_card)
         self.dev_alerts_lbl.setProperty("pill", "neutral")
         dl.addWidget(self.dev_alerts_lbl)
+
+        self.dev_admet_pill = QLabel("ADMET: Not Run", dev_card)
+        self.dev_admet_pill.setObjectName("sar_admet_pill")
+        self.dev_admet_pill.setProperty("pill", "neutral")
+        dl.addWidget(self.dev_admet_pill)
+
+        self.run_admet_btn = QPushButton("Run ADMET-AI", dev_card)
+        self.run_admet_btn.setObjectName("sar_btn_run_admet")
+        self.run_admet_btn.setProperty("header_btn", "bordered")
+        self.run_admet_btn.setToolTip("Run optional local ADMET-AI ML predictions (isolated plugin env)")
+        dl.addWidget(self.run_admet_btn)
         root.addWidget(dev_card)
+
+        # Card 5 — ADMET-AI ML Predictions Table (shown once predictions exist)
+        self.admet_card = QFrame(body)
+        self.admet_card.setObjectName("sar_admet_card")
+        self.admet_card.setProperty("surface", "card")
+        al = QVBoxLayout(self.admet_card)
+        al.setContentsMargins(12, 10, 12, 10)
+        al.setSpacing(6)
+
+        admet_hdr = QHBoxLayout()
+        admet_title = QLabel("ADMET-AI Predictions", self.admet_card)
+        admet_title.setProperty("role", "card_title")
+        self.admet_basis_pill = QLabel("ML Prediction (Computational)", self.admet_card)
+        self.admet_basis_pill.setProperty("pill", "info")
+        admet_hdr.addWidget(admet_title, 1)
+        admet_hdr.addWidget(self.admet_basis_pill)
+        al.addLayout(admet_hdr)
+
+        self.admet_table = QTableWidget(0, 9, self.admet_card)
+        self.admet_table.setObjectName("sar_admet_table")
+        self.admet_table.setHorizontalHeaderLabels(
+            ["Ligand", "Domain", "hERG", "AMES", "DILI", "Sol (logS)", "BBB", "CYP3A4", "Flags"]
+        )
+        self.admet_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.admet_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.admet_table.setAlternatingRowColors(True)
+        self.admet_table.verticalHeader().setVisible(False)
+        self.admet_table.setMinimumHeight(96)
+        self.admet_table.setMaximumHeight(220)
+        al.addWidget(self.admet_table)
+        self.admet_card.hide()
+        root.addWidget(self.admet_card)
 
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
@@ -269,6 +313,7 @@ class SARChartsPanel(QWidget):
         self.eng_y_combo.currentIndexChanged.connect(self.refresh_charts)
         self.export_svg_btn.clicked.connect(self._export_svgs)
         self.export_html_btn.clicked.connect(self.export_html_requested.emit)
+        self.run_admet_btn.clicked.connect(self.run_admet_requested.emit)
 
         self.eng_x_lbl.hide()
         self.eng_x_combo.hide()
@@ -284,6 +329,7 @@ class SARChartsPanel(QWidget):
         self.refresh_charts()
         self._refresh_ifp_table()
         self._refresh_developability_strip()
+        self._refresh_admet_table()
 
     def set_data(self, project: Project | None, reports: list[PLIPReport]) -> None:
         self._project = project
@@ -317,6 +363,16 @@ class SARChartsPanel(QWidget):
         self.refresh_charts()
         self._refresh_ifp_table()
         self._refresh_developability_strip()
+        self._refresh_admet_table()
+
+    def set_admet_running(self, running: bool, message: str = "") -> None:
+        self.run_admet_btn.setEnabled(not running)
+        if running:
+            self.dev_admet_pill.setText(message or "ADMET: Running…")
+            self.dev_admet_pill.setProperty("pill", "info")
+            repolish(self.dev_admet_pill)
+        else:
+            self._refresh_developability_strip()
 
     def set_selected_ligand(self, ligand: LigandItem | None) -> None:
         self._selected_ligand = ligand
@@ -434,6 +490,79 @@ class SARChartsPanel(QWidget):
             self.dev_alerts_lbl.setText(f"PAINS: {len(d.pains_alerts)} · Brenk: {len(d.brenk_alerts)}")
             self.dev_alerts_lbl.setProperty("pill", "warn")
         repolish(self.dev_alerts_lbl)
+
+        admet = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
+        preds = admet.get("predictions") if isinstance(admet.get("predictions"), dict) else {}
+        if preds:
+            high_n = len(admet.get("high_risk_flags") or [])
+            dom = str((admet.get("applicability") or {}).get("domain_status") or "in_domain")
+            if high_n or dom == "out_of_domain":
+                self.dev_admet_pill.setText(f"ADMET: Review ({dom})")
+                self.dev_admet_pill.setProperty("pill", "warn")
+            else:
+                self.dev_admet_pill.setText(f"ADMET: OK ({dom})")
+                self.dev_admet_pill.setProperty("pill", "ok")
+        else:
+            self.dev_admet_pill.setText("ADMET: Not Run")
+            self.dev_admet_pill.setProperty("pill", "neutral")
+        repolish(self.dev_admet_pill)
+
+    def _refresh_admet_table(self) -> None:
+        if self._project is None:
+            self.admet_table.setRowCount(0)
+            self.admet_card.hide()
+            return
+        rows: list[tuple[LigandItem, dict[str, Any]]] = []
+        for lig in self._project.ligands:
+            prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
+            if isinstance(prof.get("predictions"), dict) and prof["predictions"]:
+                rows.append((lig, prof))
+        if not rows:
+            self.admet_table.setRowCount(0)
+            self.admet_card.hide()
+            return
+        self.admet_card.show()
+        self.admet_table.setRowCount(len(rows))
+        p = get_palette(self._theme)
+        for r_idx, (lig, prof) in enumerate(rows):
+            preds = prof["predictions"]
+            dom = str((prof.get("applicability") or {}).get("domain_status") or "-")
+            flags = [*list(prof.get("high_risk_flags") or []), *list(prof.get("caution_flags") or [])]
+
+            def _fmt_ep(key: str, _p: dict[str, Any] = preds) -> str:
+                val = _p.get(key)
+                return f"{float(val):.2f}" if isinstance(val, (int, float)) else "-"
+
+            vals = [
+                lig.name or lig.id,
+                dom,
+                _fmt_ep("hERG"),
+                _fmt_ep("AMES"),
+                _fmt_ep("DILI"),
+                _fmt_ep("Solubility_AqSolDB"),
+                _fmt_ep("BBB_Martins"),
+                _fmt_ep("CYP3A4_Veith"),
+                "; ".join(str(f) for f in flags) if flags else "None",
+            ]
+            for c_idx, txt in enumerate(vals):
+                item = QTableWidgetItem(txt)
+                item.setTextAlignment(
+                    (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    if c_idx in (0, 8)
+                    else Qt.AlignmentFlag.AlignCenter
+                )
+                if c_idx == 1 and dom == "out_of_domain":
+                    item.setForeground(QColor(p["warn"]))
+                if c_idx == 8 and prof.get("high_risk_flags"):
+                    item.setForeground(QColor(p["danger"]))
+                item.setToolTip(txt)
+                self.admet_table.setItem(r_idx, c_idx, item)
+        hdr = self.admet_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        for col in range(1, 8):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+            self.admet_table.setColumnWidth(col, 92)
+        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
 
     def _export_svgs(self) -> None:
         default_dir = str(self._project.results_dir) if self._project is not None else str(Path.home())

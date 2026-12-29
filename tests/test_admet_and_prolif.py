@@ -1,0 +1,393 @@
+"""Phase 3 tests: isolated ADMET-AI IPC, applicability domain, ProLIF reconciliation, evidence, exports, CLI & GUI."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from carbondock.analysis.admet_service import (
+    ADMET_DISCLAIMER,
+    assess_admet_applicability,
+    predict_admet_for_project,
+    run_admet_ipc,
+    summarize_admet_profile,
+)
+from carbondock.analysis.evidence import build_compound_evidence
+from carbondock.analysis.html_report import export_html_report
+from carbondock.analysis.plip_export import export_series_xlsx
+from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+from carbondock.analysis.prolif_service import (
+    analyze_pose_prolif,
+    build_consensus_interaction_report,
+    build_report_from_prolif_records,
+)
+from carbondock.cli import main as cli_main
+from carbondock.core.cache import ADMETCache, compute_admet_cache_key
+from carbondock.core.citations import collect_used_citations
+from carbondock.core.config import CarbonDockConfig
+from carbondock.core.models import (
+    DockingProgram,
+    LigandDescriptors,
+    LigandItem,
+    LigandStatus,
+    PoseResult,
+    Project,
+    Receptor,
+)
+from carbondock.core.project_io import create_project_dirs, load_project, save_project
+from carbondock.core.repro import generate_methods_paragraph
+
+
+def _make_fake_admet_script(tmp_path: Path, preds_by_smiles: dict[str, dict[str, float]], version: str = "1.4.0") -> Path:
+    """Create a cross-platform Python wrapper script simulating an isolated admet-ai venv interpreter."""
+    data_file = tmp_path / "fake_admet_db.json"
+    data_file.write_text(json.dumps({"preds": preds_by_smiles, "version": version}), encoding="utf-8")
+    # Provide a small python file executed instead of `-c`? Wait: run_admet_ipc passes `-c <script> <in> <out>`.
+    # Using a tiny fake `admet_ai` package on PYTHONPATH via real sys.executable is 100% cross-platform!
+    pkg_dir = tmp_path / "admet_ai"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "__init__.py").write_text(
+        "import json\n"
+        f"_DB = json.loads(open({str(data_file)!r}, encoding='utf-8').read())\n"
+        "class ADMETModel:\n"
+        "    def __init__(self, drugbank_path=None):\n"
+        "        self.drugbank_path = drugbank_path\n"
+        "    def predict(self, smiles):\n"
+        "        return [_DB['preds'].get(s, {}) for s in smiles]\n",
+        encoding="utf-8",
+    )
+    return pkg_dir
+
+
+def _sample_project(tmp_path: Path) -> Project:
+    rec = tmp_path / "rec.pdb"
+    rec.write_text(
+        "ATOM      1  CA  LEU A 718       0.000   0.000   0.000  1.00  0.00           C\nEND\n",
+        encoding="utf-8",
+    )
+    pose_pdb = tmp_path / "pose1.pdb"
+    pose_pdb.write_text(
+        "HETATM    1  C1  LIG Z   1       1.000   0.000   0.000  1.00  0.00           C\nEND\n",
+        encoding="utf-8",
+    )
+    proj = Project(
+        name="Phase3Proj",
+        location=tmp_path,
+        selected_engines=[DockingProgram.VINA],
+        target=Receptor(name="EGFR", source_path=rec),
+    )
+    create_project_dirs(proj)
+    lig = LigandItem(
+        id="lig_0001",
+        name="Erlotinib",
+        source_path=pose_pdb,
+        format="pdb",
+        smiles="COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC",
+        standardized_smiles="COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC",
+        status=LigandStatus.COMPLETED,
+        descriptors=LigandDescriptors(mw=393.4, logp=3.2, tpsa=74.7, rot_bonds=10, qed=0.68, fsp3=0.35),
+        target_poses=[PoseResult(pose_id=1, affinity_kcal=-9.1, pdb_path=pose_pdb, bond_order_preserved=True)],
+    )
+    proj.add_ligand(lig)
+    save_project(proj)
+    return proj
+
+
+@pytest.mark.unit
+def test_applicability_domain_and_risk_flags() -> None:
+    dom_ok = assess_admet_applicability("CC(=O)Oc1ccccc1C(=O)O")
+    assert dom_ok["domain_status"] == "in_domain"
+
+    dom_metal = assess_admet_applicability("[Pt](Cl)(Cl)(N)N")
+    assert dom_metal["domain_status"] == "out_of_domain"
+    assert any("Pt" in r for r in dom_metal["reasons"])
+
+    macro_smi = "C" * 70  # MW > 800 Da
+    dom_big = assess_admet_applicability(macro_smi)
+    assert dom_big["domain_status"] == "out_of_domain"
+
+    ref_tc = assess_admet_applicability("CC(=O)Oc1ccccc1C(=O)O", reference_smiles=["CC(=O)Oc1ccccc1C(=O)O"])
+    assert ref_tc["metrics"]["max_ref_tanimoto"] == pytest.approx(1.0, abs=1e-3)
+
+    prof = summarize_admet_profile(
+        "CC(=O)Oc1ccccc1C(=O)O",
+        {"hERG": 0.82, "AMES": 0.12, "DILI": 0.25, "Solubility_AqSolDB": -5.6, "BBB_Martins": 0.4},
+        plugin_version="1.4.0",
+    )
+    assert prof["basis"] == "ml_prediction"
+    assert prof["disclaimer"] == ADMET_DISCLAIMER
+    assert prof["status"] == "review"
+    assert any("hERG" in f for f in prof["high_risk_flags"])
+    assert any("Solubility_AqSolDB" in f for f in prof["caution_flags"])
+
+
+@pytest.mark.unit
+def test_admet_ipc_cache_roundtrip_citations_and_exports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    proj = _sample_project(tmp_path)
+    lig = proj.ligands[0]
+    smi = lig.standardized_smiles
+
+    # Before ADMET runs: 4-sheet XLSX and admet_ai NOT cited
+    xlsx_before = export_series_xlsx(proj, [], tmp_path / "before.xlsx")
+    import zipfile
+
+    with zipfile.ZipFile(xlsx_before) as zf:
+        wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+    assert "ADMET Predictions" not in wb_xml
+    assert "admet_ai" not in {c.key for c in collect_used_citations(proj)}
+
+    # Fake isolated admet_ai module on PYTHONPATH
+    _make_fake_admet_script(
+        tmp_path,
+        {
+            smi: {
+                "hERG": 0.82,
+                "AMES": 0.11,
+                "DILI": 0.22,
+                "ClinTox": 0.05,
+                "Solubility_AqSolDB": -3.25,
+                "Caco2_Wang": -4.8,
+                "HIA_Hou": 0.94,
+                "BBB_Martins": 0.31,
+                "CYP2D6_Veith": 0.18,
+                "CYP3A4_Veith": 0.74,
+            }
+        },
+        version="1.4.0",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+
+    # 1) IPC subprocess execution
+    preds, ver = run_admet_ipc({"lig_0001": smi}, python_exe=sys.executable)
+    assert preds["lig_0001"]["hERG"] == pytest.approx(0.82)
+    assert ver == "" or ver == "1.4.0"
+
+    # 2) Project prediction + .cdock ADMETCache + persistence round-trip
+    out = predict_admet_for_project(proj, python_exe=sys.executable, use_cache=True, save=True)
+    assert "lig_0001" in out
+    assert "admet_ai" in proj.used_tools
+    assert "admet_ai" in {c.key for c in collect_used_citations(proj)}
+    assert "ADMET-AI" in generate_methods_paragraph(proj)
+
+    cache = ADMETCache(proj.db_path)
+    cached_prof = cache.get(compute_admet_cache_key(smi))
+    assert cached_prof is not None and cached_prof["predictions"]["hERG"] == pytest.approx(0.82)
+
+    reloaded = load_project(proj.manifest_path)
+    assert reloaded.ligands[0].admet_profile["predictions"]["AMES"] == pytest.approx(0.11)
+
+    # Cache hit skips IPC entirely
+    reloaded.ligands[0].admet_profile = {}
+    with patch("carbondock.analysis.admet_service.run_admet_ipc", side_effect=AssertionError("Should hit cache!")):
+        cached_res = predict_admet_for_project(reloaded, python_exe=sys.executable, use_cache=True, save=False)
+    assert cached_res["lig_0001"]["predictions"]["hERG"] == pytest.approx(0.82)
+
+    # 3) Evidence Dimension 5 picks up ML ADMET risk
+    ev = build_compound_evidence(reloaded.ligands[0], project=reloaded)
+    dim5 = next(d for d in ev.dimensions if d.key == "admet_applicability")
+    assert dim5.status == "review"
+    assert any("(ML)" in item for item in dim5.details)
+
+    # 4) Conditional 5-sheet XLSX + HTML ADMET section
+    xlsx_after = export_series_xlsx(reloaded, [], tmp_path / "after.xlsx")
+    with zipfile.ZipFile(xlsx_after) as zf:
+        wb_xml_after = zf.read("xl/workbook.xml").decode("utf-8")
+    assert "ADMET Predictions" in wb_xml_after
+
+    html_out = export_html_report(reloaded, tmp_path / "report.html", reports=[])
+    html_txt = html_out.read_text(encoding="utf-8")
+    assert "ADMET-AI Predictions (ML)" in html_txt
+    assert "0.82" in html_txt
+
+
+@pytest.mark.unit
+def test_prolif_sdf_preference_consensus_and_evidence(tmp_path: Path) -> None:
+    plip_rep = PLIPReport(
+        ligand_id="lig_0001",
+        ligand_name="Erlotinib",
+        receptor_name="EGFR",
+        pose_id=1,
+        binding_sites=[
+            BindingSiteProfile(
+                bsid="b1",
+                ligand_name="Erlotinib",
+                ligand_type="SMALLMOLECULE",
+                chain="Z",
+                position="1",
+                interactions=[
+                    InteractionRecord(kind="hbond", res_type="MET", res_nr="793", res_chain="A", distance=2.9),
+                    InteractionRecord(kind="hydrophobic", res_type="LEU", res_nr="718", res_chain="A", distance=3.7),
+                ],
+            )
+        ],
+    )
+    prolif_rep = build_report_from_prolif_records(
+        [
+            {"residue": "MET793.A", "interaction": "HBAcceptor", "distance": 2.9},
+            {"residue": "VAL726.A", "interaction": "Hydrophobic", "distance": 3.8},
+        ],
+        ligand_id="lig_0001",
+        ligand_name="Erlotinib",
+        receptor_name="EGFR",
+        pose_id=1,
+    )
+    cons_rep, recon = build_consensus_interaction_report(plip_rep, prolif_rep)
+    assert cons_rep.version == "consensus"
+    assert recon["agreement_pct"] == pytest.approx(33.3, abs=0.1)
+    flags = {i.extra.get("agreement") for i in cons_rep.all_interactions()}
+    assert flags == {"agreed", "plip_only", "prolif_only"}
+
+    # Evidence Dimension 4 reads persisted pose.prolif_reconciliation
+    pose = PoseResult(pose_id=1, affinity_kcal=-9.0, bond_order_preserved=True, prolif_reconciliation=recon)
+    lig = LigandItem(id="lig_0001", name="Erlotinib", source_path=tmp_path / "x.pdb", format="pdb", target_poses=[pose])
+    ev = build_compound_evidence(lig, pose=pose, plip_report=plip_rep)
+    dim4 = next(d for d in ev.dimensions if d.key == "interaction_fit")
+    assert any("PLIP/ProLIF agreement: 33.3%" in item for item in dim4.details)
+
+    # Verify analyze_pose_prolif prefers ligand_sdf_path over ligand_pose_path
+    rec_f = tmp_path / "rec.pdb"
+    pdb_f = tmp_path / "pose.pdb"
+    sdf_f = tmp_path / "pose.sdf"
+    rec_f.write_text("END\n", encoding="utf-8")
+    pdb_f.write_text("END\n", encoding="utf-8")
+    sdf_f.write_text("SDF\n", encoding="utf-8")
+
+    seen_calls: list[str] = []
+
+    class _FakeDF:
+        def __len__(self) -> int:
+            return 0
+
+    class _FakeFP:
+        def run_from_iterable(self, _ligs, _prot) -> None:
+            return None
+
+        def to_dataframe(self) -> _FakeDF:
+            return _FakeDF()
+
+    fake_mda = SimpleNamespace(Universe=lambda p: p)
+    fake_plf = SimpleNamespace(
+        Molecule=SimpleNamespace(from_mda=lambda u: u, from_rdkit=lambda m: m),
+        Fingerprint=lambda: _FakeFP(),
+    )
+    fake_chem = SimpleNamespace(
+        MolFromMolFile=lambda p, removeHs=False: (seen_calls.append(f"mol:{p}") or object()),
+        MolFromMol2File=lambda p, removeHs=False: (seen_calls.append(f"mol2:{p}") or object()),
+        MolFromPDBFile=lambda p, removeHs=False: (seen_calls.append(f"pdb:{p}") or object()),
+    )
+    with patch("carbondock.analysis.prolif_service.has_prolif", return_value=True), \
+         patch.dict(sys.modules, {"MDAnalysis": fake_mda, "prolif": fake_plf}), \
+         patch("rdkit.Chem", fake_chem):
+        analyze_pose_prolif(rec_f, pdb_f, ligand_sdf_path=sdf_f, ligand_id="lig_0001", pose_id=1)
+    assert seen_calls == [f"mol:{sdf_f}"]
+
+
+@pytest.mark.unit
+def test_cli_admet_missing_and_mocked(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    proj = _sample_project(tmp_path)
+    with patch("carbondock.core.logging_setup.configure_terminal_logging"), \
+         patch("carbondock.analysis.admet_service.has_admet_ai", return_value=False):
+        rc = cli_main(["admet", str(proj.manifest_path)])
+    assert rc == 1
+    assert "install-tool admet-ai" in capsys.readouterr().err
+
+    fake_prof = {
+        "lig_0001": summarize_admet_profile(
+            proj.ligands[0].standardized_smiles,
+            {"hERG": 0.42, "AMES": 0.10, "DILI": 0.15, "Solubility_AqSolDB": -3.1},
+        )
+    }
+    with patch("carbondock.core.logging_setup.configure_terminal_logging"), \
+         patch("carbondock.analysis.admet_service.has_admet_ai", return_value=True), \
+         patch("carbondock.analysis.admet_service.predict_admet_for_project", return_value=fake_prof):
+        rc_ok = cli_main(["admet", str(proj.manifest_path)])
+    assert rc_ok == 0
+    out = capsys.readouterr().out
+    assert "lig_0001" in out and "0.42" in out and "ML ADMET" in out
+
+
+@pytest.mark.gui
+def test_qtbot_results_prolif_toggle_and_admet_panel(qtbot, tmp_path: Path) -> None:
+    from carbondock.gui.results_panel import ResultsTab
+
+    proj = _sample_project(tmp_path)
+    proj.ligands[0].admet_profile = summarize_admet_profile(
+        proj.ligands[0].standardized_smiles,
+        {"hERG": 0.85, "AMES": 0.09, "DILI": 0.21, "Solubility_AqSolDB": -3.4, "BBB_Martins": 0.22, "CYP3A4_Veith": 0.35},
+    )
+
+    tab = ResultsTab(config=CarbonDockConfig())
+    qtbot.addWidget(tab)
+    try:
+        tab.set_project(proj)
+        assert tab.interaction_source_combo.objectName() == "results_interaction_source_combo"
+        assert tab.prolif_pose_btn.objectName() == "results_btn_prolif_pose"
+        assert tab.sar_panel.admet_table.objectName() == "sar_admet_table"
+        assert not tab.sar_panel.admet_card.isHidden()
+        assert tab.sar_panel.admet_table.rowCount() == 1
+        assert "Review" in tab.sar_panel.dev_admet_pill.text()
+
+        plip_rep = PLIPReport(
+            ligand_id="lig_0001",
+            ligand_name="Erlotinib",
+            receptor_name="EGFR",
+            pose_id=1,
+            binding_sites=[
+                BindingSiteProfile(
+                    bsid="b1",
+                    ligand_name="Erlotinib",
+                    ligand_type="SMALLMOLECULE",
+                    chain="Z",
+                    position="1",
+                    interactions=[
+                        InteractionRecord(kind="hbond", res_type="MET", res_nr="793", res_chain="A", distance=2.9),
+                    ],
+                )
+            ],
+        )
+        prolif_rep = build_report_from_prolif_records(
+            [
+                {"residue": "MET793.A", "interaction": "HBAcceptor", "distance": 2.9},
+                {"residue": "VAL726.A", "interaction": "Hydrophobic", "distance": 3.8},
+            ],
+            ligand_id="lig_0001",
+            ligand_name="Erlotinib",
+            receptor_name="EGFR",
+            pose_id=1,
+        )
+        tab.register_plip_report(plip_rep)
+        recon = tab.register_prolif_report(prolif_rep)
+        assert recon is not None and recon["agreement_pct"] == pytest.approx(50.0)
+
+        idx_cons = tab.interaction_source_combo.findData("consensus")
+        tab.interaction_source_combo.setCurrentIndex(idx_cons)
+        qtbot.wait(10)
+        assert tab.plip_table.rowCount() == 2
+
+        idx_prolif = tab.interaction_source_combo.findData("prolif")
+        tab.interaction_source_combo.setCurrentIndex(idx_prolif)
+        qtbot.wait(10)
+        assert tab.plip_table.rowCount() == 2
+        assert proj.ligands[0].target_poses[0].prolif_reconciliation["agreement_pct"] == pytest.approx(50.0)
+    finally:
+        tab.close()
+        tab.deleteLater()
+
+
+@pytest.mark.unit
+def test_admet_cache_independent_entry(tmp_path: Path) -> None:
+    proj = _sample_project(tmp_path)
+    cache = ADMETCache(proj.db_path)
+    key = compute_admet_cache_key("CCO", "1.0")
+    assert cache.get(key) is None
+    cache.put(key, {"predictions": {"hERG": 0.1}, "basis": "ml_prediction"})
+    assert cache.get(key) == {"predictions": {"hERG": 0.1}, "basis": "ml_prediction"}
+    with tempfile.TemporaryDirectory():
+        pass

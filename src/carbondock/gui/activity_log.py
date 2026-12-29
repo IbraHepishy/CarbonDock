@@ -62,7 +62,7 @@ _PREFIX_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(plip|prolif)\b", re.IGNORECASE), "PLIP / ProLIF"),
     (re.compile(r"\b(pdb2pqr|pdbfixer|propka|openmm)\b", re.IGNORECASE), "PDB2PQR / PDBFixer"),
     (re.compile(r"\b(pykvfinder|fpocket|p2rank|pocket)\b", re.IGNORECASE), "Pockets"),
-    (re.compile(r"\b(rdkit|meeko|dimorphite|obabel|open babel|ligand)\b", re.IGNORECASE), "RDKit / Prep"),
+    (re.compile(r"\b(rdkit|meeko|dimorphite|obabel|open babel|ligand|admet)\b", re.IGNORECASE), "RDKit / Prep"),
 )
 
 # Dark viewport console colors (matches Stitch #0F1419 console regardless of Light/Dark app chrome)

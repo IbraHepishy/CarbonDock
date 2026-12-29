@@ -137,6 +137,51 @@ def export_html_report(
 
     citations = collect_used_citations(project, reports=plip_reports)
 
+    # Optional ADMET-AI ML prediction section (only emitted when predictions exist)
+    admet_rows_html: list[str] = []
+    for lig_obj in project.ligands:
+        prof = lig_obj.admet_profile if isinstance(lig_obj.admet_profile, dict) else {}
+        raw_preds = prof.get("predictions")
+        if not isinstance(raw_preds, dict) or not raw_preds:
+            continue
+        preds: dict[str, Any] = raw_preds
+        raw_app = prof.get("applicability")
+        app_info: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
+        dom = str(app_info.get("domain_status") or "-")
+        flags = [*list(prof.get("high_risk_flags") or []), *list(prof.get("caution_flags") or [])]
+        flag_txt = "; ".join(str(f) for f in flags) if flags else "None"
+        admet_rows_html.append(
+            "<tr>"
+            f"<td><code>{html.escape(lig_obj.id)}</code></td>"
+            f'<td class="name-col">{html.escape(lig_obj.name)}</td>'
+            f"<td>{html.escape(dom)}</td>"
+            f"<td>{_fmt(preds.get('hERG'), 2)}</td>"
+            f"<td>{_fmt(preds.get('AMES'), 2)}</td>"
+            f"<td>{_fmt(preds.get('DILI'), 2)}</td>"
+            f"<td>{_fmt(preds.get('Solubility_AqSolDB'), 2)}</td>"
+            f"<td>{_fmt(preds.get('BBB_Martins'), 2)}</td>"
+            f"<td>{_fmt(preds.get('CYP3A4_Veith'), 2)}</td>"
+            f'<td class="name-col">{html.escape(flag_txt)}</td>'
+            "</tr>"
+        )
+    admet_section_html = ""
+    if admet_rows_html:
+        admet_section_html = (
+            '<section class="card" style="margin-bottom:18px;">'
+            '<h2 class="section-title">ADMET-AI Predictions (ML)</h2>'
+            '<div class="muted" style="margin-bottom:8px;">'
+            "Computational ML ADMET prediction (ADMET-AI) &mdash; requires experimental confirmation."
+            "</div>"
+            '<div class="table-wrap"><table>'
+            "<thead><tr>"
+            "<th>Ligand</th><th>Name</th><th>Domain</th><th>hERG (ML)</th>"
+            "<th>AMES (ML)</th><th>DILI (ML)</th><th>Solubility logS (ML)</th>"
+            "<th>BBB (ML)</th><th>CYP3A4 (ML)</th><th>Flags</th>"
+            "</tr></thead>"
+            f"<tbody>{''.join(admet_rows_html)}</tbody>"
+            "</table></div></section>"
+        )
+
     # Build table rows
     header_cols = ["Rank", "2D", "Ligand", "Name"]
     if is_consensus:
@@ -297,6 +342,8 @@ def export_html_report(
       </table>
     </div>
   </section>
+
+  {admet_section_html}
 
   <section class="card">
     <h2 class="section-title">Citations</h2>

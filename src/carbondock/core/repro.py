@@ -97,10 +97,20 @@ def generate_methods_paragraph(project: Project, config: CarbonDockConfig | None
                 f"Automated protocol rules recorded {len(project.autopilot_log)} decision(s) "
                 f"(including: {'; '.join(titles)})."
             )
+    used = {str(t).strip().lower() for t in project.used_tools}
+    interaction_text = "Protein–ligand interactions were profiled with PLIP"
+    if "prolif" in used:
+        interaction_text += " and orthogonally cross-checked with ProLIF fingerprints"
+    interaction_text += "."
+    if "admet_ai" in used or "admet-ai" in used:
+        interaction_text += (
+            " ADMET endpoints were estimated locally via the isolated ADMET-AI plugin "
+            "(machine-learning predictions with RDKit applicability-domain checks; experimental confirmation required)."
+        )
     parts.append(
         "Docked poses were evaluated with CarbonDock's 5-layer Pose Audit (chemical identity, box/steric compatibility, "
         "optional PoseBusters plausibility, MMFF94s conformational strain estimate, and redocking/interaction evidence). "
-        "Protein–ligand interactions were profiled with PLIP. Note that docking scores, pose validity, and cross-engine "
+        f"{interaction_text} Note that docking scores, pose validity, and cross-engine "
         "agreement are computational metrics rather than experimental binding affinities."
     )
     return " ".join(parts)

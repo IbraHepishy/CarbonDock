@@ -116,12 +116,17 @@ def analyze_pose_prolif(
     receptor_pdb: Path | str,
     ligand_pose_path: Path | str,
     *,
+    ligand_sdf_path: Path | str | None = None,
     ligand_id: str = "",
     ligand_name: str = "",
     receptor_name: str = "",
     pose_id: int = 1,
 ) -> PLIPReport:
-    """Compute standardized protein-ligand interactions using optional ProLIF + MDAnalysis."""
+    """Compute standardized protein-ligand interactions using optional ProLIF + MDAnalysis.
+
+    Prefers ``ligand_sdf_path`` (authoritative prepared SDF with preserved bond orders)
+    when provided and present on disk.
+    """
     if not has_prolif():
         raise RuntimeError(
             "Optional ProLIF backend is not installed (requires prolif + MDAnalysis). "
@@ -132,9 +137,14 @@ def analyze_pose_prolif(
     from rdkit import Chem
 
     rec_path = Path(receptor_pdb)
-    lig_path = Path(ligand_pose_path)
     if not rec_path.is_file():
         raise FileNotFoundError(f"Receptor file not found: {rec_path}")
+
+    sdf_cand = Path(ligand_sdf_path) if ligand_sdf_path is not None else None
+    if sdf_cand is not None and sdf_cand.is_file():
+        lig_path = sdf_cand
+    else:
+        lig_path = Path(ligand_pose_path)
     if not lig_path.is_file():
         raise FileNotFoundError(f"Ligand pose file not found: {lig_path}")
 
@@ -148,6 +158,16 @@ def analyze_pose_prolif(
         rd_mol = Chem.MolFromMol2File(str(lig_path), removeHs=False)
     else:
         rd_mol = Chem.MolFromPDBFile(str(lig_path), removeHs=False)
+    if rd_mol is None and sdf_cand is not None and lig_path == sdf_cand:
+        fallback_path = Path(ligand_pose_path)
+        if fallback_path.is_file():
+            fext = fallback_path.suffix.lower()
+            if fext == ".mol2":
+                rd_mol = Chem.MolFromMol2File(str(fallback_path), removeHs=False)
+            elif fext in {".sdf", ".sd", ".mol"}:
+                rd_mol = Chem.MolFromMolFile(str(fallback_path), removeHs=False)
+            else:
+                rd_mol = Chem.MolFromPDBFile(str(fallback_path), removeHs=False)
     if rd_mol is None:
         raise ValueError(f"RDKit could not parse ligand pose for ProLIF: {lig_path}")
     lig_mol = plf.Molecule.from_rdkit(rd_mol)
@@ -199,3 +219,73 @@ def reconcile_interactions(plip_report: PLIPReport, prolif_report: PLIPReport) -
             "(especially for hydrophobic vs VdW contacts) are expected."
         ),
     }
+
+
+def build_consensus_interaction_report(
+    plip_report: PLIPReport,
+    prolif_report: PLIPReport,
+) -> tuple[PLIPReport, dict[str, Any]]:
+    """Build a reconciled PLIP+ProLIF consensus report tagging agreed and unique contacts."""
+    recon = reconcile_interactions(plip_report, prolif_report)
+    agreed_keys = set(recon["agreed"])
+    plip_only_keys = set(recon["plip_only"])
+    prolif_only_keys = set(recon["prolif_only"])
+
+    def _key_str(inter: InteractionRecord) -> str:
+        return f"{inter.res_chain.strip().upper()}:{str(inter.res_nr).strip()}:{inter.kind.strip().lower()}"
+
+    combined: list[InteractionRecord] = []
+    for inter in plip_report.all_interactions():
+        ks = _key_str(inter)
+        if ks in agreed_keys:
+            tag, flag = "[Agreed]", "agreed"
+        elif ks in plip_only_keys:
+            tag, flag = "[PLIP only]", "plip_only"
+        else:
+            tag, flag = "[PLIP]", "plip_only"
+        combined.append(
+            InteractionRecord(
+                kind=inter.kind,
+                res_type=inter.res_type,
+                res_nr=inter.res_nr,
+                res_chain=inter.res_chain,
+                distance=inter.distance,
+                angle=inter.angle,
+                detail=f"{tag} {inter.detail}".strip(),
+                extra={**dict(inter.extra), "agreement": flag},
+            )
+        )
+
+    for inter in prolif_report.all_interactions():
+        if _key_str(inter) not in prolif_only_keys:
+            continue
+        combined.append(
+            InteractionRecord(
+                kind=inter.kind,
+                res_type=inter.res_type,
+                res_nr=inter.res_nr,
+                res_chain=inter.res_chain,
+                distance=inter.distance,
+                angle=inter.angle,
+                detail=f"[ProLIF only] {inter.detail}".strip(),
+                extra={**dict(inter.extra), "agreement": "prolif_only"},
+            )
+        )
+
+    site = BindingSiteProfile(
+        bsid="consensus_1",
+        ligand_name=plip_report.ligand_name or prolif_report.ligand_name or "LIG",
+        ligand_type="SMALLMOLECULE",
+        chain="Z",
+        position="1",
+        interactions=combined,
+    )
+    consensus_report = PLIPReport(
+        ligand_id=plip_report.ligand_id or prolif_report.ligand_id,
+        ligand_name=plip_report.ligand_name or prolif_report.ligand_name,
+        receptor_name=plip_report.receptor_name or prolif_report.receptor_name,
+        pose_id=plip_report.pose_id or prolif_report.pose_id,
+        version="consensus",
+        binding_sites=[site],
+    )
+    return consensus_report, recon

@@ -447,6 +447,40 @@ def _cmd_reproduce(bundle_zip: Path, *, verify_only: bool = True) -> int:
     return 0 if result["ok"] else 1
 
 
+def _cmd_admet(project_path: Path, *, use_cache: bool = True) -> int:
+    from carbondock.analysis.admet_service import has_admet_ai, predict_admet_for_project
+
+    cfg = CarbonDockConfig.load()
+    if not has_admet_ai(cfg):
+        print(
+            "ADMET-AI plugin is not installed. Run: carbondock-cli install-tool admet-ai",
+            file=sys.stderr,
+        )
+        return 1
+    proj = load_project(project_path)
+    results = predict_admet_for_project(proj, config=cfg, use_cache=use_cache, save=True)
+    if not results:
+        print("No SMILES-bearing ligands produced ADMET-AI predictions.")
+        return 0
+    print(f"{'Ligand':<18} {'Domain':<14} {'hERG':>6} {'AMES':>6} {'DILI':>6} {'Sol':>7}  Flags")
+    for lig in proj.ligands:
+        prof = results.get(lig.id)
+        if not prof:
+            continue
+        preds = prof.get("predictions") or {}
+        dom = str((prof.get("applicability") or {}).get("domain_status") or "-")
+        def _fv(k: str, _p: dict[str, object] = preds) -> str:
+            v = _p.get(k)
+            return f"{float(v):.2f}" if isinstance(v, (int, float)) else "-"
+        flags = "; ".join(list(prof.get("high_risk_flags") or []) + list(prof.get("caution_flags") or [])) or "-"
+        print(
+            f"{lig.id:<18} {dom:<14} {_fv('hERG'):>6} {_fv('AMES'):>6} {_fv('DILI'):>6} "
+            f"{_fv('Solubility_AqSolDB'):>7}  {flags}"
+        )
+    print("\nNote: Computational ML ADMET predictions (ADMET-AI) — requires experimental confirmation.")
+    return 0
+
+
 def _cmd_install_tool(name: str, *, dry_run: bool = False) -> int:
     plan = build_install_plan(name)
     print(f"Component  : {plan.display_name}")
@@ -556,6 +590,10 @@ def build_parser() -> argparse.ArgumentParser:
     repro_p.add_argument("bundle_zip", type=Path, help="Path to .carbondock.zip")
     repro_p.add_argument("--verify-only", action="store_true", help="Only verify integrity and environment drift")
 
+    admet_p = sub.add_parser("admet", help="Run isolated offline ADMET-AI ML predictions on a project")
+    admet_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
+    admet_p.add_argument("--no-cache", action="store_true", help="Bypass cached ADMET-AI predictions in .cdock")
+
     inst_p = sub.add_parser("install-tool", help="Install an optional engine, Python package, or plugin")
     inst_p.add_argument("name", help=f"Component name ({', '.join(INSTALLABLE_KEYS)})")
     inst_p.add_argument("--dry-run", action="store_true", help="Show install plan without downloading or installing")
@@ -617,6 +655,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_bundle(args.project_path, out_zip=args.out)
     if args.command == "reproduce":
         return _cmd_reproduce(args.bundle_zip, verify_only=True)
+    if args.command == "admet":
+        return _cmd_admet(args.project_path, use_cache=not args.no_cache)
     if args.command == "install-tool":
         return _cmd_install_tool(args.name, dry_run=args.dry_run)
     parser.print_help()

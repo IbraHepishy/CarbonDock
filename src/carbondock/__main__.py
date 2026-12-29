@@ -87,7 +87,7 @@ def main() -> int:
     from carbondock.core.config import CarbonDockConfig
     from carbondock.gui.main_window import MainWindow
     from carbondock.gui.theme import apply_theme, load_app_icon, register_bundled_fonts
-    from carbondock.gui.viewer_3d import get_webengine_error, has_webengine
+    from carbondock.gui.viewers.viewer_3d import get_webengine_error, has_webengine
 
     for pdir in qt_plugin_dirs:
         QCoreApplication.addLibraryPath(str(pdir))

@@ -295,7 +295,8 @@ class TestPipelineAndCli(unittest.TestCase):
                 self.assertIn((idx, "done"), stages)
 
     def test_main_window_dialog_reexports_intact(self) -> None:
-        from carbondock.gui import about_dialog, environment_dialog, main_window
+        from carbondock.gui import main_window
+        from carbondock.gui.dialogs import about_dialog, environment_dialog
 
         self.assertIs(main_window._AboutDialog, about_dialog._AboutDialog)
         self.assertIs(main_window._EnvironmentTab, environment_dialog._EnvironmentTab)
@@ -584,7 +585,7 @@ class TestPipelineAndCli(unittest.TestCase):
         import threading
         from carbondock.core import pipeline as pipeline_mod
         from carbondock.core.models import DockingProgram
-        from carbondock.gui import execution_controller as exec_ctrl_mod
+        from carbondock.gui.controllers import execution_controller as exec_ctrl_mod
         from carbondock.gui import main_window as mw_mod
 
         # Regression guard: neither MainWindow, ExecutionController, nor pipeline may reference removed batch.max_workers.

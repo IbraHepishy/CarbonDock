@@ -271,6 +271,110 @@ def import_experimental_assays(project: Project, table_path: Path | str) -> dict
     }
 
 
+def set_ligand_experimental_assay(
+    lig: LigandItem,
+    *,
+    assay_type: str,
+    value: float | str | None,
+    unit: str = "",
+    relation: str = "=",
+    source: str = "Manual Entry",
+    assay_id: str = "",
+) -> dict[str, Any] | None:
+    """Create, update, or clear a strictly typed experimental bioactivity record on a ligand."""
+    if value is None or str(value).strip() == "":
+        lig.experimental_assay = {}
+        return None
+
+    rel, num = _parse_activity_token(value, relation)
+    if num is None:
+        raise ValueError(f"Invalid experimental value: {value!r}")
+
+    eff_type = str(assay_type or "IC50").strip() or "IC50"
+    eff_unit = str(unit or ("pActivity" if eff_type.lower().startswith("p") else "nM")).strip()
+    p_act = convert_activity_to_pactivity(num, eff_unit, eff_type)
+    if p_act is None:
+        raise ValueError(
+            f"Could not convert {value!r} {eff_unit!r} ({eff_type}) to pActivity. "
+            "Use positive molar units (pM, nM, uM, mM, M) or a p-scale value."
+        )
+
+    eff = compute_experimental_efficiency(p_act, lig.descriptors)
+    record: dict[str, Any] = {
+        "assay_type": eff_type,
+        "value": num,
+        "unit": eff_unit,
+        "relation": rel,
+        "p_activity": p_act,
+        "censored": rel in {"<", "<=", ">", ">="},
+        "assay_id": str(assay_id or "").strip(),
+        "source": str(source or "Manual Entry").strip(),
+        "basis": "experimental",
+        **eff,
+    }
+    lig.experimental_assay = record
+    return record
+
+
+def export_experimental_assays_csv(project: Project, output_path: Path | str) -> Path:
+    """Export all recorded experimental bioactivity rows and derived eLE/eLLE/eBEI/eSEI to CSV."""
+    fieldnames = [
+        "ligand_id",
+        "ligand_name",
+        "inchikey",
+        "smiles",
+        "assay_type",
+        "relation",
+        "value",
+        "unit",
+        "p_activity",
+        "censored",
+        "e_le",
+        "e_lle",
+        "e_bei",
+        "e_sei",
+        "assay_id",
+        "source",
+        "basis",
+    ]
+    rows: list[dict[str, Any]] = []
+    for lig in project.ligands:
+        assay = lig.experimental_assay if isinstance(lig.experimental_assay, dict) else {}
+        if assay.get("p_activity") is None:
+            continue
+        rows.append(
+            {
+                "ligand_id": lig.id,
+                "ligand_name": lig.name,
+                "inchikey": str(lig.inchikey or ""),
+                "smiles": _ligand_smiles(lig),
+                "assay_type": str(assay.get("assay_type") or ""),
+                "relation": str(assay.get("relation") or "="),
+                "value": assay.get("value"),
+                "unit": str(assay.get("unit") or ""),
+                "p_activity": assay.get("p_activity"),
+                "censored": "Yes" if assay.get("censored") else "No",
+                "e_le": assay.get("e_le"),
+                "e_lle": assay.get("e_lle"),
+                "e_bei": assay.get("e_bei"),
+                "e_sei": assay.get("e_sei"),
+                "assay_id": str(assay.get("assay_id") or ""),
+                "source": str(assay.get("source") or ""),
+                "basis": "experimental",
+            }
+        )
+    if not rows:
+        raise ValueError("No experimental bioactivity records available to export.")
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    return out
+
+
 def _ligand_smiles(lig: LigandItem) -> str:
     return str(lig.standardized_smiles or lig.smiles or lig.original_smiles or "").strip()
 
@@ -437,13 +541,13 @@ def compute_activity_cliffs(
     ligands: list[LigandItem],
     *,
     min_tanimoto: float = 0.55,
+    cliff_tanimoto: float = 0.65,
+    cliff_delta: float | None = None,
     exact_only: bool = True,
 ) -> dict[str, Any]:
     """Identify Activity Cliffs & MMP candidates using experimental pActivity (or docking fallback)."""
     from rdkit import Chem, DataStructs
-    from rdkit.Chem import AllChem as _AllChem
-
-    allchem: Any = _AllChem
+    from carbondock.chemistry.filters import morgan_fingerprint
 
     exp_count = 0
     for lig in ligands:
@@ -454,7 +558,7 @@ def compute_activity_cliffs(
     use_exp = exp_count >= 2
     basis = "experimental" if use_exp else "computational"
     metric_label = "ΔpActivity" if use_exp else "|ΔAffinity| (kcal/mol)"
-    cliff_delta = 1.0 if use_exp else 1.5
+    eff_cliff_delta = float(cliff_delta) if cliff_delta is not None else (1.0 if use_exp else 1.5)
 
     entries: list[tuple[LigandItem, Any, float, int]] = []
     for lig in ligands:
@@ -473,7 +577,7 @@ def compute_activity_cliffs(
             if best is None:
                 continue
             metric = float(best.affinity_kcal)
-        fp = allchem.GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)
+        fp = morgan_fingerprint(mol)
         ha = int(lig.descriptors.heavy_atoms or mol.GetNumHeavyAtoms())
         entries.append((lig, fp, metric, ha))
 
@@ -487,7 +591,7 @@ def compute_activity_cliffs(
                 continue
             delta = abs(val_a - val_b)
             sali = delta / max(0.01, 1.0 - tc)
-            is_cliff = tc >= 0.65 and delta >= cliff_delta
+            is_cliff = tc >= cliff_tanimoto and delta >= eff_cliff_delta
             is_mmp = tc >= 0.70 and abs(ha_a - ha_b) <= 6
             pairs.append(
                 {
@@ -509,7 +613,8 @@ def compute_activity_cliffs(
     return {
         "metric_basis": basis,
         "metric_label": metric_label,
-        "cliff_threshold": cliff_delta,
+        "cliff_threshold": eff_cliff_delta,
+        "cliff_tanimoto": cliff_tanimoto,
         "pairs": pairs,
     }
 
@@ -518,17 +623,31 @@ def _dominates(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
     return all(x >= y for x, y in zip(a, b)) and any(x > y for x, y in zip(a, b))
 
 
-def compute_pareto_mpo(ligands: list[LigandItem]) -> list[dict[str, Any]]:
+def compute_pareto_mpo(
+    ligands: list[LigandItem],
+    *,
+    include_qed: bool = True,
+    include_geometry: bool = True,
+    include_herg: bool = True,
+    force_basis: str = "auto",
+) -> list[dict[str, Any]]:
     """Compute non-dominated Pareto-front MPO ranking across potency, QED, geometry, and optional ADMET."""
-    exp_exact = sum(
-        1
-        for lig in ligands
-        if isinstance(lig.experimental_assay, dict)
-        and lig.experimental_assay.get("p_activity") is not None
-        and not lig.experimental_assay.get("censored")
-    )
-    potency_basis = "experimental" if exp_exact >= 2 else "computational"
-    has_herg = any(
+    fb = str(force_basis or "auto").strip().lower()
+    if fb == "experimental":
+        potency_basis = "experimental"
+    elif fb == "computational":
+        potency_basis = "computational"
+    else:
+        exp_exact = sum(
+            1
+            for lig in ligands
+            if isinstance(lig.experimental_assay, dict)
+            and lig.experimental_assay.get("p_activity") is not None
+            and not lig.experimental_assay.get("censored")
+        )
+        potency_basis = "experimental" if exp_exact >= 2 else "computational"
+
+    has_herg = include_herg and any(
         isinstance(lig.admet_profile, dict)
         and isinstance(lig.admet_profile.get("predictions"), dict)
         and "hERG" in lig.admet_profile["predictions"]
@@ -559,7 +678,11 @@ def compute_pareto_mpo(ligands: list[LigandItem]) -> list[dict[str, Any]]:
             lip = int(lig.descriptors.lipinski_violations or 0)
             geom_obj = -float(lip)
 
-        vec: list[float] = [pot_obj, qed, geom_obj]
+        vec: list[float] = [pot_obj]
+        if include_qed:
+            vec.append(qed)
+        if include_geometry:
+            vec.append(geom_obj)
         herg_val: float | None = None
         if has_herg:
             prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}

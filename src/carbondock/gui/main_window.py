@@ -36,25 +36,25 @@ from carbondock.core.models import (
 )
 from carbondock.core.paths import ToolRegistry, has_python_vina
 from carbondock.core.runner import TaskRunner
-from carbondock.gui.about_dialog import _AboutDialog
-from carbondock.gui.activity_log import ActivityLogBar
-from carbondock.gui.basic_autopilot import BasicAutopilotWidget
-from carbondock.gui.busy_indicator import LoadingOverlayWidget, set_animations_enabled
-from carbondock.gui.environment_dialog import (
+from carbondock.gui.dialogs.about_dialog import _AboutDialog
+from carbondock.gui.shell.activity_log import ActivityLogBar
+from carbondock.gui.shell.basic_autopilot import BasicAutopilotWidget
+from carbondock.gui.shell.busy_indicator import LoadingOverlayWidget, set_animations_enabled
+from carbondock.gui.dialogs.environment_dialog import (
     _OPTIONAL_TOOLS,
     _EnvironmentTab,
     _InstallProgressDialog,
 )
-from carbondock.gui.execution_controller import ExecutionController
-from carbondock.gui.icons import svg_icon
-from carbondock.gui.inspector_controller import InspectorController
-from carbondock.gui.project_controller import ProjectController
-from carbondock.gui.results_panel import ResultsTab
-from carbondock.gui.right_inspector import RightMolecularInspector
-from carbondock.gui.selection_store import SelectionStore
-from carbondock.gui.settings_panel import SettingsTab
-from carbondock.gui.start_lobby import StartLobbyWidget
-from carbondock.gui.stepper_rail import STEP_DEFINITIONS, StepperRail
+from carbondock.gui.controllers.execution_controller import ExecutionController
+from carbondock.gui.theme.icons import svg_icon
+from carbondock.gui.controllers.inspector_controller import InspectorController
+from carbondock.gui.controllers.project_controller import ProjectController
+from carbondock.gui.results.results_panel import ResultsTab
+from carbondock.gui.viewers.right_inspector import RightMolecularInspector
+from carbondock.gui.controllers.selection_store import SelectionStore
+from carbondock.gui.dialogs.settings_panel import SettingsTab
+from carbondock.gui.shell.start_lobby import StartLobbyWidget
+from carbondock.gui.shell.stepper_rail import STEP_DEFINITIONS, StepperRail
 from carbondock.gui.steps import (
     EnginesStepWidget,
     LigandsStepWidget,
@@ -65,9 +65,9 @@ from carbondock.gui.steps import (
     RunDockingStepWidget,
 )
 from carbondock.gui.theme import apply_theme, get_palette, load_app_icon, normalize_theme
-from carbondock.gui.top_header import TopHeaderBar
-from carbondock.gui.visualization_controller import VisualizationController
-from carbondock.gui.workers import FunctionWorker
+from carbondock.gui.shell.top_header import TopHeaderBar
+from carbondock.gui.controllers.visualization_controller import VisualizationController
+from carbondock.gui.controllers.workers import FunctionWorker
 
 __all__ = [
     "MainWindow",
@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         self._latest_update: object | None = None
         self._in_lobby = True
         self._advanced_steps_dirty = True
+        self._last_adv_setup_step: int | None = None
         self._dirty_steps: set[int] = set()
         self._inspector_user_override: bool | None = None
         _dock_pref = str(getattr(self.config.ui, "inspector_dock", "right") or "right").lower()
@@ -508,7 +509,7 @@ class MainWindow(QMainWindow):
             self._basic_2d_visible = bool(visible)
 
     def _show_startup_environment_dialog(self) -> None:
-        from carbondock.gui.startup_check_dialog import StartupEnvironmentDialog
+        from carbondock.gui.dialogs.startup_check_dialog import StartupEnvironmentDialog
 
         dlg = StartupEnvironmentDialog(
             self.config,
@@ -569,7 +570,7 @@ class MainWindow(QMainWindow):
         if self._latest_update is None:
             self.check_for_updates(interactive=True)
             return
-        from carbondock.gui.startup_check_dialog import show_update_available_dialog
+        from carbondock.gui.dialogs.startup_check_dialog import show_update_available_dialog
 
         show_update_available_dialog(self, self._latest_update, current_version=__version__)
 
@@ -602,29 +603,7 @@ class MainWindow(QMainWindow):
         self.set_ui_mode(mode, persist=True)
 
     def set_ui_mode(self, mode: str, *, persist: bool = True) -> None:
-        normalized = "advanced" if str(mode).lower() == "advanced" else "basic"
-        self._ui_mode = normalized
-        if persist:
-            self.config.ui.ui_mode = normalized
-            self.config.save()
-        self._in_lobby = False
-        self.start_lobby.set_selected_mode(normalized)
-        self.top_header.set_ui_mode(normalized, in_lobby=False)
-        self._mount_results_tab(normalized)
-        if normalized == "basic":
-            self.workspace_stack.setCurrentWidget(self.basic_autopilot)
-            self.basic_autopilot.set_project(self.project)
-            if self._cocrystal_names:
-                self.basic_autopilot.set_cocrystal_names(self._cocrystal_names)
-            self.results_tab.set_project(self.project)
-        else:
-            self.workspace_stack.setCurrentWidget(self.advanced_workspace)
-            if self._advanced_steps_dirty:
-                self._dirty_steps = set(range(8))
-                self._hydrate_step_if_dirty(self.step_stack.currentIndex())
-                self._advanced_steps_dirty = False
-        self._update_header_badges()
-        self._update_step_statuses()
+        self.inspector_ctrl.set_ui_mode(mode, persist=persist)
 
     def _hydrate_step_if_dirty(self, step_index: int) -> None:
         if step_index not in self._dirty_steps:
@@ -659,6 +638,8 @@ class MainWindow(QMainWindow):
             self.workspace_stack.setCurrentWidget(self.advanced_workspace)
         self._hydrate_step_if_dirty(clamped)
         self.step_stack.setCurrentIndex(clamped)
+        if 0 <= clamped <= 5:
+            self._last_adv_setup_step = clamped
         self.stepper_rail.set_current_step(clamped)
         self.selection.set_step(clamped)
         title = STEP_DEFINITIONS[clamped][0]

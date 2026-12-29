@@ -47,9 +47,9 @@ class TestGuiWorkbench(unittest.TestCase):
     def test_main_window_offscreen_smoke(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
-        from carbondock.gui.icons import svg_icon
+        from carbondock.gui.theme.icons import svg_icon
         from carbondock.gui.main_window import MainWindow, _AboutDialog
-        from carbondock.gui.selection_store import SelectionStore
+        from carbondock.gui.controllers.selection_store import SelectionStore
         from carbondock.gui.theme import build_stylesheet, load_app_icon
 
         app = QApplication.instance() or QApplication([])
@@ -208,7 +208,7 @@ class TestGuiWorkbench(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         from carbondock.analysis.ifp_heatmap import export_ifp_heatmap_svg
         from carbondock.core.models import LigandItem, LigandStatus, PoseResult, Project, Receptor
-        from carbondock.gui.results_panel import ResultsTab
+        from carbondock.gui.results.results_panel import ResultsTab
 
         _app = QApplication.instance() or QApplication([])
         sample_xml = (
@@ -425,8 +425,8 @@ class TestGuiWorkbench(unittest.TestCase):
     def test_results_pose_order_rmsd_display_and_settings_roundtrip(self) -> None:
         from PySide6.QtWidgets import QApplication
         from carbondock.core.models import LigandItem, LigandStatus, PoseResult, Project, Receptor
-        from carbondock.gui.results_panel import ResultsTab
-        from carbondock.gui.settings_panel import SettingsTab
+        from carbondock.gui.results.results_panel import ResultsTab
+        from carbondock.gui.dialogs.settings_panel import SettingsTab
 
         _app = QApplication.instance() or QApplication([])
 
@@ -502,7 +502,7 @@ class TestGuiWorkbench(unittest.TestCase):
         import threading
         from PySide6.QtWidgets import QApplication
         from carbondock.gui.main_window import _EnvironmentTab, _InstallProgressDialog
-        from carbondock.gui.settings_panel import SettingsTab
+        from carbondock.gui.dialogs.settings_panel import SettingsTab
         from carbondock.gui.steps.step2_engines import EnginesStepWidget
 
         _app = QApplication.instance() or QApplication([])
@@ -566,7 +566,7 @@ class TestGuiWorkbench(unittest.TestCase):
     def test_results_evidence_and_repro_gui_controls(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
-        from carbondock.gui.results_panel import ResultsTab
+        from carbondock.gui.results.results_panel import ResultsTab
         from carbondock.gui.steps.step3_receptor import ReceptorStepWidget
         from carbondock.gui.steps.step7_run import RunDockingStepWidget
 
@@ -623,7 +623,7 @@ class TestGuiWorkbench(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         from carbondock.core.paths import ToolRegistry
         from carbondock.gui.main_window import _EnvironmentTab
-        from carbondock.gui.results_panel import _ExportOptionsDialog
+        from carbondock.gui.results.results_panel import _ExportOptionsDialog
         from carbondock.gui.steps.step3_receptor import ReceptorStepWidget
 
         _app = QApplication.instance() or QApplication([])

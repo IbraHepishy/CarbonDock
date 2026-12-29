@@ -447,8 +447,19 @@ def _cmd_reproduce(bundle_zip: Path, *, verify_only: bool = True) -> int:
     return 0 if result["ok"] else 1
 
 
-def _cmd_admet(project_path: Path, *, backend: str = "auto", use_cache: bool = True) -> int:
-    from carbondock.analysis.admet_service import has_admet_ai, predict_admet_for_project
+def _cmd_admet(
+    project_path: Path,
+    *,
+    backend: str = "auto",
+    use_cache: bool = True,
+    out_path: Path | None = None,
+) -> int:
+    from carbondock.analysis.admet_service import (
+        export_admet_csv,
+        export_admet_xlsx,
+        has_admet_ai,
+        predict_admet_for_project,
+    )
 
     cfg = CarbonDockConfig.load()
     eff_backend = str(backend or "auto").strip().lower()
@@ -493,6 +504,12 @@ def _cmd_admet(project_path: Path, *, backend: str = "auto", use_cache: bool = T
             "\nNote: Empirical RDKit ADMET estimates (ESOL, BOILED-Egg, Pfizer 3/75, PAINS/Brenk) — "
             "install ADMET-AI via 'carbondock-cli install-tool admet-ai' for ML predictions."
         )
+    if out_path is not None and results:
+        if out_path.suffix.lower() == ".xlsx":
+            written = export_admet_xlsx(proj, out_path)
+        else:
+            written = export_admet_csv(proj, out_path)
+        print(f"Exported ADMET table: {written}")
     return 0
 
 
@@ -665,6 +682,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="ADMET backend: auto (ML if installed, else RDKit empirical), admet-ai, or rdkit",
     )
     admet_p.add_argument("--no-cache", action="store_true", help="Bypass cached ADMET predictions in .cdock")
+    admet_p.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output path (.csv or .xlsx) to export ADMET predictions",
+    )
 
     imp_p = sub.add_parser("import-assays", help="Import experimental IC50/Ki/Kd/pActivity CSV/TSV into a project")
     imp_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
@@ -737,7 +760,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "reproduce":
         return _cmd_reproduce(args.bundle_zip, verify_only=True)
     if args.command == "admet":
-        return _cmd_admet(args.project_path, backend=args.backend, use_cache=not args.no_cache)
+        return _cmd_admet(
+            args.project_path,
+            backend=args.backend,
+            use_cache=not args.no_cache,
+            out_path=args.out,
+        )
     if args.command == "import-assays":
         return _cmd_import_assays(args.project_path, args.table_path)
     if args.command == "sar":

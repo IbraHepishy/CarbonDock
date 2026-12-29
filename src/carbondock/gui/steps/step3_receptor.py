@@ -41,10 +41,10 @@ from carbondock.chemistry.receptor_prep import (
 from carbondock.chemistry.structure import HetResidueInfo, StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingBox, DockingMode, Project, Receptor
-from carbondock.gui.icons import svg_icon
-from carbondock.gui.step_settings import CollapsibleSettingsPanel
+from carbondock.gui.theme.icons import svg_icon
+from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
-from carbondock.gui.workers import FunctionWorker
+from carbondock.gui.controllers.workers import FunctionWorker
 
 
 class ReceptorStepWidget(QWidget):

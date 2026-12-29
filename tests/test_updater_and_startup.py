@@ -72,7 +72,7 @@ def test_updater_semver_and_mocked_github_release() -> None:
 
 @pytest.mark.unit
 def test_resolve_pill_collisions_produces_zero_overlaps() -> None:
-    from carbondock.gui.diagram_2d_utils import resolve_pill_collisions
+    from carbondock.gui.viewers.diagram_2d_utils import resolve_pill_collisions
 
     # Place 12 pills deliberately stacked on top of each other near the origin
     centers = [(10.0, 10.0)] * 12
@@ -90,7 +90,7 @@ def test_resolve_pill_collisions_produces_zero_overlaps() -> None:
 
 @pytest.mark.gui
 def test_qtbot_autopilot_pocket_step3_and_modes(qtbot, tmp_path: Path) -> None:
-    from carbondock.gui.basic_autopilot import BasicAutopilotWidget
+    from carbondock.gui.shell.basic_autopilot import BasicAutopilotWidget
 
     cfg = CarbonDockConfig()
     widget = BasicAutopilotWidget(cfg, ToolRegistry())
@@ -150,7 +150,7 @@ def test_qtbot_pocket_2d_drag_and_reset(qtbot, tmp_path: Path) -> None:
     from PySide6.QtGui import QMouseEvent
 
     from carbondock.chemistry.structure import StructureInfo
-    from carbondock.gui.pocket_diagram_2d import PocketDiagram2DWidget
+    from carbondock.gui.viewers.pocket_diagram_2d import PocketDiagram2DWidget
 
     pdb = tmp_path / "pk.pdb"
     lines = []
@@ -192,7 +192,7 @@ def test_qtbot_pocket_2d_drag_and_reset(qtbot, tmp_path: Path) -> None:
 
 @pytest.mark.gui
 def test_qtbot_startup_environment_dialog(qtbot, tmp_path: Path) -> None:
-    from carbondock.gui.startup_check_dialog import StartupEnvironmentDialog, inspect_startup_components
+    from carbondock.gui.dialogs.startup_check_dialog import StartupEnvironmentDialog, inspect_startup_components
 
     cfg = CarbonDockConfig()
     tools = ToolRegistry()

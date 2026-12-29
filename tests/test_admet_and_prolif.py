@@ -404,7 +404,7 @@ def test_rdkit_empirical_admet_fallback_and_exports(tmp_path: Path) -> None:
 
 @pytest.mark.gui
 def test_qtbot_sar_ifp_matrix_loads_all_ligands_from_disk(qtbot, tmp_path: Path) -> None:
-    from carbondock.gui.results_panel import ResultsTab
+    from carbondock.gui.results.results_panel import ResultsTab
 
     rec = tmp_path / "rec.pdb"
     rec.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\nEND\n", encoding="utf-8")
@@ -483,7 +483,7 @@ def test_qtbot_sar_ifp_matrix_loads_all_ligands_from_disk(qtbot, tmp_path: Path)
 
 @pytest.mark.gui
 def test_qtbot_results_prolif_toggle_and_admet_panel(qtbot, tmp_path: Path) -> None:
-    from carbondock.gui.results_panel import ResultsTab
+    from carbondock.gui.results.results_panel import ResultsTab
 
     proj = _sample_project(tmp_path)
     proj.ligands[0].admet_profile = summarize_admet_profile(
@@ -559,3 +559,139 @@ def test_admet_cache_independent_entry(tmp_path: Path) -> None:
     assert cache.get(key) == {"predictions": {"hERG": 0.1}, "basis": "ml_prediction"}
     with tempfile.TemporaryDirectory():
         pass
+
+
+@pytest.mark.unit
+def test_admet_flag_recomputation_and_csv_xlsx_exports(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import csv
+    import zipfile
+    from carbondock.analysis.admet_service import (
+        export_admet_csv,
+        export_admet_xlsx,
+        predict_admet_rdkit,
+        project_has_admet,
+        recompute_admet_flags,
+    )
+
+    proj = _sample_project(tmp_path)
+    assert not project_has_admet(proj)
+    lig = proj.ligands[0]
+    prof = predict_admet_rdkit(lig.standardized_smiles)
+    orig_herg = prof["predictions"]["hERG"]
+    prof["caution_flags"] = [*prof.get("caution_flags", []), "Pfizer 3/75 rule (custom check)"]
+    prof["user_notes"] = "Check hERG patch-clamp"
+
+    # Tighten threshold below current hERG to ensure flag flips while raw score stays identical
+    recompute_admet_flags(prof, high_risk_cutoff=0.20, low_sol_cutoff=-2.0)
+    assert prof["predictions"]["hERG"] == pytest.approx(orig_herg)
+    assert prof["status"] == "review"
+    assert any("Pfizer 3/75 rule (custom check)" in f for f in prof["caution_flags"])
+    assert prof["custom_thresholds"]["high_risk"] == pytest.approx(0.20)
+
+    lig.admet_profile = prof
+    save_project(proj)
+    assert project_has_admet(proj)
+
+    csv_out = export_admet_csv(proj, tmp_path / "admet_export.csv")
+    with open(csv_out, encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 1
+    assert rows[0]["basis"] == "rdkit_empirical"
+    assert rows[0]["user_notes"] == "Check hERG patch-clamp"
+    assert "hERG" in rows[0] and "ClinTox" in rows[0] and "PPBR_AZ" in rows[0]
+    assert "disclaimer" in rows[0] and rows[0]["disclaimer"]
+
+    xlsx_out = export_admet_xlsx(proj, tmp_path / "admet_export.xlsx")
+    with zipfile.ZipFile(xlsx_out) as zf:
+        wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+    assert "ADMET Predictions" in wb_xml
+    assert "Check hERG patch-clamp" in shared
+
+    cli_csv = tmp_path / "cli_admet.csv"
+    with patch("carbondock.core.logging_setup.configure_terminal_logging"), \
+         patch("carbondock.analysis.admet_service.has_admet_ai", return_value=False), \
+         patch("carbondock.analysis.admet_service.resolve_admet_python", return_value=None):
+        rc = cli_main(["admet", str(proj.manifest_path), "--backend", "rdkit", "--out", str(cli_csv)])
+    assert rc == 0
+    assert cli_csv.is_file()
+    assert "Exported ADMET table:" in capsys.readouterr().out
+
+
+@pytest.mark.gui
+def test_qtbot_admet_sar_resizing_editing_and_export(qtbot, tmp_path: Path) -> None:
+    import csv
+    from PySide6.QtWidgets import QSplitter
+    from carbondock.gui.results.results_panel import ResultsTab
+
+    proj = _sample_project(tmp_path)
+    proj.ligands[0].admet_profile = summarize_admet_profile(
+        proj.ligands[0].standardized_smiles,
+        {"hERG": 0.45, "AMES": 0.12, "DILI": 0.18, "Solubility_AqSolDB": -3.1, "BBB_Martins": 0.25, "CYP3A4_Veith": 0.30},
+    )
+    save_project(proj)
+
+    tab = ResultsTab(config=CarbonDockConfig())
+    qtbot.addWidget(tab)
+    try:
+        tab.set_project(proj)
+        sar = tab.sar_panel
+
+        # Resizable non-collapsible splitters with draggable handles
+        for sp_name in (
+            "main_splitter",
+            "charts_v_splitter",
+            "charts_top_splitter",
+            "charts_bottom_splitter",
+            "lower_splitter",
+            "ifp_admet_splitter",
+        ):
+            sp = getattr(sar, sp_name)
+            assert isinstance(sp, QSplitter)
+            assert sp.childrenCollapsible() is False
+            assert sp.handleWidth() >= 6
+
+        # No fixed small maximumHeight ceiling on any SAR / ADMET table
+        for tbl_name in (
+            "ifp_table",
+            "admet_table",
+            "pareto_table",
+            "cliffs_table",
+            "rgroup_table",
+            "assays_table",
+        ):
+            tbl = getattr(sar, tbl_name)
+            assert tbl.maximumHeight() > 1000
+
+        # Exports panel enables & checks ADMET CSV when predictions exist
+        assert tab.exports_panel._rows["admet_csv"].checkbox.isEnabled()
+        assert tab.exports_panel._rows["admet_csv"].checkbox.isChecked()
+
+        # Inline editing Review Notes (col 9) persists & exports
+        notes_item = sar.admet_table.item(0, 9)
+        assert notes_item is not None
+        notes_item.setText("Follow up with manual patch-clamp")
+        qtbot.wait(10)
+        assert proj.ligands[0].admet_profile["user_notes"] == "Follow up with manual patch-clamp"
+
+        # Lowering Tox threshold flags previously consistent ligand as review
+        assert "OK" in sar.dev_admet_pill.text()
+        sar.admet_tox_spin.setValue(0.40)
+        qtbot.wait(10)
+        assert "Review" in sar.dev_admet_pill.text()
+
+        # Direct export from SAR panel includes edited review note
+        out_csv = sar.export_admet_to_path(tmp_path / "sar_admet_out.csv")
+        with open(out_csv, encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        assert rows[0]["user_notes"] == "Follow up with manual patch-clamp"
+        assert "hERG high risk" in rows[0]["risk_flags"]
+
+        # Clearing ADMET disables export row
+        proj.ligands[0].admet_profile = {}
+        tab.exports_panel.set_project(proj, CarbonDockConfig())
+        assert not tab.exports_panel._rows["admet_csv"].checkbox.isEnabled()
+        assert not tab.exports_panel._rows["admet_csv"].checkbox.isChecked()
+    finally:
+        tab.close()
+        tab.deleteLater()

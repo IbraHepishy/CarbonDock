@@ -12,8 +12,8 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication
 from carbondock.core.config import CarbonDockConfig
-from carbondock.gui.icons import _KEEP_COLOR, ThemedIconEngine, themed_icon
-from carbondock.gui.selection_store import SelectionStore
+from carbondock.gui.theme.icons import _KEEP_COLOR, ThemedIconEngine, themed_icon
+from carbondock.gui.controllers.selection_store import SelectionStore
 from carbondock.gui.theme import (
     PALETTES,
     apply_theme,
@@ -21,7 +21,7 @@ from carbondock.gui.theme import (
     get_palette,
     register_bundled_fonts,
 )
-from carbondock.gui.viewer_3d import build_3dmol_html
+from carbondock.gui.viewers.viewer_3d import build_3dmol_html
 import importlib.util
 import subprocess
 import tempfile
@@ -198,7 +198,7 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
         self.assertIn("#0F1419", html_dark)
         self.assertNotIn("#0F172A", html_dark)
 
-        for rel in ("viewer_3d.py", "results_panel.py", "start_lobby.py"):
+        for rel in ("viewers/viewer_3d.py", "results/results_panel.py", "shell/start_lobby.py"):
             fpath = REPO_ROOT / "src" / "carbondock" / "gui" / rel
             tree = ast.parse(fpath.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -281,7 +281,7 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
 
     def test_molecule_2d_preview_perceives_aromatic_bonds_from_pdb(self) -> None:
         from carbondock.core.models import LigandItem
-        from carbondock.gui.molecule_2d_preview import _load_rdkit_mol, _render_mol_png
+        from carbondock.gui.viewers.molecule_2d_preview import _load_rdkit_mol, _render_mol_png
 
         lig_pdb = REPO_ROOT / "Doc" / "Tutorials" / "I_Simple_Docking" / "2.Box_Hetero" / "2.1.re-Docking" / "ligand.pdb"
         if not lig_pdb.is_file():
@@ -298,7 +298,7 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
-        from carbondock.gui.molecule_2d_preview import _LigandImageDialog
+        from carbondock.gui.viewers.molecule_2d_preview import _LigandImageDialog
         from carbondock.gui.theme import build_qpalette, build_stylesheet
 
         _app = QApplication.instance() or QApplication([])
@@ -316,7 +316,7 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
             dlg.close()
 
     def test_table_sort_keys_and_ki_to_molar(self) -> None:
-        from carbondock.gui.table_utils import ki_to_molar, make_sort_key
+        from carbondock.gui.shell.table_utils import ki_to_molar, make_sort_key
 
         self.assertIsNone(ki_to_molar(None, "nM"))
         self.assertLess(ki_to_molar(50.0, "nM"), ki_to_molar(1.0, "uM"))
@@ -366,8 +366,8 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
         from carbondock.gui.main_window import _EnvironmentTab
-        from carbondock.gui.results_panel import ResultsTab
-        from carbondock.gui.viewer_3d import build_3dmol_html, get_3dmol_js_path
+        from carbondock.gui.results.results_panel import ResultsTab
+        from carbondock.gui.viewers.viewer_3d import build_3dmol_html, get_3dmol_js_path
 
         js_path = get_3dmol_js_path()
         self.assertTrue(js_path.is_file())
@@ -455,7 +455,7 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
 
     def test_webengine_abi_import_error_falls_back_cleanly(self) -> None:
         from PySide6.QtWidgets import QApplication
-        import carbondock.gui.viewer_3d as v3d
+        import carbondock.gui.viewers.viewer_3d as v3d
 
         _app = QApplication.instance() or QApplication([])
         orig_probed, orig_cls, orig_err = v3d._WEBENGINE_PROBED, v3d._WEBENGINE_CLS, v3d._WEBENGINE_ERROR
@@ -508,7 +508,7 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
         )
         forbidden = tuple(f"{pfx}.{name}" for pfx in ("self", "mw", "self._mw") for name in widget_names)
         checked: list[str] = []
-        for fname in ("main_window.py", "execution_controller.py"):
+        for fname in ("main_window.py", "controllers/execution_controller.py"):
             src = (gui_dir / fname).read_text(encoding="utf-8")
             tree = ast.parse(src)
             for node in ast.walk(tree):
@@ -526,7 +526,7 @@ if __name__ == "__main__":
 def test_qtbot_selection_store_signal_and_activity_log_click(qtbot) -> None:
     """Exercise SelectionStore signal delivery and ActivityLogBar toggle via pytest-qt."""
     from PySide6.QtCore import Qt
-    from carbondock.gui.activity_log import ActivityLogBar
+    from carbondock.gui.shell.activity_log import ActivityLogBar
 
     store = SelectionStore()
     with qtbot.waitSignal(store.ligand_changed, timeout=1000) as blocker:
@@ -545,12 +545,12 @@ def test_qtbot_selection_store_signal_and_activity_log_click(qtbot) -> None:
 def test_qtbot_activity_log_per_app_and_severity_filtering(qtbot) -> None:
     """Verify per-app source filtering, legacy prefix auto-tagging, search, and zero inline QSS."""
     from PySide6.QtCore import Qt
-    from carbondock.gui.activity_log import ActivityLogBar, classify_log_source
-    from carbondock.gui.stepper_rail import StepperRail
-    from carbondock.gui.top_header import TopHeaderBar
+    from carbondock.gui.shell.activity_log import ActivityLogBar, classify_log_source
+    from carbondock.gui.shell.stepper_rail import StepperRail
+    from carbondock.gui.shell.top_header import TopHeaderBar
 
     # Zero inline .setStyleSheet() across all 4 Pass 3B modules
-    for rel in ("start_lobby.py", "top_header.py", "stepper_rail.py", "activity_log.py"):
+    for rel in ("shell/start_lobby.py", "shell/top_header.py", "shell/stepper_rail.py", "shell/activity_log.py"):
         src = (REPO_ROOT / "src" / "carbondock" / "gui" / rel).read_text(encoding="utf-8")
         assert ".setStyleSheet(" not in src, f"Unexpected inline .setStyleSheet() in {rel}"
 
@@ -622,11 +622,11 @@ def test_qtbot_right_inspector_context_switching_and_selection_sync(qtbot, tmp_p
 
     # Zero inline .setStyleSheet() in all Pass 3C modules
     for rel in (
-        "viewer_3d.py",
-        "right_inspector.py",
-        "sequence_viewer.py",
-        "pocket_diagram_2d.py",
-        "interaction_diagram_2d.py",
+        "viewers/viewer_3d.py",
+        "viewers/right_inspector.py",
+        "viewers/sequence_viewer.py",
+        "viewers/pocket_diagram_2d.py",
+        "viewers/interaction_diagram_2d.py",
     ):
         src = (REPO_ROOT / "src" / "carbondock" / "gui" / rel).read_text(encoding="utf-8")
         assert ".setStyleSheet(" not in src, f"Unexpected inline .setStyleSheet() in {rel}"
@@ -754,7 +754,7 @@ def test_qtbot_pass3e_exit_criteria_zero_inline_qss_object_names_and_1280x720(qt
     from carbondock.core.models import Project, Receptor
     from carbondock.core.project_io import create_project_dirs
     from carbondock.gui.main_window import MainWindow
-    from carbondock.gui.results_panel import _ExportOptionsDialog
+    from carbondock.gui.results.results_panel import _ExportOptionsDialog
 
     assert _ExportOptionsDialog is not None
 
@@ -762,7 +762,7 @@ def test_qtbot_pass3e_exit_criteria_zero_inline_qss_object_names_and_1280x720(qt
     banned_copy = re.compile(r"Pre-MD|High-Confidence|High Confidence")
     for py_file in sorted(gui_root.rglob("*.py")):
         src = py_file.read_text(encoding="utf-8")
-        if py_file.name != "theme.py":
+        if py_file.name != "theme.py" and not (py_file.parent.name == "theme" and py_file.name == "__init__.py"):
             assert ".setStyleSheet(" not in src, f"Inline setStyleSheet left in {py_file}"
         assert not banned_copy.search(src), f"Banned copy string found in {py_file}"
 
@@ -850,7 +850,7 @@ def test_qtbot_ui_polish_diagrams_docks_animations_and_results(qtbot, tmp_path: 
         Receptor,
     )
     from carbondock.core.project_io import create_project_dirs
-    from carbondock.gui.busy_indicator import MolecularSpinnerWidget, are_animations_enabled, set_animations_enabled
+    from carbondock.gui.shell.busy_indicator import MolecularSpinnerWidget, are_animations_enabled, set_animations_enabled
     from carbondock.gui.main_window import MainWindow
 
     cfg = CarbonDockConfig()
@@ -1015,7 +1015,7 @@ def test_qtbot_6_polish_tweaks_overlay_overflow_pocket_loading_stepper_basic(qtb
         Receptor,
     )
     from carbondock.core.project_io import create_project_dirs
-    from carbondock.gui.busy_indicator import are_animations_enabled, set_animations_enabled
+    from carbondock.gui.shell.busy_indicator import are_animations_enabled, set_animations_enabled
     from carbondock.gui.main_window import MainWindow
 
     cfg = CarbonDockConfig()
@@ -1147,7 +1147,7 @@ def test_3dmol_html_brave_webgl_resilience_and_fallback(tmp_path: Path) -> None:
     import re
     import shutil
     import subprocess
-    from carbondock.gui import viewer_3d
+    from carbondock.gui.viewers import viewer_3d
 
     # Backward-compatible re-exports from viewer_3d.py
     for name in ("build_3dmol_html", "get_3dmol_js_path", "_serve_3d_html", "_read_struct_payload", "Embedded3DViewerWidget"):
@@ -1195,7 +1195,7 @@ def test_qtbot_viewer_3d_browser_btn_only_visible_as_fallback(qtbot) -> None:
     from unittest.mock import MagicMock
     from PySide6.QtCore import Signal
     from PySide6.QtWidgets import QWidget
-    from carbondock.gui import viewer_3d
+    from carbondock.gui.viewers import viewer_3d
 
     # Offscreen / no WebEngine -> fallback visible
     w_fb = viewer_3d.Embedded3DViewerWidget()
@@ -1222,8 +1222,8 @@ def test_qtbot_viewer_3d_browser_btn_only_visible_as_fallback(qtbot) -> None:
             pass
 
     with (
-        patch("carbondock.gui.viewer_3d.has_webengine", return_value=True),
-        patch("carbondock.gui.viewer_3d._load_qwebengineview_cls", return_value=_FakeWebView),
+        patch("carbondock.gui.viewers.viewer_3d.has_webengine", return_value=True),
+        patch("carbondock.gui.viewers.viewer_3d._load_qwebengineview_cls", return_value=_FakeWebView),
     ):
         w_we = viewer_3d.Embedded3DViewerWidget()
         qtbot.addWidget(w_we)
@@ -1256,3 +1256,93 @@ def test_windows_icon_and_runtime_bootstrap(tmp_path: Path, monkeypatch) -> None
     assert qt_plugins in found
     assert str(lib_bin) in os.environ["PATH"]
     assert str(qt_plugins) in os.environ["QT_PLUGIN_PATH"]
+
+
+def test_qtbot_2d_svg_embeds_rdkit_structure_and_results_vertical_splitter(qtbot, tmp_path: Path) -> None:
+    """Verify exported 2D SVGs embed real vector RDKit structures and Results PLIP panel is vertically resizable."""
+    from PySide6.QtCore import Qt
+    from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+    from carbondock.chemistry.structure import StructureInfo
+    from carbondock.core.models import BoxMode, DockingBox
+    from carbondock.gui.results.results_panel import ResultsTab
+    from carbondock.gui.viewers.interaction_diagram_2d import InteractionDiagram2DWidget
+    from carbondock.gui.viewers.pocket_diagram_2d import PocketDiagram2DWidget
+
+    _ensure_qapp()
+    lig_smi = tmp_path / "aspirin.smi"
+    lig_smi.write_text("CC(=O)Oc1ccccc1C(=O)O Aspirin\n", encoding="utf-8")
+    lig = LigandItem(id="lig_1", name="Aspirin", source_path=lig_smi, format="smi", smiles="CC(=O)Oc1ccccc1C(=O)O")
+    rep = PLIPReport(
+        ligand_id="lig_1",
+        ligand_name="Aspirin",
+        receptor_name="rec",
+        pose_id=1,
+        binding_sites=[
+            BindingSiteProfile(
+                bsid="1",
+                ligand_name="ASP",
+                ligand_type="SMALLMOLECULE",
+                chain="A",
+                position="1",
+                interactions=[
+                    InteractionRecord(kind="hbond", res_type="MET", res_nr="769", res_chain="A", distance=2.9),
+                    InteractionRecord(kind="hydrophobic", res_type="LEU", res_nr="694", res_chain="A", distance=3.7),
+                ],
+            )
+        ],
+    )
+
+    iw = InteractionDiagram2DWidget()
+    qtbot.addWidget(iw)
+    try:
+        iw.set_interactions(lig, rep)
+        svg_txt = iw.export_svg(tmp_path / "inter_vec.svg").read_text(encoding="utf-8")
+        assert 'viewBox="0 0 920 560"' in svg_txt
+        assert "<svg x=" in svg_txt  # nested vector RDKit molecule structure
+        assert "MET769 (A)" in svg_txt
+        assert "LEU694 (A)" in svg_txt
+        assert "2.9 Å" in svg_txt
+        assert "bond-" in svg_txt  # real RDKit SVG bond paths
+    finally:
+        iw.close()
+        iw.deleteLater()
+
+    holo = tmp_path / "holo_svg.pdb"
+    holo.write_text(
+        "".join(
+            [
+                _atom_line("ATOM", 1, "CA", "LEU", "A", 694, 1.0, 0.0, 0.0, "C"),
+                _atom_line("ATOM", 2, "CA", "MET", "A", 769, 0.0, 3.4, 0.0, "C"),
+                "END\n",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pw = PocketDiagram2DWidget()
+    qtbot.addWidget(pw)
+    try:
+        pw.set_pocket_context(
+            StructureInfo(holo),
+            box=DockingBox(mode=BoxMode.CUSTOM, center=(0.0, 0.0, 0.0), size=(20.0, 20.0, 20.0)),
+            fallback_ligand=lig,
+        )
+        pk_svg = pw.export_svg(tmp_path / "pocket_vec.svg").read_text(encoding="utf-8")
+        assert 'viewBox="0 0 880 520"' in pk_svg
+        assert "<svg x=" in pk_svg
+        assert "Å" not in pk_svg
+        assert "<line" not in pk_svg
+    finally:
+        pw.close()
+        pw.deleteLater()
+
+    rt = ResultsTab()
+    qtbot.addWidget(rt)
+    try:
+        assert rt.ranking_detail_splitter.orientation() == Qt.Orientation.Vertical
+        assert not rt.ranking_detail_splitter.childrenCollapsible()
+        assert not rt.detail_splitter.childrenCollapsible()
+        assert rt.detail_splitter.parent() is rt.ranking_detail_splitter
+        assert rt.plip_table.minimumHeight() >= 120
+    finally:
+        rt.close()
+        rt.deleteLater()

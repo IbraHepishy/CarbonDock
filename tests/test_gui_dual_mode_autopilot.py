@@ -202,7 +202,7 @@ class TestGuiDualModeAutopilot(unittest.TestCase):
         from carbondock.analysis.plip_service import PLIPService
         from carbondock.core.models import LigandStatus
         from carbondock.core.runner import TaskResult
-        from carbondock.gui.results_panel import ResultsTab
+        from carbondock.gui.results.results_panel import ResultsTab
 
         app = QApplication.instance() or QApplication([])
         tab = ResultsTab(config=CarbonDockConfig())
@@ -360,7 +360,7 @@ if __name__ == "__main__":
 def test_qtbot_start_lobby_mode_toggle_and_project_input(qtbot, tmp_path) -> None:
     """Simulate real clicks and typing in StartLobbyWidget via pytest-qt."""
     from PySide6.QtCore import Qt
-    from carbondock.gui.start_lobby import StartLobbyWidget
+    from carbondock.gui.shell.start_lobby import StartLobbyWidget
 
     cfg = CarbonDockConfig()
     cfg.ui.ui_mode = "basic"
@@ -381,7 +381,7 @@ def test_qtbot_start_lobby_mode_toggle_and_project_input(qtbot, tmp_path) -> Non
 def test_qtbot_lobby_recent_search_and_dismissible_tutorial(qtbot, tmp_path) -> None:
     """Verify mode card descriptions, searchable Recent Projects table, mode chips, and tutorial strip."""
     from PySide6.QtCore import Qt
-    from carbondock.gui.start_lobby import StartLobbyWidget
+    from carbondock.gui.shell.start_lobby import StartLobbyWidget
 
     cfg = CarbonDockConfig()
     cfg.ui.recent_projects = [
@@ -412,7 +412,7 @@ def test_qtbot_lobby_recent_search_and_dismissible_tutorial(qtbot, tmp_path) -> 
 def test_qtbot_lobby_async_open_shows_loading_and_emits_project(qtbot, tmp_path) -> None:
     """Verify non-blocking loading banner and async FunctionWorker project loading in StartLobbyWidget."""
     from carbondock.core.project_io import save_project
-    from carbondock.gui.start_lobby import StartLobbyWidget
+    from carbondock.gui.shell.start_lobby import StartLobbyWidget
 
     proj = Project(name="AsyncOpenTest", location=tmp_path)
     create_project_dirs(proj)
@@ -448,7 +448,7 @@ def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) ->
 
     # 1. Zero inline setStyleSheet() in the 4 Pass 3D modules
     gui_dir = REPO_ROOT / "src" / "carbondock" / "gui"
-    for fname in ("basic_autopilot.py", "evidence_panel.py", "exports_panel.py", "sar_panel.py"):
+    for fname in ("shell/basic_autopilot.py", "results/evidence_panel.py", "results/exports_panel.py", "results/sar_panel.py"):
         src = (gui_dir / fname).read_text(encoding="utf-8")
         assert ".setStyleSheet(" not in src, f"Unexpected inline setStyleSheet in {fname}"
 
@@ -611,6 +611,63 @@ def test_qtbot_gui_tweaks_lobby_header_3d_log_env_settings(qtbot, tmp_path) -> N
         st = win.settings_tab
         st.apply_theme("dark")
         assert not st.category_list.item(0).icon().isNull()
+    finally:
+        win.close()
+        win.deleteLater()
+
+
+def test_qtbot_mode_switch_preserves_relative_panel(qtbot, tmp_path: Path) -> None:
+    """Switching Basic <-> Advanced opens the corresponding relative step/screen instead of resetting to step 1."""
+    from carbondock.core.models import DockingBox, BoxMode, LigandItem, Project, Receptor
+    from carbondock.core.project_io import create_project_dirs
+    from carbondock.gui.main_window import MainWindow
+
+    holo = tmp_path / "holo_rel.pdb"
+    holo.write_text(_HOLO_PDB_WITH_HETNAM, encoding="utf-8")
+    lig_smi = tmp_path / "rel.smi"
+    lig_smi.write_text("c1ccccc1 Benz\n", encoding="utf-8")
+    proj = Project(
+        name="RelModeProj",
+        location=tmp_path,
+        target=Receptor(name="holo_rel", source_path=holo),
+        target_box=DockingBox(mode=BoxMode.CUSTOM, center=(0.0, 0.0, 0.0), size=(20.0, 20.0, 20.0)),
+    )
+    create_project_dirs(proj)
+    proj.add_ligand(LigandItem(id="lig_1", name="Benz", source_path=lig_smi, format="smi", smiles="c1ccccc1"))
+
+    cfg = CarbonDockConfig()
+    cfg.ui.ui_mode = "basic"
+    win = MainWindow(config=cfg)
+    qtbot.addWidget(win)
+    try:
+        win._on_project_created(proj, target_mode="basic")
+
+        # 1. Basic Setup with receptor + ligands + box -> Advanced opens Step 6 (Pocket, index 5)
+        win.basic_autopilot.go_to_screen(0)
+        win.set_ui_mode("advanced", persist=False)
+        assert win.step_stack.currentIndex() == 5
+
+        # 2. Basic Screen 2 (Results) -> Advanced opens Step 8 (Results, index 7)
+        win.set_ui_mode("basic", persist=False)
+        win.basic_autopilot.go_to_screen(2)
+        win.set_ui_mode("advanced", persist=False)
+        assert win.step_stack.currentIndex() == 7
+
+        # 3. Advanced Step 8 -> Basic returns to Screen 2 (Results)
+        win.set_ui_mode("basic", persist=False)
+        assert win.basic_autopilot.screen_stack.currentIndex() == 2
+
+        # 4. Basic Screen 1 (Run) -> Advanced opens Step 7 (Run, index 6)
+        win.basic_autopilot.go_to_screen(1)
+        win.set_ui_mode("advanced", persist=False)
+        assert win.step_stack.currentIndex() == 6
+
+        # 5. Advanced Step 4 (Ligands, index 3) -> Basic Screen 0 -> back to Advanced restores Step 4 (3)
+        win.go_to_step(3)
+        win.set_ui_mode("basic", persist=False)
+        assert win.basic_autopilot.screen_stack.currentIndex() == 0
+        win.set_ui_mode("advanced", persist=False)
+        assert win.step_stack.currentIndex() == 3
     finally:
         win.close()
         win.deleteLater()

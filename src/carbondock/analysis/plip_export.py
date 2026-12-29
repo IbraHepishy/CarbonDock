@@ -682,69 +682,10 @@ def export_series_xlsx(
         )
 
         # Optional Sheet 5: ADMET Predictions (ADMET-AI ML or RDKit Empirical fallback)
-        admet_rows: list[dict[str, Any]] = []
-        admet_bases: set[str] = set()
-        for lig in project.ligands:
-            prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
-            raw_preds = prof.get("predictions")
-            if not isinstance(raw_preds, dict) or not raw_preds:
-                continue
-            basis = str(prof.get("basis") or "ml_prediction")
-            admet_bases.add(basis)
-            preds: dict[str, Any] = raw_preds
-            raw_app = prof.get("applicability")
-            app_info: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
-            flags = [*list(prof.get("high_risk_flags") or []), *list(prof.get("caution_flags") or [])]
-            admet_rows.append(
-                {
-                    "ligand_id": lig.id,
-                    "ligand_name": lig.name,
-                    "basis": basis,
-                    "status": str(prof.get("status") or ""),
-                    "domain": str(app_info.get("domain_status") or ""),
-                    "hERG": preds.get("hERG"),
-                    "AMES": preds.get("AMES"),
-                    "DILI": preds.get("DILI"),
-                    "ClinTox": preds.get("ClinTox"),
-                    "Solubility_AqSolDB": preds.get("Solubility_AqSolDB"),
-                    "Caco2_Wang": preds.get("Caco2_Wang"),
-                    "HIA_Hou": preds.get("HIA_Hou"),
-                    "BBB_Martins": preds.get("BBB_Martins"),
-                    "CYP2D6_Veith": preds.get("CYP2D6_Veith"),
-                    "CYP3A4_Veith": preds.get("CYP3A4_Veith"),
-                    "risk_flags": "; ".join(str(f) for f in flags),
-                    "disclaimer": str(prof.get("disclaimer") or "Computational ADMET estimate — requires experimental confirmation."),
-                }
-            )
+        from carbondock.analysis.admet_service import build_admet_export_rows
+
+        admet_cols, admet_rows, sheet_title = build_admet_export_rows(project)
         if admet_rows:
-            if admet_bases == {"rdkit_empirical"}:
-                col_tag = "RDKit"
-                sheet_title = f"ADMET Predictions (RDKit Empirical) — {project.name}"
-            elif "rdkit_empirical" in admet_bases:
-                col_tag = "Est."
-                sheet_title = f"ADMET Predictions (Mixed ML + RDKit) — {project.name}"
-            else:
-                col_tag = "ML"
-                sheet_title = f"ADMET-AI ML Predictions — {project.name}"
-            admet_cols: list[tuple[str, str]] = [
-                ("ligand_id", "Ligand ID"),
-                ("ligand_name", "Ligand Name"),
-                ("basis", "Basis"),
-                ("status", "Status"),
-                ("domain", "Applicability Domain"),
-                ("hERG", f"hERG ({col_tag})"),
-                ("AMES", f"AMES ({col_tag})"),
-                ("DILI", f"DILI ({col_tag})"),
-                ("ClinTox", f"ClinTox ({col_tag})"),
-                ("Solubility_AqSolDB", f"Solubility logS ({col_tag})"),
-                ("Caco2_Wang", f"Caco-2 ({col_tag})"),
-                ("HIA_Hou", f"HIA ({col_tag})"),
-                ("BBB_Martins", f"BBB ({col_tag})"),
-                ("CYP2D6_Veith", f"CYP2D6 ({col_tag})"),
-                ("CYP3A4_Veith", f"CYP3A4 ({col_tag})"),
-                ("risk_flags", "Risk Flags"),
-                ("disclaimer", "Disclaimer"),
-            ]
             ws5 = workbook.add_worksheet("ADMET Predictions")
             _write_xlsx_table_sheet(
                 ws5,
@@ -752,7 +693,7 @@ def export_series_xlsx(
                 admet_cols,
                 admet_rows,
                 fmt,
-                center_keys={"basis", "status", "domain"},
+                center_keys={"basis", "backend", "status", "domain"},
             )
 
         # Optional Sheet: Experimental SAR (only added when experimental assays exist)

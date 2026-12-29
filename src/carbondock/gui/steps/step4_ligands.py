@@ -45,11 +45,11 @@ from carbondock.chemistry.ligand_prep import (
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import BoxMode, DockingMode, LigandItem, LigandStatus, Project
-from carbondock.gui.icons import svg_icon
-from carbondock.gui.molecule_2d_preview import LigandPreviewWidget
-from carbondock.gui.step_settings import CollapsibleSettingsPanel
+from carbondock.gui.theme.icons import svg_icon
+from carbondock.gui.viewers.molecule_2d_preview import LigandPreviewWidget
+from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.steps.medchem_filter_dialog import _MedChemFilterDialog
-from carbondock.gui.table_utils import SortableTableWidgetItem
+from carbondock.gui.shell.table_utils import SortableTableWidgetItem
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 __all__ = ["LigandsStepWidget", "_MedChemFilterDialog"]

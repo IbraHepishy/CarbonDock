@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
 import importlib.util
 import json
@@ -171,9 +172,9 @@ def assess_admet_applicability(
         }
 
     from rdkit import Chem, DataStructs
-    from rdkit.Chem import AllChem as _AllChem, Descriptors as _Descriptors, Lipinski as _Lipinski
+    from rdkit.Chem import Descriptors as _Descriptors, Lipinski as _Lipinski
+    from carbondock.chemistry.filters import morgan_fingerprint
 
-    allchem: Any = _AllChem
     desc: Any = _Descriptors
     lip: Any = _Lipinski
 
@@ -202,12 +203,12 @@ def assess_admet_applicability(
 
     max_tc: float | None = None
     if reference_smiles:
-        fp_q = allchem.GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)
+        fp_q = morgan_fingerprint(mol)
         for ref_smi in reference_smiles:
             ref_mol = Chem.MolFromSmiles(str(ref_smi or "").strip())
             if ref_mol is None:
                 continue
-            fp_r = allchem.GetMorganFingerprintAsBitVect(ref_mol, 2, nBits=2048)
+            fp_r = morgan_fingerprint(ref_mol)
             tc = float(DataStructs.TanimotoSimilarity(fp_q, fp_r))
             if max_tc is None or tc > max_tc:
                 max_tc = tc
@@ -467,15 +468,207 @@ def predict_admet_for_project(
     return results
 
 
+def project_has_admet(project: Project | None) -> bool:
+    """Return True if at least one ligand in the project carries ADMET predictions."""
+    if project is None:
+        return False
+    for lig in project.ligands:
+        prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
+        preds = prof.get("predictions")
+        if isinstance(preds, dict) and bool(preds):
+            return True
+    return False
+
+
+def recompute_admet_flags(
+    profile: dict[str, Any],
+    *,
+    high_risk_cutoff: float = 0.70,
+    caution_cutoff: float | None = None,
+    low_sol_cutoff: float = -5.0,
+) -> dict[str, Any]:
+    """Re-evaluate ADMET risk flags & status using custom cutoffs without altering raw predictions."""
+    raw_preds = profile.get("predictions")
+    preds: dict[str, Any] = raw_preds if isinstance(raw_preds, dict) else {}
+    hr_cut = float(high_risk_cutoff)
+    eff_caution = max(0.10, round(hr_cut - 0.20, 2)) if caution_cutoff is None else float(caution_cutoff)
+    sol_cut = float(low_sol_cutoff)
+
+    endpoint_prefixes = tuple(f"{spec.key} " for spec in ADMET_ENDPOINTS)
+    preserved_cautions = [
+        str(flag)
+        for flag in (profile.get("caution_flags") or [])
+        if not str(flag).startswith(endpoint_prefixes)
+    ]
+
+    high_risk_flags: list[str] = []
+    caution_flags: list[str] = []
+    for spec in ADMET_ENDPOINTS:
+        raw_val = preds.get(spec.key)
+        if not isinstance(raw_val, (int, float)):
+            continue
+        val = float(raw_val)
+        if spec.high_risk is not None:
+            if val >= hr_cut:
+                high_risk_flags.append(f"{spec.key} high risk ({val:.2f})")
+            elif val >= eff_caution:
+                caution_flags.append(f"{spec.key} elevated ({val:.2f})")
+        elif spec.caution_high is not None and val >= spec.caution_high:
+            caution_flags.append(f"{spec.key} elevated ({val:.2f})")
+        if spec.low_warn is not None:
+            cutoff = sol_cut if spec.key == "Solubility_AqSolDB" else spec.low_warn
+            if val <= cutoff:
+                caution_flags.append(f"{spec.key} low ({val:.2f})")
+
+    caution_flags.extend(preserved_cautions)
+
+    raw_app = profile.get("applicability")
+    app_info: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
+    domain_status = str(app_info.get("domain_status") or "in_domain")
+    profile["high_risk_flags"] = high_risk_flags
+    profile["caution_flags"] = caution_flags
+    profile["status"] = "review" if (high_risk_flags or domain_status == "out_of_domain") else "consistent"
+
+    is_default = (
+        abs(hr_cut - 0.70) < 1e-6
+        and abs(eff_caution - 0.50) < 1e-6
+        and abs(sol_cut - (-5.0)) < 1e-6
+    )
+    if is_default:
+        profile.pop("custom_thresholds", None)
+    else:
+        profile["custom_thresholds"] = {
+            "high_risk": round(hr_cut, 3),
+            "caution": round(eff_caution, 3),
+            "low_solubility": round(sol_cut, 3),
+        }
+    return profile
+
+
+def build_admet_export_rows(
+    project: Project,
+) -> tuple[list[tuple[str, str]], list[dict[str, Any]], str]:
+    """Build honest, labeled ADMET export columns, row dicts, and sheet title for a project."""
+    rows: list[dict[str, Any]] = []
+    bases: set[str] = set()
+    for lig in project.ligands:
+        prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
+        raw_preds = prof.get("predictions")
+        if not isinstance(raw_preds, dict) or not raw_preds:
+            continue
+        basis = str(prof.get("basis") or "ml_prediction")
+        bases.add(basis)
+        preds: dict[str, Any] = raw_preds
+        raw_app = prof.get("applicability")
+        app_info: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
+        flags = [*list(prof.get("high_risk_flags") or []), *list(prof.get("caution_flags") or [])]
+        row: dict[str, Any] = {
+            "ligand_id": lig.id,
+            "ligand_name": lig.name,
+            "smiles": _ligand_smiles(lig),
+            "inchikey": str(lig.inchikey or ""),
+            "basis": basis,
+            "backend": str(prof.get("backend") or ""),
+            "status": str(prof.get("status") or ""),
+            "domain": str(app_info.get("domain_status") or ""),
+            "risk_flags": "; ".join(str(f) for f in flags),
+            "user_notes": str(prof.get("user_notes") or ""),
+            "disclaimer": str(
+                prof.get("disclaimer")
+                or "Computational ADMET estimate — requires experimental confirmation."
+            ),
+        }
+        for spec in ADMET_ENDPOINTS:
+            row[spec.key] = preds.get(spec.key)
+        rows.append(row)
+
+    if bases == {"rdkit_empirical"}:
+        col_tag = "RDKit"
+        title = f"ADMET Predictions (RDKit Empirical) — {project.name}"
+    elif "rdkit_empirical" in bases:
+        col_tag = "Est."
+        title = f"ADMET Predictions (Mixed ML + RDKit) — {project.name}"
+    else:
+        col_tag = "ML"
+        title = f"ADMET-AI ML Predictions — {project.name}"
+
+    cols: list[tuple[str, str]] = [
+        ("ligand_id", "Ligand ID"),
+        ("ligand_name", "Ligand Name"),
+        ("smiles", "SMILES"),
+        ("inchikey", "InChIKey"),
+        ("basis", "Basis"),
+        ("backend", "Backend"),
+        ("status", "Status"),
+        ("domain", "Applicability Domain"),
+        *[(spec.key, f"{spec.label} ({col_tag})") for spec in ADMET_ENDPOINTS],
+        ("risk_flags", "Risk Flags"),
+        ("user_notes", "Review Notes"),
+        ("disclaimer", "Disclaimer"),
+    ]
+    return cols, rows, title
+
+
+def export_admet_csv(project: Project, output_path: Path | str) -> Path:
+    """Export all project ADMET predictions, flags, notes, and disclaimer to UTF-8 CSV."""
+    cols, rows, _title = build_admet_export_rows(project)
+    if not rows:
+        raise ValueError("No ADMET predictions available to export.")
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [key for key, _label in cols]
+    with open(out, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    return out
+
+
+def export_admet_xlsx(project: Project, output_path: Path | str) -> Path:
+    """Export all project ADMET predictions, flags, notes, and disclaimer to a styled Excel workbook."""
+    cols, rows, sheet_title = build_admet_export_rows(project)
+    if not rows:
+        raise ValueError("No ADMET predictions available to export.")
+    try:
+        import xlsxwriter
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError("XlsxWriter is required for Excel ADMET export.") from exc
+    from carbondock.analysis.plip_export import _write_xlsx_table_sheet, _xlsx_formats
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    workbook = xlsxwriter.Workbook(str(out))
+    try:
+        fmt = _xlsx_formats(workbook)
+        ws = workbook.add_worksheet("ADMET Predictions")
+        _write_xlsx_table_sheet(
+            ws,
+            sheet_title,
+            cols,
+            rows,
+            fmt,
+            center_keys={"basis", "backend", "status", "domain"},
+        )
+    finally:
+        workbook.close()
+    return out
+
+
 __all__ = [
     "ADMET_DISCLAIMER",
     "ADMET_ENDPOINTS",
     "ADMETEndpointSpec",
     "RDKIT_ADMET_DISCLAIMER",
     "assess_admet_applicability",
+    "build_admet_export_rows",
+    "export_admet_csv",
+    "export_admet_xlsx",
     "has_admet_ai",
     "predict_admet_for_project",
     "predict_admet_rdkit",
+    "project_has_admet",
+    "recompute_admet_flags",
     "resolve_admet_python",
     "run_admet_ipc",
     "summarize_admet_profile",

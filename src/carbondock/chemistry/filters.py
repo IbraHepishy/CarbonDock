@@ -73,17 +73,26 @@ def _catalog_matches(mol, catalog) -> list[str]:
         return []
 
 
-def _morgan_fp(mol):
-    try:
-        from rdkit.Chem import rdFingerprintGenerator
+_MORGAN_GENERATOR: Any = None
 
-        gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
-        return gen.GetFingerprint(mol)
+
+def morgan_fingerprint(mol: Any) -> Any:
+    """Compute a Morgan (radius=2, 2048-bit) fingerprint via cached RDKit MorganGenerator."""
+    global _MORGAN_GENERATOR
+    try:
+        if _MORGAN_GENERATOR is None:
+            from rdkit.Chem import rdFingerprintGenerator
+
+            _MORGAN_GENERATOR = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+        return _MORGAN_GENERATOR.GetFingerprint(mol)
     except Exception:  # noqa: BLE001
         from rdkit.Chem import AllChem
 
         allchem: Any = AllChem
         return allchem.GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)
+
+
+_morgan_fp = morgan_fingerprint
 
 
 def compute_tanimoto_similarity(

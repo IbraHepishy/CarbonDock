@@ -249,6 +249,9 @@ def build_compound_evidence(
     admet_caution = list(admet.get("caution_flags") or [])
     domain_status = str(admet_app.get("domain_status") or "")
     has_admet = bool(admet_preds)
+    admet_basis = str(admet.get("basis") or "ml_prediction")
+    is_rdkit_emp = admet_basis == "rdkit_empirical"
+    basis_tag = "RDKit Empirical" if is_rdkit_emp else "ML"
 
     if has_admet:
         if domain_status:
@@ -262,11 +265,11 @@ def build_compound_evidence(
             ("CYP3A4_Veith", "CYP3A4"),
         ):
             if ep_key in admet_preds:
-                d5_details.append(f"{ep_label} (ML): {float(admet_preds[ep_key]):.2f}")
+                d5_details.append(f"{ep_label} ({basis_tag}): {float(admet_preds[ep_key]):.2f}")
         for flag in admet_high:
-            d5_details.append(f"High risk (ML): {flag}")
+            d5_details.append(f"High risk ({basis_tag}): {flag}")
         for flag in admet_caution:
-            d5_details.append(f"Caution (ML): {flag}")
+            d5_details.append(f"Caution ({basis_tag}): {flag}")
 
     if n_pains > 0:
         d5_status = "review"
@@ -275,11 +278,11 @@ def build_compound_evidence(
     elif has_admet and (admet_high or domain_status == "out_of_domain"):
         review_bits = []
         if admet_high:
-            review_bits.append(f"{len(admet_high)} high-risk ML flag(s)")
+            review_bits.append(f"{len(admet_high)} high-risk {basis_tag} flag(s)")
         if domain_status == "out_of_domain":
             review_bits.append("out-of-domain")
         d5_status = "review"
-        d5_summary = "ML ADMET review: " + "; ".join(review_bits) + "."
+        d5_summary = f"{basis_tag} ADMET review: " + "; ".join(review_bits) + "."
         reasons.append(d5_summary)
     elif n_brenk > 0 or (d.lipinski_violations is not None and d.lipinski_violations > 1):
         d5_status = "review"
@@ -287,7 +290,10 @@ def build_compound_evidence(
         reasons.append(d5_summary)
     elif has_admet:
         d5_status = "consistent"
-        d5_summary = "RDKit & ADMET-AI (ML) profile consistent within applicability domain."
+        if is_rdkit_emp:
+            d5_summary = "RDKit Empirical ADMET profile consistent (ESOL, BOILED-Egg, structural alerts)."
+        else:
+            d5_summary = "RDKit & ADMET-AI (ML) profile consistent within applicability domain."
     elif d.mw is not None or d.qed is not None:
         d5_status = "consistent"
         d5_summary = "Clean RDKit drug-likeness profile (optional ADMET-AI plugin available)."

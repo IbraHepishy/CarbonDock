@@ -137,13 +137,15 @@ def export_html_report(
 
     citations = collect_used_citations(project, reports=plip_reports)
 
-    # Optional ADMET-AI ML prediction section (only emitted when predictions exist)
+    # Optional ADMET prediction section (ADMET-AI ML or RDKit Empirical fallback)
     admet_rows_html: list[str] = []
+    admet_bases: set[str] = set()
     for lig_obj in project.ligands:
         prof = lig_obj.admet_profile if isinstance(lig_obj.admet_profile, dict) else {}
         raw_preds = prof.get("predictions")
         if not isinstance(raw_preds, dict) or not raw_preds:
             continue
+        admet_bases.add(str(prof.get("basis") or "ml_prediction"))
         preds: dict[str, Any] = raw_preds
         raw_app = prof.get("applicability")
         app_info: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
@@ -166,17 +168,31 @@ def export_html_report(
         )
     admet_section_html = ""
     if admet_rows_html:
+        if admet_bases == {"rdkit_empirical"}:
+            admet_title = "ADMET Predictions (RDKit Empirical)"
+            admet_note = (
+                "Empirical physicochemical &amp; rule-based ADMET estimate "
+                "(RDKit: ESOL, BOILED-Egg, Abbott, Pfizer 3/75, PAINS/Brenk/Mutagen SMARTS) "
+                "&mdash; requires experimental confirmation."
+            )
+            col_tag = "RDKit"
+        elif "rdkit_empirical" in admet_bases:
+            admet_title = "ADMET Predictions (Mixed: ML &amp; RDKit Empirical)"
+            admet_note = "Mixed ADMET-AI (ML) and RDKit Empirical estimates &mdash; requires experimental confirmation."
+            col_tag = "Est."
+        else:
+            admet_title = "ADMET-AI Predictions (ML)"
+            admet_note = "Computational ML ADMET prediction (ADMET-AI) &mdash; requires experimental confirmation."
+            col_tag = "ML"
         admet_section_html = (
             '<section class="card" style="margin-bottom:18px;">'
-            '<h2 class="section-title">ADMET-AI Predictions (ML)</h2>'
-            '<div class="muted" style="margin-bottom:8px;">'
-            "Computational ML ADMET prediction (ADMET-AI) &mdash; requires experimental confirmation."
-            "</div>"
+            f'<h2 class="section-title">{admet_title}</h2>'
+            f'<div class="muted" style="margin-bottom:8px;">{admet_note}</div>'
             '<div class="table-wrap"><table>'
             "<thead><tr>"
-            "<th>Ligand</th><th>Name</th><th>Domain</th><th>hERG (ML)</th>"
-            "<th>AMES (ML)</th><th>DILI (ML)</th><th>Solubility logS (ML)</th>"
-            "<th>BBB (ML)</th><th>CYP3A4 (ML)</th><th>Flags</th>"
+            f"<th>Ligand</th><th>Name</th><th>Domain</th><th>hERG ({col_tag})</th>"
+            f"<th>AMES ({col_tag})</th><th>DILI ({col_tag})</th><th>Solubility logS ({col_tag})</th>"
+            f"<th>BBB ({col_tag})</th><th>CYP3A4 ({col_tag})</th><th>Flags</th>"
             "</tr></thead>"
             f"<tbody>{''.join(admet_rows_html)}</tbody>"
             "</table></div></section>"

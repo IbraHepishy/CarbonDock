@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Any
 
+from carbondock.analysis.admet_rdkit import RDKIT_ADMET_DISCLAIMER, predict_admet_rdkit
 from carbondock.core.cache import ADMETCache, compute_admet_cache_key
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.installer import get_plugins_install_dir
@@ -290,6 +291,7 @@ def summarize_admet_profile(
     return {
         "smiles": str(smiles or "").strip(),
         "basis": "ml_prediction",
+        "backend": "admet-ai",
         "plugin_version": str(plugin_version or "").strip(),
         "status": status,
         "predictions": clean_preds,
@@ -365,31 +367,73 @@ def predict_admet_for_project(
     *,
     config: CarbonDockConfig | None = None,
     python_exe: Path | str | None = None,
+    backend: str = "auto",
     use_cache: bool = True,
     cancel_event: threading.Event | None = None,
     save: bool = True,
 ) -> dict[str, dict[str, Any]]:
-    """Predict and cache ADMET-AI profiles for all SMILES-bearing ligands in a Project."""
-    py_exe = Path(python_exe) if python_exe is not None else resolve_admet_python(config)
-    if py_exe is None or not py_exe.is_file():
-        raise RuntimeError(
-            "ADMET-AI plugin is not installed. "
-            "Install it from Environment -> Plugins or run: carbondock-cli install-tool admet-ai"
-        )
+    """Predict and cache ADMET profiles using ADMET-AI (ML) or RDKit Empirical fallback.
+
+    Args:
+        backend: ``"auto"`` (ADMET-AI if installed, else RDKit Empirical),
+            ``"admet-ai"`` (require ADMET-AI plugin), or ``"rdkit"`` (always use RDKit Empirical).
+    """
+    eff_backend = str(backend or "auto").strip().lower()
+    if eff_backend not in {"auto", "admet-ai", "rdkit"}:
+        raise ValueError(f"Unsupported ADMET backend: {backend!r} (expected 'auto', 'admet-ai', or 'rdkit')")
+
+    py_exe: Path | None = None
+    if eff_backend != "rdkit":
+        py_exe = Path(python_exe) if python_exe is not None else resolve_admet_python(config)
+        if py_exe is not None and not py_exe.is_file():
+            py_exe = None
+        if eff_backend == "admet-ai" and py_exe is None:
+            raise RuntimeError(
+                "ADMET-AI plugin is not installed. "
+                "Install it from Environment -> Plugins or run: carbondock-cli install-tool admet-ai"
+            )
+        use_ml = py_exe is not None
+    else:
+        use_ml = False
 
     cache = ADMETCache(project.db_path) if use_cache else None
     results: dict[str, dict[str, Any]] = {}
-    to_compute: dict[str, str] = {}
-    smiles_by_lig: dict[str, str] = {}
 
+    if not use_ml:
+        for lig in project.ligands:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("ADMET prediction cancelled by user.")
+            smi = _ligand_smiles(lig)
+            if not smi:
+                continue
+            cache_key = compute_admet_cache_key(smi, "rdkit_empirical")
+            if cache is not None:
+                cached = cache.get(cache_key)
+                if cached is not None and cached.get("predictions"):
+                    lig.admet_profile = cached
+                    results[lig.id] = cached
+                    continue
+            try:
+                profile = predict_admet_rdkit(smi)
+            except Exception:  # noqa: BLE001
+                continue
+            lig.admet_profile = profile
+            results[lig.id] = profile
+            if cache is not None:
+                cache.put(cache_key, profile)
+        if save:
+            save_project(project)
+        return results
+
+    assert py_exe is not None
+    to_compute: dict[str, str] = {}
     for lig in project.ligands:
         smi = _ligand_smiles(lig)
         if not smi:
             continue
-        smiles_by_lig[lig.id] = smi
         if cache is not None:
             cached = cache.get(compute_admet_cache_key(smi))
-            if cached is not None and cached.get("predictions"):
+            if cached is not None and cached.get("predictions") and cached.get("basis") != "rdkit_empirical":
                 lig.admet_profile = cached
                 results[lig.id] = cached
                 continue
@@ -421,3 +465,18 @@ def predict_admet_for_project(
     if save:
         save_project(project)
     return results
+
+
+__all__ = [
+    "ADMET_DISCLAIMER",
+    "ADMET_ENDPOINTS",
+    "ADMETEndpointSpec",
+    "RDKIT_ADMET_DISCLAIMER",
+    "assess_admet_applicability",
+    "has_admet_ai",
+    "predict_admet_for_project",
+    "predict_admet_rdkit",
+    "resolve_admet_python",
+    "run_admet_ipc",
+    "summarize_admet_profile",
+]

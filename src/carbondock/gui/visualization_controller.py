@@ -187,31 +187,22 @@ class VisualizationController:
         mw = self._mw
         proj = mw.project
         if proj is None or not proj.ligands:
-            QMessageBox.warning(mw, "No Ligands", "Load a project with ligands before running ADMET-AI.")
+            QMessageBox.warning(mw, "No Ligands", "Load a project with ligands before running ADMET.")
             return
-        if not has_admet_ai(mw.config):
-            msg = QMessageBox(mw)
-            msg.setIcon(QMessageBox.Icon.Information)
-            msg.setWindowTitle("ADMET-AI Plugin Not Installed")
-            msg.setText(
-                "ADMET-AI runs inside an isolated optional plugin environment (~1.5–2.5 GB).\n"
-                "Open the installer for ADMET-AI now?"
-            )
-            install_btn = msg.addButton("Install Now...", QMessageBox.ButtonRole.AcceptRole)
-            msg.addButton(QMessageBox.StandardButton.Cancel)
-            msg.exec()
-            if msg.clickedButton() is install_btn:
-                mw._install_component_interactive("admet-ai")
-            return
-
+        use_ml = has_admet_ai(mw.config)
+        backend = "admet-ai" if use_ml else "rdkit"
         cfg = mw.config
         cancel_event = mw._cancel_event
-        mw.results_tab.set_admet_running(True, "ADMET: Running…")
+        mw.results_tab.set_admet_running(
+            True,
+            "ADMET-AI: Running…" if use_ml else "ADMET (RDKit): Running…",
+        )
 
         def _task() -> dict[str, dict]:
             return predict_admet_for_project(
                 proj,
                 config=cfg,
+                backend=backend,
                 use_cache=True,
                 cancel_event=cancel_event,
                 save=True,
@@ -223,13 +214,26 @@ class VisualizationController:
                 select_ligand_id=mw.results_tab._current_ligand.id if mw.results_tab._current_ligand else None,
                 recompute_rmsd=False,
             )
-            mw.activity_log.append_log(
-                "success",
-                f"ADMET-AI (ML) predictions complete for {len(results)}/{len(proj.ligands)} ligand(s).",
-                source="RDKit / Prep",
-            )
+            if use_ml:
+                mw.activity_log.append_log(
+                    "success",
+                    f"ADMET-AI (ML) predictions complete for {len(results)}/{len(proj.ligands)} ligand(s).",
+                    source="RDKit / Prep",
+                )
+            else:
+                mw.activity_log.append_log(
+                    "info",
+                    f"ADMET-AI plugin not installed — computed RDKit Empirical ADMET "
+                    f"(ESOL, BOILED-Egg, Pfizer 3/75, PAINS/Brenk) for {len(results)}/{len(proj.ligands)} ligand(s). "
+                    "Install ADMET-AI via Environment -> Plugins for deep-learning predictions.",
+                    source="RDKit / Prep",
+                )
 
-        mw._submit_worker(FunctionWorker("admet_batch", _task), busy_message="Running ADMET-AI (ML)...", on_finished=_done)
+        mw._submit_worker(
+            FunctionWorker("admet_batch", _task),
+            busy_message="Running ADMET-AI (ML)..." if use_ml else "Computing RDKit Empirical ADMET...",
+            on_finished=_done,
+        )
 
     def import_experimental_assays(self, table_path: str) -> None:
         from carbondock.analysis.medchem_sar import import_experimental_assays

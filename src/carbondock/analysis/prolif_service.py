@@ -112,6 +112,109 @@ def build_report_from_prolif_records(
     )
 
 
+def _repair_mol_for_prolif(mol: Any, chem_mod: Any) -> Any:
+    """Prune spurious extra bonds on over-valent hydrogens and sanitize gracefully for ProLIF."""
+    if mol is None or not hasattr(mol, "GetAtoms"):
+        return mol
+    rw = chem_mod.RWMol(mol)
+    conf = mol.GetConformer() if mol.GetNumConformers() > 0 else None
+    bonds_to_remove: list[tuple[int, int]] = []
+    for atom in mol.GetAtoms():
+        if atom.GetAtomicNum() != 1 or atom.GetDegree() <= 1:
+            continue
+        h_idx = atom.GetIdx()
+        h_pos = conf.GetAtomPosition(h_idx) if conf is not None else None
+        neighbors: list[tuple[int, float, int]] = []
+        for nb in atom.GetNeighbors():
+            nb_idx = nb.GetIdx()
+            if h_pos is not None and conf is not None:
+                dist = float(h_pos.Distance(conf.GetAtomPosition(nb_idx)))
+            else:
+                dist = 0.0
+            neighbors.append((0 if nb.GetAtomicNum() > 1 else 1, dist, nb_idx))
+        neighbors.sort()
+        # Keep exactly one shortest bond (preferring a heavy atom)
+        for _rank, _dist, drop_idx in neighbors[1:]:
+            edge = (min(h_idx, drop_idx), max(h_idx, drop_idx))
+            if edge not in bonds_to_remove:
+                bonds_to_remove.append(edge)
+    for a_idx, b_idx in bonds_to_remove:
+        rw.RemoveBond(a_idx, b_idx)
+
+    repaired = rw.GetMol()
+    try:
+        chem_mod.SanitizeMol(repaired)
+    except Exception:  # noqa: BLE001
+        sanitize_flags = getattr(chem_mod, "SanitizeFlags", None)
+        if sanitize_flags is not None:
+            for mask in (
+                sanitize_flags.SANITIZE_ALL ^ sanitize_flags.SANITIZE_PROPERTIES,
+                sanitize_flags.SANITIZE_ALL ^ sanitize_flags.SANITIZE_PROPERTIES ^ sanitize_flags.SANITIZE_KEKULIZE,
+            ):
+                try:
+                    chem_mod.SanitizeMol(repaired, sanitizeOps=mask)
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+        if hasattr(repaired, "UpdatePropertyCache"):
+            repaired.UpdatePropertyCache(strict=False)
+    return repaired
+
+
+def _load_receptor_for_prolif(rec_path: Path, plf: Any, mda: Any, chem_mod: Any) -> Any:
+    """Load receptor via MDAnalysis, falling back to RDKit PDB + H-valence repair when guessing fails."""
+    try:
+        u = mda.Universe(str(rec_path))
+        return plf.Molecule.from_mda(u)
+    except Exception:  # noqa: BLE001
+        rd_rec = chem_mod.MolFromPDBFile(str(rec_path), removeHs=False, sanitize=False)
+        if rd_rec is None:
+            rd_rec = chem_mod.MolFromPDBFile(
+                str(rec_path),
+                removeHs=False,
+                proximityBonding=False,
+                sanitize=False,
+            )
+        if rd_rec is None:
+            raise ValueError(f"RDKit could not parse receptor PDB for ProLIF: {rec_path}")
+        rd_rec = _repair_mol_for_prolif(rd_rec, chem_mod)
+        return plf.Molecule.from_rdkit(rd_rec)
+
+
+def _load_ligand_mol(path: Path, chem_mod: Any) -> Any:
+    """Load a ligand pose with RDKit, retrying without strict sanitize + H-valence repair if needed."""
+    ext = path.suffix.lower()
+    if ext in {".sdf", ".sd", ".mol"}:
+        rd_mol = chem_mod.MolFromMolFile(str(path), removeHs=False)
+        if rd_mol is None:
+            try:
+                raw = chem_mod.MolFromMolFile(str(path), removeHs=False, sanitize=False)
+                if raw is not None:
+                    rd_mol = _repair_mol_for_prolif(raw, chem_mod)
+            except TypeError:
+                pass
+        return rd_mol
+    if ext == ".mol2":
+        rd_mol = chem_mod.MolFromMol2File(str(path), removeHs=False)
+        if rd_mol is None:
+            try:
+                raw = chem_mod.MolFromMol2File(str(path), removeHs=False, sanitize=False)
+                if raw is not None:
+                    rd_mol = _repair_mol_for_prolif(raw, chem_mod)
+            except TypeError:
+                pass
+        return rd_mol
+    rd_mol = chem_mod.MolFromPDBFile(str(path), removeHs=False)
+    if rd_mol is None:
+        try:
+            raw = chem_mod.MolFromPDBFile(str(path), removeHs=False, sanitize=False)
+            if raw is not None:
+                rd_mol = _repair_mol_for_prolif(raw, chem_mod)
+        except TypeError:
+            pass
+    return rd_mol
+
+
 def analyze_pose_prolif(
     receptor_pdb: Path | str,
     ligand_pose_path: Path | str,
@@ -148,28 +251,16 @@ def analyze_pose_prolif(
     if not lig_path.is_file():
         raise FileNotFoundError(f"Ligand pose file not found: {lig_path}")
 
-    u = mda.Universe(str(rec_path))
-    prot = plf.Molecule.from_mda(u)
+    prot = _load_receptor_for_prolif(rec_path, plf, mda, Chem)
 
-    ext = lig_path.suffix.lower()
-    if ext in {".sdf", ".sd", ".mol"}:
-        rd_mol = Chem.MolFromMolFile(str(lig_path), removeHs=False)
-    elif ext == ".mol2":
-        rd_mol = Chem.MolFromMol2File(str(lig_path), removeHs=False)
-    else:
-        rd_mol = Chem.MolFromPDBFile(str(lig_path), removeHs=False)
+    rd_mol = _load_ligand_mol(lig_path, Chem)
     if rd_mol is None and sdf_cand is not None and lig_path == sdf_cand:
         fallback_path = Path(ligand_pose_path)
         if fallback_path.is_file():
-            fext = fallback_path.suffix.lower()
-            if fext == ".mol2":
-                rd_mol = Chem.MolFromMol2File(str(fallback_path), removeHs=False)
-            elif fext in {".sdf", ".sd", ".mol"}:
-                rd_mol = Chem.MolFromMolFile(str(fallback_path), removeHs=False)
-            else:
-                rd_mol = Chem.MolFromPDBFile(str(fallback_path), removeHs=False)
+            rd_mol = _load_ligand_mol(fallback_path, Chem)
     if rd_mol is None:
         raise ValueError(f"RDKit could not parse ligand pose for ProLIF: {lig_path}")
+    rd_mol = _repair_mol_for_prolif(rd_mol, Chem)
     lig_mol = plf.Molecule.from_rdkit(rd_mol)
 
     fp = plf.Fingerprint()

@@ -292,11 +292,21 @@ def test_prolif_sdf_preference_consensus_and_evidence(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_cli_admet_missing_and_mocked(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     proj = _sample_project(tmp_path)
+    # Strict --backend admet-ai fails clearly when plugin is absent
     with patch("carbondock.core.logging_setup.configure_terminal_logging"), \
          patch("carbondock.analysis.admet_service.has_admet_ai", return_value=False):
-        rc = cli_main(["admet", str(proj.manifest_path)])
+        rc = cli_main(["admet", str(proj.manifest_path), "--backend", "admet-ai"])
     assert rc == 1
     assert "install-tool admet-ai" in capsys.readouterr().err
+
+    # Default --backend auto falls back cleanly to RDKit Empirical
+    with patch("carbondock.core.logging_setup.configure_terminal_logging"), \
+         patch("carbondock.analysis.admet_service.has_admet_ai", return_value=False), \
+         patch("carbondock.analysis.admet_service.resolve_admet_python", return_value=None):
+        rc_auto = cli_main(["admet", str(proj.manifest_path)])
+    assert rc_auto == 0
+    out_auto = capsys.readouterr().out
+    assert "lig_0001" in out_auto and "rdkit_empirical" in out_auto and "Empirical RDKit ADMET" in out_auto
 
     fake_prof = {
         "lig_0001": summarize_admet_profile(
@@ -311,6 +321,164 @@ def test_cli_admet_missing_and_mocked(tmp_path: Path, capsys: pytest.CaptureFixt
     assert rc_ok == 0
     out = capsys.readouterr().out
     assert "lig_0001" in out and "0.42" in out and "ML ADMET" in out
+
+
+@pytest.mark.unit
+def test_prolif_repairs_overvalent_hydrogens_on_receptor(tmp_path: Path) -> None:
+    from carbondock.analysis.prolif_service import has_prolif
+
+    if not has_prolif():
+        pytest.skip("ProLIF / MDAnalysis not installed in this environment")
+
+    rec_pdb = tmp_path / "close_h.pdb"
+    rec_pdb.write_text(
+        "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00           N\n"
+        "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00  0.00           C\n"
+        "ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00  0.00           C\n"
+        "ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00  0.00           O\n"
+        "ATOM      5  H1  ALA A   1       0.000   0.950   0.000  1.00  0.00           H\n"
+        "ATOM      6  H2  ALA A   1       0.350   0.950   0.000  1.00  0.00           H\n"
+        "END\n",
+        encoding="utf-8",
+    )
+    lig_pdb = tmp_path / "lig.pdb"
+    lig_pdb.write_text(
+        "HETATM    1  O1  LIG Z   1       0.000   2.800   0.000  1.00  0.00           O\n"
+        "HETATM    2  H1  LIG Z   1       0.000   3.760   0.000  1.00  0.00           H\n"
+        "HETATM    3  C1  LIG Z   1       1.200   2.800   0.000  1.00  0.00           C\n"
+        "END\n",
+        encoding="utf-8",
+    )
+    rep = analyze_pose_prolif(rec_pdb, lig_pdb, ligand_id="lig_0001", ligand_name="TestLig", pose_id=1)
+    assert rep.version == "prolif"
+    assert any(i.res_type == "ALA" and i.res_nr == "1" and i.res_chain == "A" for i in rep.all_interactions())
+
+
+@pytest.mark.unit
+def test_rdkit_empirical_admet_fallback_and_exports(tmp_path: Path) -> None:
+    import zipfile
+    from carbondock.analysis.admet_service import RDKIT_ADMET_DISCLAIMER, predict_admet_rdkit
+
+    # Aniline/nitroaromatic with basic amine + high lipophilicity should flag alerts
+    prof = predict_admet_rdkit("CC(=O)Oc1ccccc1C(=O)O")
+    assert prof["basis"] == "rdkit_empirical"
+    assert prof["disclaimer"] == RDKIT_ADMET_DISCLAIMER
+    assert "Solubility_AqSolDB" in prof["predictions"]
+    assert "HIA_Hou" in prof["predictions"]
+    assert "BBB_Martins" in prof["predictions"]
+    assert "hERG" in prof["predictions"]
+    assert "AMES" in prof["predictions"]
+    assert "DILI" in prof["predictions"]
+    assert prof["empirical_rules"]["pfizer_3_75"] in {"pass", "fail"}
+
+    proj = _sample_project(tmp_path)
+    with patch("carbondock.analysis.admet_service.resolve_admet_python", return_value=None):
+        out = predict_admet_for_project(proj, backend="auto", use_cache=True, save=True)
+    assert "lig_0001" in out
+    assert out["lig_0001"]["basis"] == "rdkit_empirical"
+    assert "admet_ai" not in proj.used_tools
+    assert "admet_ai" not in {c.key for c in collect_used_citations(proj)}
+
+    # Separate cache namespace: ML cache key must not collide with RDKit Empirical
+    cache = ADMETCache(proj.db_path)
+    smi = proj.ligands[0].standardized_smiles
+    assert cache.get(compute_admet_cache_key(smi, "rdkit_empirical")) is not None
+    assert cache.get(compute_admet_cache_key(smi)) is None
+
+    # Honest Evidence Dimension 5 & export headers
+    ev = build_compound_evidence(proj.ligands[0], project=proj)
+    dim5 = next(d for d in ev.dimensions if d.key == "admet_applicability")
+    assert any("(RDKit Empirical)" in item for item in dim5.details)
+
+    xlsx_out = export_series_xlsx(proj, [], tmp_path / "emp.xlsx")
+    with zipfile.ZipFile(xlsx_out) as zf:
+        wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+    assert "ADMET Predictions" in wb_xml
+    assert "RDKit Empirical" in shared
+
+    html_out = export_html_report(proj, tmp_path / "emp.html", reports=[])
+    html_txt = html_out.read_text(encoding="utf-8")
+    assert "ADMET Predictions (RDKit Empirical)" in html_txt
+
+
+@pytest.mark.gui
+def test_qtbot_sar_ifp_matrix_loads_all_ligands_from_disk(qtbot, tmp_path: Path) -> None:
+    from carbondock.gui.results_panel import ResultsTab
+
+    rec = tmp_path / "rec.pdb"
+    rec.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\nEND\n", encoding="utf-8")
+    proj = Project(
+        name="MultiIFP",
+        location=tmp_path,
+        selected_engines=[DockingProgram.VINA],
+        target=Receptor(name="Target", source_path=rec),
+    )
+    create_project_dirs(proj)
+
+    xml_template = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<report><plipversion>2.3.0</plipversion>"
+        '<bindingsite id="1"><identifiers><hetid>LIG</hetid><chain>Z</chain><position>1</position>'
+        "<composite>False</composite></identifiers><interactions>"
+        "<hydrogen_bonds><hydrogen_bond>"
+        "<resnr>{resnr}</resnr><restype>{restype}</restype><reschain>A</reschain>"
+        "<dist_h-a>2.10</dist_h-a><dist_d-a>2.95</dist_d-a><don_angle>160.0</don_angle>"
+        "<sidechain>False</sidechain><protisdon>True</protisdon>"
+        "</hydrogen_bond></hydrogen_bonds>"
+        "</interactions></bindingsite></report>"
+    )
+    for idx, (lig_id, name, resnr, restype) in enumerate(
+        (
+            ("lig_0001", "Cocrystal", "10", "MET"),
+            ("lig_0002", "AnalogA", "12", "ASP"),
+            ("lig_0003", "AnalogB", "14", "GLU"),
+        ),
+        start=1,
+    ):
+        pose_pdb = tmp_path / f"{lig_id}.pdb"
+        pose_pdb.write_text(
+            "HETATM    1  C1  LIG Z   1       1.000   0.000   0.000  1.00  0.00           C\nEND\n",
+            encoding="utf-8",
+        )
+        plip_dir = proj.ligand_results_dir(lig_id) / "plip" / "pose_01"
+        plip_dir.mkdir(parents=True, exist_ok=True)
+        xml_path = plip_dir / "report.xml"
+        xml_path.write_text(xml_template.format(resnr=resnr, restype=restype), encoding="utf-8")
+        proj.add_ligand(
+            LigandItem(
+                id=lig_id,
+                name=name,
+                source_path=pose_pdb,
+                format="pdb",
+                status=LigandStatus.COMPLETED,
+                target_poses=[
+                    PoseResult(
+                        pose_id=1,
+                        affinity_kcal=-9.0 + idx * 0.5,
+                        pdb_path=pose_pdb,
+                        plip_report_path=xml_path,
+                    )
+                ],
+            )
+        )
+    save_project(proj)
+
+    tab = ResultsTab(config=CarbonDockConfig())
+    qtbot.addWidget(tab)
+    try:
+        # Must populate ALL 3 ligands in the IFP matrix without clicking rows 2 & 3!
+        tab.set_project(proj)
+        assert tab.sar_panel.ifp_table.rowCount() == 3
+        labels = [tab.sar_panel.ifp_table.item(r, 0).text() for r in range(3)]
+        assert any("Cocrystal" in lbl for lbl in labels)
+        assert any("AnalogA" in lbl for lbl in labels)
+        assert any("AnalogB" in lbl for lbl in labels)
+        assert "3/3 Ligand(s)" in tab.sar_panel.ifp_pill.text()
+        assert tab.sar_panel.ifp_batch_btn.isHidden()
+    finally:
+        tab.close()
+        tab.deleteLater()
 
 
 @pytest.mark.gui

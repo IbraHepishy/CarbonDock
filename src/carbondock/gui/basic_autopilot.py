@@ -3,24 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QProgressBar,
     QPushButton,
-    QScrollArea,
-    QSizePolicy,
     QStackedWidget,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -37,77 +29,32 @@ from carbondock.core.autopilot import (
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import Project
 from carbondock.core.paths import ToolRegistry
-from carbondock.gui.busy_indicator import MolecularSpinnerWidget
-from carbondock.gui.chemistry_backdrop import ChemistryBackdropWidget
+from carbondock.gui.basic_autopilot_screens import (
+    _PRESET_CHIPS,
+    _PRESET_ICONS,
+    _RUN_STAGES,
+    _PresetCardButton,
+    _make_step_circle,
+    _make_summary_row,
+    build_run_screen,
+    build_setup_screen,
+)
 from carbondock.gui.icons import svg_icon, svg_pixmap
 from carbondock.gui.molecule_2d_preview import _load_rdkit_mol, _render_mol_png
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
-
-_RUN_STAGES: tuple[tuple[str, str], ...] = (
-    ("Prepare Receptor & Ligands", "shield-check"),
-    ("Resolve Binding Pocket (Co-Crystal / Auto-Pocket)", "target"),
-    ("Docking & 5-Layer Pose Audit", "play"),
-    ("Interactions & 6-Dim Evidence Profile", "results"),
-)
-
-_PRESET_ICONS: dict[str, str] = {
-    "quick_screen": "zap",
-    "balanced": "sliders",
-    "protocol_validated": "shield-check",
-}
-
-_PRESET_CHIPS: dict[str, str] = {
-    "quick_screen": "Vina · Exh 8 · Fast",
-    "balanced": "Consensus · PLIP",
-    "protocol_validated": "Redock ≤ 2.0 Å",
-}
-
-
-def _make_step_circle(num: str, parent: QWidget) -> QLabel:
-    lbl = QLabel(num, parent)
-    lbl.setProperty("step_circle", True)
-    lbl.setFixedSize(22, 22)
-    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    return lbl
-
-
-def _make_summary_row(key: str, val: str, parent: QWidget) -> tuple[QFrame, QLabel]:
-    row = QFrame(parent)
-    row.setProperty("summary_row", True)
-    lay = QHBoxLayout(row)
-    lay.setContentsMargins(0, 6, 0, 6)
-    lay.setSpacing(10)
-    k_lbl = QLabel(key, row)
-    k_lbl.setProperty("role", "summary_key")
-    v_lbl = QLabel(val, row)
-    v_lbl.setProperty("role", "summary_val")
-    v_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    v_lbl.setWordWrap(True)
-    lay.addWidget(k_lbl, 0)
-    lay.addWidget(v_lbl, 1)
-    return row, v_lbl
-
-
-class _PresetCardButton(QPushButton):
-    """Checkable preset card button whose sizeHint honors its internal layout."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty("preset_card", True)
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-
-    def sizeHint(self) -> QSize:
-        lay = self.layout()
-        if lay is not None:
-            hint = lay.sizeHint()
-            return QSize(max(160, hint.width()), max(92, hint.height()))
-        return QSize(180, 96)
-
-    def minimumSizeHint(self) -> QSize:
-        return QSize(140, 88)
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import (
+        QCheckBox,
+        QComboBox,
+        QLabel,
+        QLineEdit,
+        QListWidget,
+        QProgressBar,
+        QTextEdit,
+    )
+    from carbondock.gui.busy_indicator import MolecularSpinnerWidget
+    from carbondock.gui.chemistry_backdrop import ChemistryBackdropWidget
 
 
 class BasicAutopilotWidget(QWidget):
@@ -125,6 +72,79 @@ class BasicAutopilotWidget(QWidget):
     run_autopilot_requested = Signal(str)  # preset_id
     cancel_requested = Signal()
     switch_to_advanced_requested = Signal()
+
+    if TYPE_CHECKING:
+        _setup_body: QWidget
+        setup_backdrop: ChemistryBackdropWidget
+        pipeline_banner: QFrame
+        _banner_badges: list[tuple[QFrame, QLabel, str]]
+        _banner_sub_lbls: list[QLabel]
+        receptor_state_pill: QLabel
+        browse_rec_btn: QPushButton
+        pdb_fetch_edit: QLineEdit
+        fetch_rec_btn: QPushButton
+        receptor_status_lbl: QLabel
+        meta_chains_chip: QLabel
+        meta_site_chip: QLabel
+        meta_ph_chip: QLabel
+        pocket_summary_lbl: QLabel
+        ccd_status_lbl: QLabel
+        cocrystal_lbl: QLabel
+        cocrystal_combo: QComboBox
+        add_cocrystal_btn: QPushButton
+        redock_ref_cb: QCheckBox
+        ligand_summary_lbl: QLabel
+        clear_lig_btn: QPushButton
+        add_lig_btn: QPushButton
+        paste_smiles_btn: QPushButton
+        smiles_drawer: QWidget
+        smiles_text: QTextEdit
+        import_smiles_btn: QPushButton
+        ligand_list: QListWidget
+        lig_preview_card: QFrame
+        basic_mol_preview_lbl: QLabel
+        basic_mol_props_lbl: QLabel
+        preset_btns: dict[str, QPushButton]
+        preset_title_lbls: dict[str, QLabel]
+        preset_desc_lbls: dict[str, QLabel]
+        preset_badge_lbls: dict[str, QLabel]
+        _preset_icon_lbls: dict[str, QLabel]
+        summary_preset_pill: QLabel
+        ready_rec_pill: QLabel
+        ready_poc_pill: QLabel
+        ready_lig_pill: QLabel
+        sum_receptor_lbl: QLabel
+        sum_pocket_lbl: QLabel
+        sum_ligands_lbl: QLabel
+        sum_engines_lbl: QLabel
+        sum_rule_lbl: QLabel
+        plan_preview: QTextEdit
+        go_run_btn: QPushButton
+        _run_page: QWidget
+        run_backdrop: ChemistryBackdropWidget
+        run_spinner: MolecularSpinnerWidget
+        elapsed_lbl: QLabel
+        run_subtitle_lbl: QLabel
+        stage_rows: list[QFrame]
+        stage_icon_lbls: list[tuple[QLabel, str]]
+        stage_labels: list[QLabel]
+        stage_badges: list[QLabel]
+        run_progress: QProgressBar
+        run_status_lbl: QLabel
+        run_autopilot_btn: QPushButton
+        cancel_btn: QPushButton
+        view_results_btn: QPushButton
+        run_summary_card: QFrame
+        run_summary_preset_pill: QLabel
+        run_ready_rec_pill: QLabel
+        run_ready_poc_pill: QLabel
+        run_ready_lig_pill: QLabel
+        run_sum_receptor_lbl: QLabel
+        run_sum_pocket_lbl: QLabel
+        run_sum_ligands_lbl: QLabel
+        run_sum_engines_lbl: QLabel
+        run_sum_rule_lbl: QLabel
+        run_plan_preview: QTextEdit
 
     def __init__(
         self,
@@ -194,8 +214,8 @@ class BasicAutopilotWidget(QWidget):
         self.screen_stack = QStackedWidget(self)
         self.screen_stack.setObjectName("basic_screen_stack")
 
-        self.screen_setup = self._build_setup_screen()
-        self.screen_run = self._build_run_screen()
+        self.screen_setup = build_setup_screen(self)
+        self.screen_run = build_run_screen(self)
         self.screen_results = QWidget(self.screen_stack)
         self.screen_results.setObjectName("basic_screen_results")
         self.results_host_layout = QVBoxLayout(self.screen_results)
@@ -209,613 +229,6 @@ class BasicAutopilotWidget(QWidget):
 
         self.go_to_screen(0)
         self.apply_theme(self._theme)
-
-    # ------------------------------------------------------------------
-    # Screen builders
-    # ------------------------------------------------------------------
-
-    def _build_setup_screen(self) -> QWidget:
-        scroll = QScrollArea(self.screen_stack)
-        scroll.setObjectName("basic_screen_setup")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.viewport().setObjectName("scroll_viewport")
-
-        body = QWidget(scroll)
-        body.setObjectName("scroll_body")
-        self._setup_body = body
-        self.setup_backdrop = ChemistryBackdropWidget(body, object_name="basic_chemistry_backdrop")
-        self.setup_backdrop.lower()
-        body.installEventFilter(self)
-
-        page_lay = QVBoxLayout(body)
-        page_lay.setContentsMargins(18, 10, 18, 12)
-        page_lay.setSpacing(10)
-
-        # Top graphical 3-stage pipeline readiness banner
-        self.pipeline_banner = QFrame(body)
-        self.pipeline_banner.setObjectName("basic_pipeline_banner")
-        self.pipeline_banner.setProperty("autopilot_banner", True)
-        bn_lay = QHBoxLayout(self.pipeline_banner)
-        bn_lay.setContentsMargins(14, 7, 14, 7)
-        bn_lay.setSpacing(10)
-        self._banner_badges: list[tuple[QFrame, QLabel, str]] = []
-        self._banner_sub_lbls: list[QLabel] = []
-        for s_idx, (st_title, st_sub, st_icon) in enumerate(
-            (
-                ("Target & Pocket", "Load PDB / Fetch", "protein"),
-                ("Ligands & Preset", "2D preview & protocol", "flask"),
-                ("Dock, Audit & Evidence", "Pose Audit + PLIP", "results"),
-            )
-        ):
-            if s_idx > 0:
-                arr = QLabel("›", self.pipeline_banner)
-                arr.setProperty("role", "step_chevron")
-                bn_lay.addWidget(arr)
-            badge_box = QFrame(self.pipeline_banner)
-            badge_box.setProperty("autopilot_icon_badge", "pending")
-            badge_box.setFixedSize(32, 32)
-            bb_lay = QHBoxLayout(badge_box)
-            bb_lay.setContentsMargins(0, 0, 0, 0)
-            ic_lbl = QLabel(badge_box)
-            ic_lbl.setFixedSize(16, 16)
-            ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            bb_lay.addWidget(ic_lbl)
-            bn_lay.addWidget(badge_box)
-
-            tx = QVBoxLayout()
-            tx.setSpacing(1)
-            tl = QLabel(st_title, self.pipeline_banner)
-            tl.setProperty("role", "step_title")
-            sl_lbl = QLabel(st_sub, self.pipeline_banner)
-            sl_lbl.setProperty("role", "step_sub")
-            tx.addWidget(tl)
-            tx.addWidget(sl_lbl)
-            bn_lay.addLayout(tx, 1)
-            self._banner_badges.append((badge_box, ic_lbl, st_icon))
-            self._banner_sub_lbls.append(sl_lbl)
-        page_lay.addWidget(self.pipeline_banner)
-
-        outer = QHBoxLayout()
-        outer.setSpacing(14)
-        page_lay.addLayout(outer, 1)
-
-        # Left column (7): 3 numbered cards
-        left_col = QVBoxLayout()
-        left_col.setSpacing(12)
-
-        # Card 1 — Target Receptor
-        rec_card = QFrame(body)
-        rec_card.setObjectName("basic_receptor_group")
-        rec_card.setProperty("surface", "card")
-        rl = QVBoxLayout(rec_card)
-        rl.setContentsMargins(16, 14, 16, 14)
-        rl.setSpacing(8)
-
-        rec_hdr = QHBoxLayout()
-        rec_hdr.setSpacing(8)
-        rec_hdr.addWidget(_make_step_circle("1", rec_card))
-        rec_title = QLabel("Target Receptor", rec_card)
-        rec_title.setProperty("role", "card_title")
-        rec_hdr.addWidget(rec_title)
-        rec_hdr.addStretch(1)
-        self.receptor_state_pill = QLabel("Empty", rec_card)
-        self.receptor_state_pill.setProperty("pill", "neutral")
-        rec_hdr.addWidget(self.receptor_state_pill)
-        rl.addLayout(rec_hdr)
-
-        rec_act = QHBoxLayout()
-        rec_act.setSpacing(8)
-        self.browse_rec_btn = QPushButton("Load PDB / mmCIF", rec_card)
-        self.browse_rec_btn.setObjectName("basic_btn_browse_receptor")
-        self.pdb_fetch_edit = QLineEdit(rec_card)
-        self.pdb_fetch_edit.setObjectName("basic_pdb_fetch_edit")
-        self.pdb_fetch_edit.setPlaceholderText("PDB ID (e.g. 4UWH) or UniProt accession")
-        self.fetch_rec_btn = QPushButton("Fetch", rec_card)
-        self.fetch_rec_btn.setObjectName("basic_btn_fetch_receptor")
-        rec_act.addWidget(self.browse_rec_btn)
-        rec_act.addWidget(self.pdb_fetch_edit, 1)
-        rec_act.addWidget(self.fetch_rec_btn)
-        rl.addLayout(rec_act)
-
-        self.receptor_status_lbl = QLabel("No receptor loaded yet.", rec_card)
-        self.receptor_status_lbl.setObjectName("basic_receptor_status")
-        self.receptor_status_lbl.setWordWrap(True)
-        rl.addWidget(self.receptor_status_lbl)
-
-        meta_chips_row = QHBoxLayout()
-        meta_chips_row.setSpacing(6)
-        self.meta_chains_chip = QLabel("Chains: —", rec_card)
-        self.meta_chains_chip.setProperty("role", "basic_meta_chip")
-        self.meta_site_chip = QLabel("Site: Auto-Pocket", rec_card)
-        self.meta_site_chip.setProperty("role", "basic_meta_chip")
-        self.meta_ph_chip = QLabel(f"pH {self._config.project.default_ph:.1f}", rec_card)
-        self.meta_ph_chip.setProperty("role", "basic_meta_chip")
-        meta_chips_row.addWidget(self.meta_chains_chip)
-        meta_chips_row.addWidget(self.meta_site_chip)
-        meta_chips_row.addWidget(self.meta_ph_chip)
-        meta_chips_row.addStretch(1)
-        rl.addLayout(meta_chips_row)
-
-        pocket_box = QFrame(rec_card)
-        pocket_box.setProperty("surface", "subtle")
-        pb_lay = QVBoxLayout(pocket_box)
-        pb_lay.setContentsMargins(10, 8, 10, 8)
-        pb_lay.setSpacing(6)
-
-        self.pocket_summary_lbl = QLabel("Default Pocket: Auto-Pocket fallback ready.", pocket_box)
-        self.pocket_summary_lbl.setObjectName("basic_pocket_summary")
-        self.pocket_summary_lbl.setWordWrap(True)
-        self.pocket_summary_lbl.setProperty("role", "muted")
-        pb_lay.addWidget(self.pocket_summary_lbl)
-
-        self.ccd_status_lbl = QLabel("", pocket_box)
-        self.ccd_status_lbl.setObjectName("basic_ccd_status_lbl")
-        self.ccd_status_lbl.setProperty("pill", "info")
-        self.ccd_status_lbl.setWordWrap(True)
-        self.ccd_status_lbl.hide()
-        pb_lay.addWidget(self.ccd_status_lbl)
-
-        cc_row = QHBoxLayout()
-        cc_row.setSpacing(8)
-        self.cocrystal_lbl = QLabel("Co-Crystal Site:", pocket_box)
-        self.cocrystal_combo = QComboBox(pocket_box)
-        self.cocrystal_combo.setObjectName("basic_cocrystal_combo")
-        self.add_cocrystal_btn = QPushButton("Add Co-Crystal to Ligands", pocket_box)
-        self.add_cocrystal_btn.setObjectName("basic_btn_add_cocrystal")
-        self.add_cocrystal_btn.setToolTip(
-            "Extract the selected co-crystal ligand and add it to your ligand list for Redock Gate validation"
-        )
-        cc_row.addWidget(self.cocrystal_lbl)
-        cc_row.addWidget(self.cocrystal_combo, 1)
-        cc_row.addWidget(self.add_cocrystal_btn)
-        pb_lay.addLayout(cc_row)
-        self.cocrystal_lbl.hide()
-        self.cocrystal_combo.hide()
-        self.add_cocrystal_btn.hide()
-
-        self.redock_ref_cb = QCheckBox("Add selected co-crystal to ligands for Redock Gate", pocket_box)
-        self.redock_ref_cb.setObjectName("basic_chk_redock_ref")
-        self.redock_ref_cb.setChecked(False)
-        self.redock_ref_cb.hide()
-        pb_lay.addWidget(self.redock_ref_cb)
-        rl.addWidget(pocket_box)
-        left_col.addWidget(rec_card)
-
-        # Card 2 — Add Ligands (5:7 inner split)
-        lig_card = QFrame(body)
-        lig_card.setObjectName("basic_ligands_group")
-        lig_card.setProperty("surface", "card")
-        ll = QVBoxLayout(lig_card)
-        ll.setContentsMargins(16, 14, 16, 14)
-        ll.setSpacing(8)
-
-        lig_hdr = QHBoxLayout()
-        lig_hdr.setSpacing(8)
-        lig_hdr.addWidget(_make_step_circle("2", lig_card))
-        lig_title = QLabel("Add Ligands", lig_card)
-        lig_title.setProperty("role", "card_title")
-        lig_hdr.addWidget(lig_title)
-        lig_hdr.addStretch(1)
-        self.ligand_summary_lbl = QLabel("0 queued", lig_card)
-        self.ligand_summary_lbl.setObjectName("basic_ligand_summary_lbl")
-        self.ligand_summary_lbl.setProperty("pill", "neutral")
-        lig_hdr.addWidget(self.ligand_summary_lbl)
-        self.clear_lig_btn = QPushButton("Clear", lig_card)
-        self.clear_lig_btn.setObjectName("basic_btn_clear_ligands")
-        self.clear_lig_btn.setProperty("variant", "ghost")
-        lig_hdr.addWidget(self.clear_lig_btn)
-        ll.addLayout(lig_hdr)
-
-        lig_split = QHBoxLayout()
-        lig_split.setSpacing(10)
-
-        # Inner left (5): dashed drop/browse zone + Paste SMILES toggle
-        drop_col = QVBoxLayout()
-        drop_col.setSpacing(6)
-        self.add_lig_btn = QPushButton("Add .sdf, .mol2, .smi or .csv\nAuto-desalted at pH 7.4", lig_card)
-        self.add_lig_btn.setObjectName("basic_btn_add_ligands")
-        self.add_lig_btn.setProperty("drop_zone", True)
-        self.add_lig_btn.setMinimumHeight(76)
-        self.add_lig_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.paste_smiles_btn = QPushButton("Paste SMILES", lig_card)
-        self.paste_smiles_btn.setObjectName("basic_btn_paste_smiles")
-        self.paste_smiles_btn.setCheckable(True)
-        drop_col.addWidget(self.add_lig_btn, 1)
-        drop_col.addWidget(self.paste_smiles_btn)
-        lig_split.addLayout(drop_col, 5)
-
-        # Inner right (7): SMILES drawer + queued ligand list
-        queue_col = QVBoxLayout()
-        queue_col.setSpacing(6)
-        self.smiles_drawer = QWidget(lig_card)
-        sd_lay = QVBoxLayout(self.smiles_drawer)
-        sd_lay.setContentsMargins(0, 0, 0, 0)
-        sd_lay.setSpacing(4)
-        self.smiles_text = QTextEdit(self.smiles_drawer)
-        self.smiles_text.setObjectName("basic_smiles_text")
-        self.smiles_text.setProperty("mono", True)
-        self.smiles_text.setPlaceholderText("One per line: SMILES [Name]\nExample: CCO ethanol")
-        self.smiles_text.setMaximumHeight(68)
-        self.import_smiles_btn = QPushButton("Add Pasted SMILES", self.smiles_drawer)
-        self.import_smiles_btn.setObjectName("basic_btn_import_smiles")
-        self.import_smiles_btn.setProperty("variant", "primary")
-        sd_lay.addWidget(self.smiles_text)
-        sd_lay.addWidget(self.import_smiles_btn, 0, Qt.AlignmentFlag.AlignRight)
-        self.smiles_drawer.hide()
-        queue_col.addWidget(self.smiles_drawer)
-
-        self.ligand_list = QListWidget(lig_card)
-        self.ligand_list.setObjectName("basic_ligand_list")
-        self.ligand_list.setMinimumHeight(80)
-        self.ligand_list.setMaximumHeight(110)
-        queue_col.addWidget(self.ligand_list, 1)
-        lig_split.addLayout(queue_col, 5)
-
-        # Inner right: Live 2D RDKit molecule thumbnail card
-        self.lig_preview_card = QFrame(lig_card)
-        self.lig_preview_card.setObjectName("basic_mol_preview_card")
-        self.lig_preview_card.setProperty("basic_mol_preview", True)
-        self.lig_preview_card.setMinimumWidth(134)
-        self.lig_preview_card.setMaximumWidth(164)
-        lp_lay = QVBoxLayout(self.lig_preview_card)
-        lp_lay.setContentsMargins(6, 6, 6, 6)
-        lp_lay.setSpacing(4)
-        self.basic_mol_preview_lbl = QLabel("2D Preview", self.lig_preview_card)
-        self.basic_mol_preview_lbl.setObjectName("basic_mol_preview_lbl")
-        self.basic_mol_preview_lbl.setProperty("role", "step_sub")
-        self.basic_mol_preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.basic_mol_preview_lbl.setMinimumHeight(76)
-        self.basic_mol_props_lbl = QLabel("No ligand", self.lig_preview_card)
-        self.basic_mol_props_lbl.setObjectName("basic_mol_props_lbl")
-        self.basic_mol_props_lbl.setProperty("mono", True)
-        self.basic_mol_props_lbl.setProperty("role", "step_sub")
-        self.basic_mol_props_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.basic_mol_props_lbl.setWordWrap(True)
-        lp_lay.addWidget(self.basic_mol_preview_lbl, 1)
-        lp_lay.addWidget(self.basic_mol_props_lbl)
-        lig_split.addWidget(self.lig_preview_card, 3)
-
-        ll.addLayout(lig_split)
-        left_col.addWidget(lig_card)
-
-        # Card 3 — Docking Preset
-        preset_card = QFrame(body)
-        preset_card.setObjectName("basic_preset_group")
-        preset_card.setProperty("surface", "card")
-        pc_lay = QVBoxLayout(preset_card)
-        pc_lay.setContentsMargins(16, 14, 16, 14)
-        pc_lay.setSpacing(10)
-
-        p_hdr = QHBoxLayout()
-        p_hdr.setSpacing(8)
-        p_hdr.addWidget(_make_step_circle("3", preset_card))
-        p_title = QLabel("Docking Preset", preset_card)
-        p_title.setProperty("role", "card_title")
-        p_hdr.addWidget(p_title)
-        p_hdr.addStretch(1)
-        p_hint = QLabel("No manual flags required", preset_card)
-        p_hint.setProperty("role", "muted")
-        p_hdr.addWidget(p_hint)
-        pc_lay.addLayout(p_hdr)
-
-        p_lay = QHBoxLayout()
-        p_lay.setSpacing(10)
-        self.preset_btns: dict[str, QPushButton] = {}
-        self.preset_title_lbls: dict[str, QLabel] = {}
-        self.preset_desc_lbls: dict[str, QLabel] = {}
-        self.preset_badge_lbls: dict[str, QLabel] = {}
-        self._preset_icon_lbls: dict[str, QLabel] = {}
-        for pid in ("quick_screen", "balanced", "protocol_validated"):
-            meta = AUTOPILOT_PRESETS[pid]
-            btn = _PresetCardButton(preset_card)
-            btn.setObjectName(f"basic_preset_{pid}")
-            bl = QVBoxLayout(btn)
-            bl.setContentsMargins(12, 10, 12, 10)
-            bl.setSpacing(5)
-            hdr_r = QHBoxLayout()
-            hdr_r.setSpacing(6)
-            p_ic_lbl = QLabel(btn)
-            p_ic_lbl.setFixedSize(16, 16)
-            p_ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            p_ic_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            t_lbl = QLabel(meta["title"], btn)
-            t_lbl.setProperty("role", "preset_title")
-            t_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            badge = QLabel("", btn)
-            badge.setProperty("pill", "neutral")
-            badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            hdr_r.addWidget(p_ic_lbl)
-            hdr_r.addWidget(t_lbl, 1)
-            hdr_r.addWidget(badge)
-            d_lbl = QLabel(meta["subtitle"], btn)
-            d_lbl.setProperty("role", "preset_desc")
-            d_lbl.setWordWrap(True)
-            d_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            chip_lbl = QLabel(_PRESET_CHIPS.get(pid, ""), btn)
-            chip_lbl.setProperty("pill", "param_chip")
-            chip_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            bl.addLayout(hdr_r)
-            bl.addWidget(d_lbl)
-            bl.addWidget(chip_lbl, 0, Qt.AlignmentFlag.AlignLeft)
-            bl.addStretch(1)
-            btn.clicked.connect(lambda _c=False, k=pid: self._select_preset(k))
-            self.preset_btns[pid] = btn
-            self.preset_title_lbls[pid] = t_lbl
-            self.preset_desc_lbls[pid] = d_lbl
-            self.preset_badge_lbls[pid] = badge
-            self._preset_icon_lbls[pid] = p_ic_lbl
-            p_lay.addWidget(btn, 1)
-        pc_lay.addLayout(p_lay)
-        left_col.addWidget(preset_card)
-        left_col.addStretch(1)
-
-        # Right column (5): Auditable Run Summary
-        summary_card = QFrame(body)
-        summary_card.setObjectName("basic_plan_group")
-        summary_card.setProperty("surface", "card")
-        sl = QVBoxLayout(summary_card)
-        sl.setContentsMargins(18, 16, 18, 16)
-        sl.setSpacing(8)
-
-        s_hdr = QHBoxLayout()
-        s_title = QLabel("Auditable Run Summary", summary_card)
-        s_title.setProperty("role", "card_title")
-        self.summary_preset_pill = QLabel("Balanced", summary_card)
-        self.summary_preset_pill.setProperty("pill", "info")
-        s_hdr.addWidget(s_title, 1)
-        s_hdr.addWidget(self.summary_preset_pill)
-        sl.addLayout(s_hdr)
-
-        # Compact 3-pill readiness strip
-        ready_row = QHBoxLayout()
-        ready_row.setSpacing(6)
-        self.ready_rec_pill = QLabel("Receptor", summary_card)
-        self.ready_rec_pill.setProperty("pill", "readiness_pending")
-        self.ready_poc_pill = QLabel("Pocket", summary_card)
-        self.ready_poc_pill.setProperty("pill", "readiness_pending")
-        self.ready_lig_pill = QLabel("Ligands", summary_card)
-        self.ready_lig_pill.setProperty("pill", "readiness_pending")
-        for rp in (self.ready_rec_pill, self.ready_poc_pill, self.ready_lig_pill):
-            ready_row.addWidget(rp)
-        ready_row.addStretch(1)
-        sl.addLayout(ready_row)
-
-        r_rec, self.sum_receptor_lbl = _make_summary_row("Receptor", "Not loaded", summary_card)
-        r_poc, self.sum_pocket_lbl = _make_summary_row("Search Pocket", "Auto-Pocket fallback", summary_card)
-        r_lig, self.sum_ligands_lbl = _make_summary_row("Ligands", "0 queued", summary_card)
-        r_eng, self.sum_engines_lbl = _make_summary_row("Engines", "Vina + Smina", summary_card)
-        r_rule, self.sum_rule_lbl = _make_summary_row(
-            "Pose Agreement Rule",
-            "RMSD ≤ 2.0 Å = High Pose Agreement",
-            summary_card,
-        )
-        for row_w in (r_rec, r_poc, r_lig, r_eng, r_rule):
-            sl.addWidget(row_w)
-
-        plan_hdr = QLabel("Execution Plan Details", summary_card)
-        plan_hdr.setProperty("role", "summary_key")
-        sl.addWidget(plan_hdr)
-
-        self.plan_preview = QTextEdit(summary_card)
-        self.plan_preview.setObjectName("basic_plan_preview")
-        self.plan_preview.setProperty("mono", True)
-        self.plan_preview.setReadOnly(True)
-        self.plan_preview.setMinimumHeight(110)
-        sl.addWidget(self.plan_preview, 1)
-
-        self.go_run_btn = QPushButton("Run Docking", summary_card)
-        self.go_run_btn.setObjectName("basic_btn_go_run")
-        self.go_run_btn.setProperty("variant", "primary")
-        self.go_run_btn.setMinimumHeight(40)
-        self.go_run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        sl.addWidget(self.go_run_btn)
-
-        outer.addLayout(left_col, 7)
-        outer.addWidget(summary_card, 5)
-
-        # Wire setup signals
-        self.browse_rec_btn.clicked.connect(self._browse_receptor)
-        self.fetch_rec_btn.clicked.connect(self._emit_fetch_receptor)
-        self.pdb_fetch_edit.returnPressed.connect(self._emit_fetch_receptor)
-        self.cocrystal_combo.currentIndexChanged.connect(self._on_cocrystal_combo_changed)
-        self.add_cocrystal_btn.clicked.connect(self._emit_add_cocrystal)
-        self.redock_ref_cb.toggled.connect(self.redock_ref_toggled.emit)
-        self.add_lig_btn.clicked.connect(self._browse_ligands)
-        self.paste_smiles_btn.toggled.connect(self.smiles_drawer.setVisible)
-        self.import_smiles_btn.clicked.connect(self._emit_smiles_import)
-        self.clear_lig_btn.clicked.connect(self.ligands_cleared.emit)
-        self.ligand_list.currentRowChanged.connect(self._on_ligand_row_changed)
-        self.go_run_btn.clicked.connect(self._start_run_from_setup)
-
-        scroll.setWidget(body)
-        return scroll
-
-    def _build_run_screen(self) -> QWidget:
-        scroll = QScrollArea(self.screen_stack)
-        scroll.setObjectName("basic_screen_run")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.viewport().setObjectName("scroll_viewport")
-
-        page = QWidget(scroll)
-        page.setObjectName("scroll_body")
-        self._run_page = page
-        self.run_backdrop = ChemistryBackdropWidget(page, object_name="basic_run_backdrop")
-        self.run_backdrop.lower()
-        page.installEventFilter(self)
-
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(20, 16, 20, 16)
-        outer.setSpacing(12)
-
-        cols_row = QHBoxLayout()
-        cols_row.setSpacing(14)
-
-        # Left column (7): Running Autopilot Pipeline
-        card = QFrame(page)
-        card.setObjectName("basic_run_pipeline_card")
-        card.setProperty("surface", "card")
-        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(22, 18, 22, 18)
-        lay.setSpacing(12)
-
-        title_row = QHBoxLayout()
-        title_row.setSpacing(10)
-        self.run_spinner = MolecularSpinnerWidget(card, size=22)
-        self.run_spinner.hide()
-        title_row.addWidget(self.run_spinner)
-        title = QLabel("Running Autopilot Pipeline", card)
-        title.setProperty("role", "page_title")
-        title_row.addWidget(title, 1)
-        self.elapsed_lbl = QLabel("00:00", card)
-        self.elapsed_lbl.setObjectName("basic_run_elapsed")
-        self.elapsed_lbl.setProperty("pill", "param_chip")
-        title_row.addWidget(self.elapsed_lbl)
-        self.run_subtitle_lbl = QLabel(
-            "CarbonDock executes preparation, pocket resolution, docking, 5-layer Pose Audit, and interaction profiling in one tracked run.",
-            card,
-        )
-        self.run_subtitle_lbl.setProperty("role", "muted")
-        self.run_subtitle_lbl.setWordWrap(True)
-        lay.addLayout(title_row)
-        lay.addWidget(self.run_subtitle_lbl)
-
-        stage_box = QFrame(card)
-        stage_box.setProperty("surface", "subtle")
-        sb_lay = QVBoxLayout(stage_box)
-        sb_lay.setContentsMargins(14, 12, 14, 12)
-        sb_lay.setSpacing(6)
-
-        self.stage_rows: list[QFrame] = []
-        self.stage_icon_lbls: list[tuple[QLabel, str]] = []
-        self.stage_labels: list[QLabel] = []
-        self.stage_badges: list[QLabel] = []
-        for idx, (text, ic_name) in enumerate(_RUN_STAGES):
-            row_f = QFrame(stage_box)
-            row_f.setProperty("basic_stage_row", "idle")
-            row = QHBoxLayout(row_f)
-            row.setContentsMargins(8, 6, 8, 6)
-            row.setSpacing(10)
-            row.addWidget(_make_step_circle(str(idx + 1), row_f))
-            s_ic = QLabel(row_f)
-            s_ic.setFixedSize(16, 16)
-            s_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            row.addWidget(s_ic)
-            lbl = QLabel(text, row_f)
-            lbl.setProperty("role", "stage_title")
-            badge = QLabel("Pending", row_f)
-            badge.setObjectName(f"basic_stage_badge_{idx}")
-            badge.setProperty("pill", "neutral")
-            badge.setMinimumWidth(92)
-            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            row.addWidget(lbl, 1)
-            row.addWidget(badge)
-            sb_lay.addWidget(row_f)
-            self.stage_rows.append(row_f)
-            self.stage_icon_lbls.append((s_ic, ic_name))
-            self.stage_labels.append(lbl)
-            self.stage_badges.append(badge)
-
-        self.run_progress = QProgressBar(stage_box)
-        self.run_progress.setObjectName("basic_run_progress")
-        self.run_progress.setRange(0, 100)
-        self.run_progress.setValue(0)
-        sb_lay.addWidget(self.run_progress)
-
-        self.run_status_lbl = QLabel("Ready to run.", stage_box)
-        self.run_status_lbl.setObjectName("basic_run_status_lbl")
-        self.run_status_lbl.setProperty("role", "muted")
-        self.run_status_lbl.setWordWrap(True)
-        sb_lay.addWidget(self.run_status_lbl)
-        lay.addWidget(stage_box)
-        lay.addStretch(1)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-        self.run_autopilot_btn = QPushButton("Run Autopilot", card)
-        self.run_autopilot_btn.setObjectName("basic_btn_run_autopilot")
-        self.run_autopilot_btn.setProperty("variant", "primary")
-        self.run_autopilot_btn.setMinimumHeight(36)
-        self.cancel_btn = QPushButton("Cancel", card)
-        self.cancel_btn.setObjectName("basic_btn_cancel")
-        self.cancel_btn.setProperty("variant", "danger")
-        self.cancel_btn.setEnabled(False)
-        self.view_results_btn = QPushButton("View Results && Evidence", card)
-        self.view_results_btn.setObjectName("basic_btn_view_results")
-        self.view_results_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.view_results_btn.setEnabled(False)
-        btn_row.addWidget(self.run_autopilot_btn)
-        btn_row.addWidget(self.cancel_btn)
-        btn_row.addStretch(1)
-        btn_row.addWidget(self.view_results_btn)
-        lay.addLayout(btn_row)
-
-        # Right column (5): Organized Read-Only Run Summary (NO Run Docking button!)
-        self.run_summary_card = QFrame(page)
-        self.run_summary_card.setObjectName("basic_run_summary_card")
-        self.run_summary_card.setProperty("surface", "card")
-        self.run_summary_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        rsl = QVBoxLayout(self.run_summary_card)
-        rsl.setContentsMargins(18, 16, 18, 16)
-        rsl.setSpacing(8)
-
-        rs_hdr = QHBoxLayout()
-        rs_title = QLabel("Run Summary", self.run_summary_card)
-        rs_title.setProperty("role", "card_title")
-        self.run_summary_preset_pill = QLabel("Balanced", self.run_summary_card)
-        self.run_summary_preset_pill.setProperty("pill", "info")
-        rs_hdr.addWidget(rs_title, 1)
-        rs_hdr.addWidget(self.run_summary_preset_pill)
-        rsl.addLayout(rs_hdr)
-
-        r_ready_row = QHBoxLayout()
-        r_ready_row.setSpacing(6)
-        self.run_ready_rec_pill = QLabel("Receptor", self.run_summary_card)
-        self.run_ready_rec_pill.setProperty("pill", "readiness_pending")
-        self.run_ready_poc_pill = QLabel("Pocket", self.run_summary_card)
-        self.run_ready_poc_pill.setProperty("pill", "readiness_pending")
-        self.run_ready_lig_pill = QLabel("Ligands", self.run_summary_card)
-        self.run_ready_lig_pill.setProperty("pill", "readiness_pending")
-        for rp in (self.run_ready_rec_pill, self.run_ready_poc_pill, self.run_ready_lig_pill):
-            r_ready_row.addWidget(rp)
-        r_ready_row.addStretch(1)
-        rsl.addLayout(r_ready_row)
-
-        rr_rec, self.run_sum_receptor_lbl = _make_summary_row("Receptor", "Not loaded", self.run_summary_card)
-        rr_poc, self.run_sum_pocket_lbl = _make_summary_row("Search Pocket", "Auto-Pocket fallback", self.run_summary_card)
-        rr_lig, self.run_sum_ligands_lbl = _make_summary_row("Ligands", "0 queued", self.run_summary_card)
-        rr_eng, self.run_sum_engines_lbl = _make_summary_row("Engines", "Vina + Smina", self.run_summary_card)
-        rr_rule, self.run_sum_rule_lbl = _make_summary_row(
-            "Pose Agreement Rule",
-            "RMSD ≤ 2.0 Å = High Pose Agreement",
-            self.run_summary_card,
-        )
-        for row_w in (rr_rec, rr_poc, rr_lig, rr_eng, rr_rule):
-            rsl.addWidget(row_w)
-
-        r_plan_hdr = QLabel("Execution Plan Details", self.run_summary_card)
-        r_plan_hdr.setProperty("role", "summary_key")
-        rsl.addWidget(r_plan_hdr)
-
-        self.run_plan_preview = QTextEdit(self.run_summary_card)
-        self.run_plan_preview.setObjectName("basic_run_plan_preview")
-        self.run_plan_preview.setProperty("mono", True)
-        self.run_plan_preview.setReadOnly(True)
-        self.run_plan_preview.setMinimumHeight(130)
-        rsl.addWidget(self.run_plan_preview, 1)
-
-        cols_row.addWidget(card, 7)
-        cols_row.addWidget(self.run_summary_card, 5)
-        outer.addLayout(cols_row)
-        outer.addStretch(1)
-
-        self.run_autopilot_btn.clicked.connect(lambda: self.run_autopilot_requested.emit(self._selected_preset))
-        self.cancel_btn.clicked.connect(self.cancel_requested.emit)
-        self.view_results_btn.clicked.connect(lambda: self.go_to_screen(2))
-        scroll.setWidget(page)
-        return scroll
 
     # ------------------------------------------------------------------
     # Public API
@@ -1272,3 +685,14 @@ class BasicAutopilotWidget(QWidget):
     def _start_run_from_setup(self) -> None:
         self.go_to_screen(1)
         self.run_autopilot_requested.emit(self._selected_preset)
+
+
+__all__ = [
+    "BasicAutopilotWidget",
+    "_PRESET_CHIPS",
+    "_PRESET_ICONS",
+    "_RUN_STAGES",
+    "_PresetCardButton",
+    "_make_step_circle",
+    "_make_summary_row",
+]

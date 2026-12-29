@@ -127,6 +127,7 @@ class SARChartsPanel(QWidget):
 
     export_html_requested = Signal()
     run_admet_requested = Signal()
+    run_plip_batch_requested = Signal(int)
     import_assays_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -225,7 +226,13 @@ class SARChartsPanel(QWidget):
         ifp_title.setProperty("role", "card_title")
         self.ifp_pill = QLabel("PLIP Bit-Vector", ifp_card)
         self.ifp_pill.setProperty("pill", "info")
+        self.ifp_batch_btn = QPushButton("Profile All Ligands (PLIP)", ifp_card)
+        self.ifp_batch_btn.setObjectName("sar_btn_ifp_batch_plip")
+        self.ifp_batch_btn.setProperty("header_btn", "bordered")
+        self.ifp_batch_btn.setToolTip("Run PLIP on top pose for every completed ligand to populate the full IFP matrix")
+        self.ifp_batch_btn.hide()
         ifp_hdr.addWidget(ifp_title, 1)
+        ifp_hdr.addWidget(self.ifp_batch_btn)
         ifp_hdr.addWidget(self.ifp_pill)
         il.addLayout(ifp_hdr)
 
@@ -273,10 +280,10 @@ class SARChartsPanel(QWidget):
         self.dev_admet_pill.setProperty("pill", "neutral")
         dl.addWidget(self.dev_admet_pill)
 
-        self.run_admet_btn = QPushButton("Run ADMET-AI", dev_card)
+        self.run_admet_btn = QPushButton("Run ADMET", dev_card)
         self.run_admet_btn.setObjectName("sar_btn_run_admet")
         self.run_admet_btn.setProperty("header_btn", "bordered")
-        self.run_admet_btn.setToolTip("Run optional local ADMET-AI ML predictions (isolated plugin env)")
+        self.run_admet_btn.setToolTip("Run ADMET predictions (ADMET-AI ML if installed, otherwise RDKit Empirical ESOL/BOILED-Egg/Alerts)")
         dl.addWidget(self.run_admet_btn)
         root.addWidget(dev_card)
 
@@ -289,11 +296,11 @@ class SARChartsPanel(QWidget):
         al.setSpacing(6)
 
         admet_hdr = QHBoxLayout()
-        admet_title = QLabel("ADMET-AI Predictions", self.admet_card)
-        admet_title.setProperty("role", "card_title")
-        self.admet_basis_pill = QLabel("ML Prediction (Computational)", self.admet_card)
+        self.admet_title_lbl = QLabel("ADMET Predictions", self.admet_card)
+        self.admet_title_lbl.setProperty("role", "card_title")
+        self.admet_basis_pill = QLabel("ADMET-AI (ML Prediction)", self.admet_card)
         self.admet_basis_pill.setProperty("pill", "info")
-        admet_hdr.addWidget(admet_title, 1)
+        admet_hdr.addWidget(self.admet_title_lbl, 1)
         admet_hdr.addWidget(self.admet_basis_pill)
         al.addLayout(admet_hdr)
 
@@ -404,6 +411,7 @@ class SARChartsPanel(QWidget):
         self.export_svg_btn.clicked.connect(self._export_svgs)
         self.export_html_btn.clicked.connect(self.export_html_requested.emit)
         self.run_admet_btn.clicked.connect(self.run_admet_requested.emit)
+        self.ifp_batch_btn.clicked.connect(lambda: self.run_plip_batch_requested.emit(1))
         self.rgroup_run_btn.clicked.connect(self._refresh_rgroup_table)
 
         self.eng_x_lbl.hide()
@@ -492,6 +500,11 @@ class SARChartsPanel(QWidget):
 
     def _refresh_ifp_table(self) -> None:
         p = get_palette(self._theme)
+        docked_ids = (
+            {lig.id for lig in self._project.ligands if lig.target_poses or lig.engine_poses}
+            if self._project is not None
+            else set()
+        )
         if not self._reports:
             self.ifp_table.clear()
             self.ifp_table.setColumnCount(1)
@@ -502,7 +515,8 @@ class SARChartsPanel(QWidget):
             empty.setForeground(QColor(p["muted"]))
             self.ifp_table.setItem(0, 0, empty)
             self.ifp_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-            self.ifp_pill.setText("0 Reports")
+            self.ifp_pill.setText(f"0/{len(docked_ids)} Ligand(s)" if docked_ids else "0 Reports")
+            self.ifp_batch_btn.setVisible(bool(docked_ids))
             return
 
         feature_keys, rows = build_interaction_fingerprint(self._reports)
@@ -513,7 +527,16 @@ class SARChartsPanel(QWidget):
         self.ifp_table.setColumnCount(len(headers))
         self.ifp_table.setHorizontalHeaderLabels(headers)
         self.ifp_table.setRowCount(len(rows))
-        self.ifp_pill.setText(f"{len(rows)} Report(s) · {len(feature_keys)} Contact(s)")
+        profiled_ids = {str(r.get("ligand_id") or "") for r in rows if r.get("ligand_id")}
+        n_profiled = len(profiled_ids & docked_ids) if docked_ids else len(profiled_ids)
+        if docked_ids:
+            self.ifp_pill.setText(
+                f"{n_profiled}/{len(docked_ids)} Ligand(s) · {len(rows)} Report(s) · {len(feature_keys)} Contact(s)"
+            )
+            self.ifp_batch_btn.setVisible(len(docked_ids) > n_profiled)
+        else:
+            self.ifp_pill.setText(f"{len(rows)} Report(s) · {len(feature_keys)} Contact(s)")
+            self.ifp_batch_btn.hide()
 
         max_cnt = max(
             (int(r.get(k, 0)) for r in rows for k in shown_keys),
@@ -614,6 +637,16 @@ class SARChartsPanel(QWidget):
             self.admet_table.setRowCount(0)
             self.admet_card.hide()
             return
+        bases = {str(prof.get("basis") or "ml_prediction") for _lig, prof in rows}
+        if bases == {"rdkit_empirical"}:
+            self.admet_title_lbl.setText("ADMET Predictions (RDKit Empirical)")
+            self.admet_basis_pill.setText("RDKit Empirical (Rule-Based)")
+        elif "rdkit_empirical" in bases:
+            self.admet_title_lbl.setText("ADMET Predictions (Mixed)")
+            self.admet_basis_pill.setText("Mixed (ML + RDKit Empirical)")
+        else:
+            self.admet_title_lbl.setText("ADMET-AI Predictions")
+            self.admet_basis_pill.setText("ADMET-AI (ML Prediction)")
         self.admet_card.show()
         self.admet_table.setRowCount(len(rows))
         p = get_palette(self._theme)

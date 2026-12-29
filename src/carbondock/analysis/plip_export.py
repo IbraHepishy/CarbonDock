@@ -681,13 +681,16 @@ def export_series_xlsx(
             center_keys={"bsid", "kind", "residue", "chain"},
         )
 
-        # Optional Sheet 5: ADMET Predictions (only added when ADMET-AI predictions exist)
+        # Optional Sheet 5: ADMET Predictions (ADMET-AI ML or RDKit Empirical fallback)
         admet_rows: list[dict[str, Any]] = []
+        admet_bases: set[str] = set()
         for lig in project.ligands:
             prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
             raw_preds = prof.get("predictions")
             if not isinstance(raw_preds, dict) or not raw_preds:
                 continue
+            basis = str(prof.get("basis") or "ml_prediction")
+            admet_bases.add(basis)
             preds: dict[str, Any] = raw_preds
             raw_app = prof.get("applicability")
             app_info: dict[str, Any] = raw_app if isinstance(raw_app, dict) else {}
@@ -696,6 +699,7 @@ def export_series_xlsx(
                 {
                     "ligand_id": lig.id,
                     "ligand_name": lig.name,
+                    "basis": basis,
                     "status": str(prof.get("status") or ""),
                     "domain": str(app_info.get("domain_status") or ""),
                     "hERG": preds.get("hERG"),
@@ -709,36 +713,46 @@ def export_series_xlsx(
                     "CYP2D6_Veith": preds.get("CYP2D6_Veith"),
                     "CYP3A4_Veith": preds.get("CYP3A4_Veith"),
                     "risk_flags": "; ".join(str(f) for f in flags),
-                    "disclaimer": str(prof.get("disclaimer") or "Computational ML ADMET prediction — requires experimental confirmation."),
+                    "disclaimer": str(prof.get("disclaimer") or "Computational ADMET estimate — requires experimental confirmation."),
                 }
             )
         if admet_rows:
+            if admet_bases == {"rdkit_empirical"}:
+                col_tag = "RDKit"
+                sheet_title = f"ADMET Predictions (RDKit Empirical) — {project.name}"
+            elif "rdkit_empirical" in admet_bases:
+                col_tag = "Est."
+                sheet_title = f"ADMET Predictions (Mixed ML + RDKit) — {project.name}"
+            else:
+                col_tag = "ML"
+                sheet_title = f"ADMET-AI ML Predictions — {project.name}"
             admet_cols: list[tuple[str, str]] = [
                 ("ligand_id", "Ligand ID"),
                 ("ligand_name", "Ligand Name"),
+                ("basis", "Basis"),
                 ("status", "Status"),
                 ("domain", "Applicability Domain"),
-                ("hERG", "hERG (ML)"),
-                ("AMES", "AMES (ML)"),
-                ("DILI", "DILI (ML)"),
-                ("ClinTox", "ClinTox (ML)"),
-                ("Solubility_AqSolDB", "Solubility logS (ML)"),
-                ("Caco2_Wang", "Caco-2 (ML)"),
-                ("HIA_Hou", "HIA (ML)"),
-                ("BBB_Martins", "BBB (ML)"),
-                ("CYP2D6_Veith", "CYP2D6 (ML)"),
-                ("CYP3A4_Veith", "CYP3A4 (ML)"),
+                ("hERG", f"hERG ({col_tag})"),
+                ("AMES", f"AMES ({col_tag})"),
+                ("DILI", f"DILI ({col_tag})"),
+                ("ClinTox", f"ClinTox ({col_tag})"),
+                ("Solubility_AqSolDB", f"Solubility logS ({col_tag})"),
+                ("Caco2_Wang", f"Caco-2 ({col_tag})"),
+                ("HIA_Hou", f"HIA ({col_tag})"),
+                ("BBB_Martins", f"BBB ({col_tag})"),
+                ("CYP2D6_Veith", f"CYP2D6 ({col_tag})"),
+                ("CYP3A4_Veith", f"CYP3A4 ({col_tag})"),
                 ("risk_flags", "Risk Flags"),
                 ("disclaimer", "Disclaimer"),
             ]
             ws5 = workbook.add_worksheet("ADMET Predictions")
             _write_xlsx_table_sheet(
                 ws5,
-                f"ADMET-AI ML Predictions — {project.name}",
+                sheet_title,
                 admet_cols,
                 admet_rows,
                 fmt,
-                center_keys={"status", "domain"},
+                center_keys={"basis", "status", "domain"},
             )
 
         # Optional Sheet: Experimental SAR (only added when experimental assays exist)

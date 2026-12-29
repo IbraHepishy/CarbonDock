@@ -447,37 +447,52 @@ def _cmd_reproduce(bundle_zip: Path, *, verify_only: bool = True) -> int:
     return 0 if result["ok"] else 1
 
 
-def _cmd_admet(project_path: Path, *, use_cache: bool = True) -> int:
+def _cmd_admet(project_path: Path, *, backend: str = "auto", use_cache: bool = True) -> int:
     from carbondock.analysis.admet_service import has_admet_ai, predict_admet_for_project
 
     cfg = CarbonDockConfig.load()
-    if not has_admet_ai(cfg):
+    eff_backend = str(backend or "auto").strip().lower()
+    if eff_backend == "admet-ai" and not has_admet_ai(cfg):
         print(
             "ADMET-AI plugin is not installed. Run: carbondock-cli install-tool admet-ai",
             file=sys.stderr,
         )
         return 1
+    used_ml = eff_backend != "rdkit" and has_admet_ai(cfg)
     proj = load_project(project_path)
-    results = predict_admet_for_project(proj, config=cfg, use_cache=use_cache, save=True)
+    results = predict_admet_for_project(
+        proj,
+        config=cfg,
+        backend=eff_backend,
+        use_cache=use_cache,
+        save=True,
+    )
     if not results:
-        print("No SMILES-bearing ligands produced ADMET-AI predictions.")
+        print("No SMILES-bearing ligands produced ADMET predictions.")
         return 0
-    print(f"{'Ligand':<18} {'Domain':<14} {'hERG':>6} {'AMES':>6} {'DILI':>6} {'Sol':>7}  Flags")
+    print(f"{'Ligand':<18} {'Basis':<16} {'Domain':<14} {'hERG':>6} {'AMES':>6} {'DILI':>6} {'Sol':>7}  Flags")
     for lig in proj.ligands:
         prof = results.get(lig.id)
         if not prof:
             continue
         preds = prof.get("predictions") or {}
+        basis = str(prof.get("basis") or "-")
         dom = str((prof.get("applicability") or {}).get("domain_status") or "-")
         def _fv(k: str, _p: dict[str, object] = preds) -> str:
             v = _p.get(k)
             return f"{float(v):.2f}" if isinstance(v, (int, float)) else "-"
         flags = "; ".join(list(prof.get("high_risk_flags") or []) + list(prof.get("caution_flags") or [])) or "-"
         print(
-            f"{lig.id:<18} {dom:<14} {_fv('hERG'):>6} {_fv('AMES'):>6} {_fv('DILI'):>6} "
+            f"{lig.id:<18} {basis:<16} {dom:<14} {_fv('hERG'):>6} {_fv('AMES'):>6} {_fv('DILI'):>6} "
             f"{_fv('Solubility_AqSolDB'):>7}  {flags}"
         )
-    print("\nNote: Computational ML ADMET predictions (ADMET-AI) — requires experimental confirmation.")
+    if used_ml:
+        print("\nNote: Computational ML ADMET predictions (ADMET-AI) — requires experimental confirmation.")
+    else:
+        print(
+            "\nNote: Empirical RDKit ADMET estimates (ESOL, BOILED-Egg, Pfizer 3/75, PAINS/Brenk) — "
+            "install ADMET-AI via 'carbondock-cli install-tool admet-ai' for ML predictions."
+        )
     return 0
 
 
@@ -641,9 +656,15 @@ def build_parser() -> argparse.ArgumentParser:
     repro_p.add_argument("bundle_zip", type=Path, help="Path to .carbondock.zip")
     repro_p.add_argument("--verify-only", action="store_true", help="Only verify integrity and environment drift")
 
-    admet_p = sub.add_parser("admet", help="Run isolated offline ADMET-AI ML predictions on a project")
+    admet_p = sub.add_parser("admet", help="Run ADMET predictions (ADMET-AI ML or RDKit Empirical fallback)")
     admet_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
-    admet_p.add_argument("--no-cache", action="store_true", help="Bypass cached ADMET-AI predictions in .cdock")
+    admet_p.add_argument(
+        "--backend",
+        choices=("auto", "admet-ai", "rdkit"),
+        default="auto",
+        help="ADMET backend: auto (ML if installed, else RDKit empirical), admet-ai, or rdkit",
+    )
+    admet_p.add_argument("--no-cache", action="store_true", help="Bypass cached ADMET predictions in .cdock")
 
     imp_p = sub.add_parser("import-assays", help="Import experimental IC50/Ki/Kd/pActivity CSV/TSV into a project")
     imp_p.add_argument("project_path", type=Path, help="Path to project.carbondock.json or .cdock")
@@ -716,7 +737,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "reproduce":
         return _cmd_reproduce(args.bundle_zip, verify_only=True)
     if args.command == "admet":
-        return _cmd_admet(args.project_path, use_cache=not args.no_cache)
+        return _cmd_admet(args.project_path, backend=args.backend, use_cache=not args.no_cache)
     if args.command == "import-assays":
         return _cmd_import_assays(args.project_path, args.table_path)
     if args.command == "sar":

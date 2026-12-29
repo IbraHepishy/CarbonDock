@@ -392,6 +392,15 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
         lambda: tab.log_message.emit("info", "Copied BibTeX citations to clipboard.")
     )
     tab.exports_panel.save_citations_requested.connect(tab._export_citations)
+    tab.inner_tabs.currentChanged.connect(
+        lambda idx: tab.exports_panel.set_project(
+            tab._project,
+            tab._config,
+            reports=tab._collect_all_interaction_reports(),
+        )
+        if idx == tab.inner_tabs.indexOf(tab.exports_panel) and tab._project is not None
+        else None
+    )
     tab.redock_rmsd_btn.clicked.connect(tab.compute_redock_rmsd_requested.emit)
     tab.pymol_align_btn.clicked.connect(tab._emit_open_pymol_redock)
     tab.pymol_overlay_btn.clicked.connect(tab._emit_open_pymol_consensus)

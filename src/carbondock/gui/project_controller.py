@@ -21,7 +21,7 @@ from carbondock.chemistry.pdb_fetch import (
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.logging_setup import log_project_event
 from carbondock.core.models import BoxMode, DockingBox, DockingMode, DockingProgram, LigandStatus, Project
-from carbondock.core.project_io import create_project_dirs, load_project, save_project
+from carbondock.core.project_io import create_project_dirs, load_project, resolve_project_path, save_project
 from carbondock.gui.workers import FunctionWorker
 
 if TYPE_CHECKING:
@@ -49,8 +49,7 @@ class ProjectController:
 
         def _finish_open() -> None:
             try:
-                self.on_project_loaded(project, sync_ui=False)
-                self.record_recent_project(project, path_str)
+                self.on_project_loaded(project, sync_ui=False, source_path=path_str)
                 mw.set_ui_mode(mode, persist=True)
                 has_poses = any(lig.target_poses or lig.engine_poses for lig in project.ligands)
                 if mode == "basic":
@@ -143,13 +142,23 @@ class ProjectController:
         mw.step1_project.set_recent_projects(mw.config.ui.recent_projects)
         mw.start_lobby.set_recent_projects(mw.config.ui.recent_projects)
 
-    def open_recent_project(self, path_str: str) -> None:
+    def open_project_path(self, path_str: Path | str, *, target_mode: str | None = None) -> None:
         mw = self._mw
-        p = Path(path_str)
+        try:
+            p = resolve_project_path(path_str)
+        except FileNotFoundError:
+            QMessageBox.warning(mw, "Project Not Found", f"Project file no longer exists:\n{path_str}")
+            return
         if not p.is_file():
             QMessageBox.warning(mw, "Project Not Found", f"Project file no longer exists:\n{p}")
             return
-        label = p.parent.name if p.name == "project.carbondock.json" else p.name
+        if p.name == "project.carbondock.json":
+            label = p.parent.name
+        elif p.suffix.lower() == ".cdock":
+            label = p.stem
+        else:
+            label = p.name
+        mode = target_mode or mw._ui_mode
         mw.loading_overlay.show_loading(f"Opening {label}…", "Loading structures & results…")
 
         def _load_bg() -> Project:
@@ -166,10 +175,13 @@ class ProjectController:
 
         def _done(proj: Project) -> None:
             try:
-                self.on_project_loaded(proj, sync_ui=False)
-                self.record_recent_project(proj, p)
-                mw._dirty_steps = set(range(8))
-                mw.go_to_step(7)
+                self.on_project_loaded(proj, sync_ui=False, source_path=p)
+                mw.set_ui_mode(mode, persist=False)
+                has_poses = any(lig.target_poses or lig.engine_poses for lig in proj.ligands)
+                if mode == "basic":
+                    mw.basic_autopilot.go_to_screen(2 if has_poses else 0)
+                else:
+                    mw.go_to_step(7 if has_poses else 0)
                 mw._update_header_badges()
                 mw._update_step_statuses()
                 mw.activity_log.append_log("success", f"Loaded project: {p}")
@@ -180,11 +192,14 @@ class ProjectController:
             mw.loading_overlay.hide_loading()
             QMessageBox.critical(mw, "Failed to Open Project", err.splitlines()[0] if err else "Unknown error")
 
-        worker = FunctionWorker("open_recent_project", _load_bg)
+        worker = FunctionWorker("open_project_path", _load_bg)
         mw._running_workers.add(worker)
         worker.signals.finished.connect(lambda proj: (mw._running_workers.discard(worker), _done(proj)))
         worker.signals.error.connect(lambda err: (mw._running_workers.discard(worker), _err(err)))
         mw.thread_pool.start(worker)
+
+    def open_recent_project(self, path_str: str) -> None:
+        self.open_project_path(path_str, target_mode="advanced")
 
     def on_project_created(self, project: Project, target_mode: str | None = None) -> None:
         mw = self._mw
@@ -212,7 +227,13 @@ class ProjectController:
             self.sync_all_steps_from_project()
             mw.go_to_step(1)
 
-    def on_project_loaded(self, project: Project, *, sync_ui: bool = True) -> None:
+    def on_project_loaded(
+        self,
+        project: Project,
+        *,
+        sync_ui: bool = True,
+        source_path: Path | str | None = None,
+    ) -> None:
         mw = self._mw
         mw.project = project
         mw._cocrystal_names = {}
@@ -223,7 +244,7 @@ class ProjectController:
             self.sync_all_steps_from_project()
         else:
             mw._dirty_steps = set(range(8))
-        self.record_recent_project(project)
+        self.record_recent_project(project, source_path)
         log_project_event("loaded", name=project.name, path=project.work_dir)
         if project.target is not None and project.target.source_path:
             self.trigger_cocrystal_name_lookup(Path(project.target.source_path))

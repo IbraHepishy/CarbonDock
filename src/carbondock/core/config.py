@@ -187,9 +187,18 @@ class CarbonDockConfig:
     tool_paths: dict[str, str] = field(default_factory=dict)
 
     def add_recent_project(self, path: str | Path, max_items: int = 6) -> None:
-        """Normalize, deduplicate, and prepend a project file path to recent_projects."""
-        normalized = str(Path(path).expanduser().resolve(strict=False))
-        existing = [p for p in self.ui.recent_projects if p and str(Path(p).expanduser().resolve(strict=False)) != normalized]
+        """Normalize, deduplicate by project folder, and prepend a project file path to recent_projects."""
+        norm_path = Path(path).expanduser().resolve(strict=False)
+        normalized = str(norm_path)
+
+        def _proj_key(p_str: str) -> str:
+            p = Path(p_str).expanduser().resolve(strict=False)
+            if p.name.lower() == "project.carbondock.json" or p.suffix.lower() == ".cdock":
+                return str(p.parent)
+            return str(p)
+
+        new_key = _proj_key(normalized)
+        existing = [p for p in self.ui.recent_projects if p and _proj_key(p) != new_key]
         self.ui.recent_projects = [normalized, *existing][: max(1, max_items)]
 
     def to_dict(self) -> dict[str, Any]:

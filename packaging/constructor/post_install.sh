@@ -45,20 +45,39 @@ if [ "${UNAME_S}" = "Linux" ]; then
   APP_DIR="${HOME}/.local/share/applications"
   mkdir -p "${APP_DIR}"
   ICON_PATH="$("${PY}" -c "import importlib.resources as r; p = r.files('carbondock').joinpath('data/carbondock_icon.png'); print(p)" 2>/dev/null || true)"
+  if [ -z "${ICON_PATH}" ] || [ ! -f "${ICON_PATH}" ]; then
+    if [ -f "${PREFIX}/carbondock_icon.png" ]; then
+      ICON_PATH="${PREFIX}/carbondock_icon.png"
+    fi
+  fi
   DESKTOP_FILE="${APP_DIR}/carbondock.desktop"
   cat > "${DESKTOP_FILE}" <<EOF
 [Desktop Entry]
 Type=Application
 Name=CarbonDock
 Comment=Molecular Docking & Interaction Profiling Suite
-Exec=${PREFIX}/bin/carbondock
+Exec=${PREFIX}/bin/carbondock %f
 Terminal=false
 Categories=Science;Chemistry;Biology;
+MimeType=application/x-carbondock;
 EOF
   if [ -n "${ICON_PATH}" ] && [ -f "${ICON_PATH}" ]; then
     echo "Icon=${ICON_PATH}" >> "${DESKTOP_FILE}"
   fi
   chmod +x "${DESKTOP_FILE}" || true
+  MIME_DIR="${HOME}/.local/share/mime/packages"
+  mkdir -p "${MIME_DIR}"
+  cat > "${MIME_DIR}/carbondock.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-carbondock">
+    <comment>CarbonDock Project Database</comment>
+    <glob pattern="*.cdock"/>
+  </mime-type>
+</mime-info>
+EOF
+  command -v update-mime-database >/dev/null 2>&1 && update-mime-database "${HOME}/.local/share/mime" || true
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${APP_DIR}" || true
 elif [ "${UNAME_S}" = "Darwin" ]; then
   CMD_LAUNCHER="${PREFIX}/CarbonDock.command"
   cat > "${CMD_LAUNCHER}" <<EOF

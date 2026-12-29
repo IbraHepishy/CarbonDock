@@ -32,7 +32,7 @@ from carbondock.chemistry.pdb_fetch import extract_pdb_hetnam
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingMode, Project
-from carbondock.core.project_io import create_project_dirs, load_project, save_project
+from carbondock.core.project_io import create_project_dirs, load_project, resolve_project_path, save_project
 from carbondock.gui.busy_indicator import MolecularSpinnerWidget, are_animations_enabled
 from carbondock.gui.chemistry_backdrop import ChemistryBackdropWidget
 from carbondock.gui.icons import svg_icon
@@ -622,6 +622,28 @@ class StartLobbyWidget(QWidget):
                         meta["ligands"] = str(len(ligs))
             except Exception:  # noqa: BLE001
                 pass
+        elif path.suffix.lower() == ".cdock":
+            try:
+                import sqlite3
+
+                conn = sqlite3.connect(str(path))
+                try:
+                    row = conn.execute("SELECT value FROM meta WHERE key = 'name'").fetchone()
+                    if row and row[0]:
+                        meta["name"] = str(row[0])
+                    cnt = conn.execute("SELECT COUNT(*) FROM compounds").fetchone()
+                    if cnt is not None:
+                        meta["ligands"] = str(int(cnt[0]))
+                    pj = conn.execute("SELECT value FROM meta WHERE key = 'project_json'").fetchone()
+                    if pj and pj[0]:
+                        raw = json.loads(str(pj[0]))
+                        tgt = raw.get("target") if isinstance(raw, dict) else None
+                        if isinstance(tgt, dict) and tgt.get("name"):
+                            meta["target"] = str(tgt["name"])
+                finally:
+                    conn.close()
+            except Exception:  # noqa: BLE001
+                pass
         self._recent_meta_cache[key] = meta
         return meta
 
@@ -755,7 +777,7 @@ class StartLobbyWidget(QWidget):
             self,
             "Open CarbonDock Project",
             start,
-            "CarbonDock Projects (project.carbondock.json *.cdock *.json);;All Files (*)",
+            "CarbonDock Projects (*.cdock project.carbondock.json *.json);;All Files (*)",
         )
         if not chosen:
             return
@@ -768,15 +790,21 @@ class StartLobbyWidget(QWidget):
         self._load_and_emit(Path(sel[1]))
 
     def _load_and_emit(self, path: Path) -> None:
-        if path.is_dir():
-            cand = path / "project.carbondock.json"
-            if cand.is_file():
-                path = cand
-        if not path.is_file():
+        try:
+            resolved = resolve_project_path(path)
+        except FileNotFoundError:
             QMessageBox.warning(self, "Project Not Found", f"Project file does not exist:\n{path}")
             return
-
-        display_name = path.parent.name if path.name == "project.carbondock.json" else path.name
+        if not resolved.is_file():
+            QMessageBox.warning(self, "Project Not Found", f"Project file does not exist:\n{resolved}")
+            return
+        path = resolved
+        if path.name == "project.carbondock.json":
+            display_name = path.parent.name
+        elif path.suffix.lower() == ".cdock":
+            display_name = path.stem
+        else:
+            display_name = path.name
         mode_snapshot = self._selected_mode
         self.set_loading(True, f"Opening {display_name}…")
         if QApplication.instance() is not None:

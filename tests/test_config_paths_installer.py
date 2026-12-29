@@ -186,13 +186,18 @@ class TestConfigPathsInstaller(unittest.TestCase):
         construct_yaml = recipe_dir / "construct.yaml"
         post_sh = recipe_dir / "post_install.sh"
         post_bat = recipe_dir / "post_install.bat"
+        pre_uninst_bat = recipe_dir / "pre_uninstall.bat"
         workflow_yml = REPO_ROOT / ".github" / "workflows" / "release-installers.yml"
 
-        for path in (construct_yaml, post_sh, post_bat, workflow_yml):
+        for path in (construct_yaml, post_sh, post_bat, pre_uninst_bat, workflow_yml):
             self.assertTrue(path.is_file(), f"Missing packaging asset: {path}")
 
         yaml_text = construct_yaml.read_text(encoding="utf-8")
         self.assertIn("name: CarbonDock", yaml_text)
+        self.assertIn("icon_image:", yaml_text)
+        self.assertIn("pre_uninstall: pre_uninstall.bat", yaml_text)
+        self.assertIn("carbondock_icon.ico", yaml_text)
+        self.assertIn("carbondock_icon.png", yaml_text)
         self.assertIn("pyside6>=6.6", yaml_text)
         self.assertIn("qt6-webengine", yaml_text)
         self.assertIn("rdkit>=2024.3", yaml_text)
@@ -214,11 +219,27 @@ class TestConfigPathsInstaller(unittest.TestCase):
             self.assertIn("plip>=2.3.0", script_text)
             self.assertIn("--no-index", script_text)
 
+        # Windows shortcuts, launcher, Qt6 plugin path, and .cdock file association
+        for token in (
+            "launch_carbondock.pyw",
+            "QT_PLUGIN_PATH",
+            "CreateShortcut",
+            "SpecialFolders",
+            "carbondock_icon.ico",
+            "CarbonDock.Project",
+        ):
+            self.assertIn(token, bat_text)
+
+        uninst_text = pre_uninst_bat.read_text(encoding="utf-8")
+        self.assertIn("carbondock_shortcuts.txt", uninst_text)
+        self.assertIn("CarbonDock.Project", uninst_text)
+
         wf_text = workflow_yml.read_text(encoding="utf-8")
         self.assertIn("ubuntu-latest", wf_text)
         self.assertIn("windows-latest", wf_text)
         self.assertTrue("macos-15" in wf_text or "macos-latest" in wf_text)
         self.assertIn("packaging/build_constructor.py", wf_text)
+        self.assertIn("pillow", wf_text)
         self.assertIn("actions: write", wf_text)
         self.assertIn("retention-days: 1", wf_text)
         self.assertIn("deleteArtifact", wf_text)

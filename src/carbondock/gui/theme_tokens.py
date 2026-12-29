@@ -195,12 +195,21 @@ def app_icon_path() -> Path:
     return _data_asset_dir() / "carbondock_icon.png"
 
 
+def app_ico_path() -> Path:
+    """Resolve the packaged CarbonDock multi-size Windows ICO path."""
+    return _data_asset_dir() / "carbondock_icon.ico"
+
+
 def load_app_icon() -> QIcon:
-    """Load the official CarbonDock application icon as a QIcon."""
-    path = app_icon_path()
-    if path.is_file():
-        return QIcon(str(path))
-    return QIcon()
+    """Load the official CarbonDock application icon (multi-size .ico + .png)."""
+    icon = QIcon()
+    ico = app_ico_path()
+    png = app_icon_path()
+    if ico.is_file():
+        icon.addFile(str(ico))
+    if png.is_file():
+        icon.addFile(str(png))
+    return icon
 
 
 def load_app_pixmap(size: int) -> QPixmap:

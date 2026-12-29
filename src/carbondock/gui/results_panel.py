@@ -626,6 +626,12 @@ class ResultsTab(QWidget):
             f"pi-Stack={c['pistacks']} | Salt={c['sbridges']} | Metal={c['metal']}"
         )
         self._refresh_plip_table()
+        if self._project is not None:
+            self.exports_panel.set_project(
+                self._project,
+                self._config,
+                reports=self._collect_all_interaction_reports(),
+            )
         if self._current_ligand is not None:
             poses = self._selected_poses()
             self._update_viewer_and_evidence(

@@ -458,18 +458,45 @@ def collect_used_citations(
             if not ({"obabel", "meeko", "rdkit"} & keys):
                 keys.add("obabel")
 
-        has_plip = bool(reports) or any(
+        def _iter_all_poses(lig_item):
+            yield from lig_item.target_poses
+            yield from lig_item.offtarget_poses
+            for plist in (lig_item.engine_poses or {}).values():
+                yield from plist
+            for plist in (lig_item.offtarget_engine_poses or {}).values():
+                yield from plist
+
+        has_plip_reports = any(getattr(r, "version", "") != "prolif" for r in (reports or []))
+        has_prolif_reports = any(getattr(r, "version", "") == "prolif" for r in (reports or []))
+        has_plip = has_plip_reports or any(
             bool(lig.plip_summary)
-            or any(p.plip_report_path is not None for p in (*lig.target_poses, *lig.offtarget_poses))
+            or any(p.plip_report_path is not None for p in _iter_all_poses(lig))
             for lig in project.ligands
         )
         if has_plip:
             keys.add("plip")
             keys.add("obabel")
             keys.add("lxml")
+
+        if has_prolif_reports or any(
+            bool(p.prolif_summary) for lig in project.ligands for p in _iter_all_poses(lig)
+        ):
+            keys.add("prolif")
+
+        if any(
+            isinstance(lig.admet_profile, dict) and lig.admet_profile.get("basis") == "admet_ai"
+            for lig in project.ligands
+        ):
+            keys.add("admet_ai")
+
+        if any("dimorphite" in (lig.protonation_backend or "").lower() for lig in project.ligands):
+            keys.add("dimorphite_dl")
     elif reports:
-        keys.add("plip")
-        keys.add("lxml")
+        if any(getattr(r, "version", "") == "prolif" for r in reports):
+            keys.add("prolif")
+        if any(getattr(r, "version", "") != "prolif" for r in reports):
+            keys.add("plip")
+            keys.add("lxml")
 
     if include_xlsx:
         keys.add("xlsxwriter")

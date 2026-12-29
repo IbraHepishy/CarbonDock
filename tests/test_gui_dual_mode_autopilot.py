@@ -523,8 +523,13 @@ def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) ->
         assert "Erlotinib" in rt.sar_panel.dev_heading_lbl.text()
 
         ep = rt.exports_panel
-        assert "Pass3DProj" not in ep.methods_preview.toPlainText() or True
         assert "CarbonDock" in ep.methods_preview.toPlainText()
+        assert ep.citations_preview.toPlainText().strip() != ""
+        assert "AutoDock Vina" in ep.citations_preview.toPlainText()
+        ep.cit_bib_btn.click()
+        assert "@misc{" in ep.citations_preview.toPlainText()
+        ep.cit_fmt_btn.click()
+        assert "AutoDock Vina" in ep.citations_preview.toPlainText()
         init_count = sum(1 for v in ep.selected_artifacts().values() if v)
         assert f"({init_count})" in ep.export_selected_btn.text()
         ep._rows["csv_raw"].checkbox.setChecked(True)

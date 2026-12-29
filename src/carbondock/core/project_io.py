@@ -388,12 +388,47 @@ def save_project(project: Project, path: Path | str | None = None, *, sync_db: b
     return target
 
 
-def load_project(path: Path | str) -> Project:
-    """Load a Project from either a .cdock SQLite store or a project.carbondock.json file."""
+def resolve_project_path(path: Path | str) -> Path:
+    """Resolve a project file or directory to a concrete .cdock or project.carbondock.json path."""
     src = Path(path)
-    if src.suffix.lower() == ".cdock":
-        from carbondock.core.project_db import load_project_db
+    if src.is_dir():
+        manifest = src / "project.carbondock.json"
+        if manifest.is_file():
+            return manifest
+        named_db = src / f"{src.name}.cdock"
+        if named_db.is_file():
+            return named_db
+        dbs = sorted(src.glob("*.cdock"))
+        if dbs:
+            return dbs[0]
+        raise FileNotFoundError(f"No project.carbondock.json or .cdock file found in '{src}'.")
+    return src
 
-        return load_project_db(src)
-    data = json.loads(src.read_text(encoding="utf-8"))
-    return project_from_payload(data)
+
+def load_project(path: Path | str) -> Project:
+    """Load a Project from either a .cdock SQLite store, a manifest JSON, or a project directory."""
+    src = resolve_project_path(path)
+    proj: Project
+    if src.suffix.lower() == ".cdock":
+        from carbondock.core.project_db import load_project_db, save_project_db
+
+        try:
+            proj = load_project_db(src)
+        except ValueError:
+            sibling = src.parent / "project.carbondock.json"
+            if sibling.is_file():
+                proj = project_from_payload(json.loads(sibling.read_text(encoding="utf-8")))
+                try:
+                    save_project_db(proj, src)
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                raise
+    else:
+        data = json.loads(src.read_text(encoding="utf-8"))
+        proj = project_from_payload(data)
+
+    # Relocate project.location gracefully when a project directory was moved or renamed on disk.
+    if not proj.work_dir.exists() and src.parent.name == proj.name and src.parent.is_dir():
+        proj.location = src.parent.parent
+    return proj

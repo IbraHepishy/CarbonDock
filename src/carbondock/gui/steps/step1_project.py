@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingMode, DockingProgram, Project
-from carbondock.core.project_io import create_project_dirs
+from carbondock.core.project_io import create_project_dirs, save_project
 from carbondock.gui.icons import svg_icon
 from carbondock.gui.step_settings import CollapsibleSettingsPanel
 from carbondock.gui.theme import get_palette, normalize_theme
@@ -212,7 +212,12 @@ class ProjectStepWidget(QWidget):
             return
         for p_str in valid:
             p = Path(p_str)
-            chip_label = p.parent.name if (p.name.lower() == "project.carbondock.json" and p.parent.name) else (p.name or p_str)
+            if p.name.lower() == "project.carbondock.json" and p.parent.name:
+                chip_label = p.parent.name
+            elif p.suffix.lower() == ".cdock":
+                chip_label = p.stem
+            else:
+                chip_label = p.name or p_str
             btn = QPushButton(chip_label, self.recent_frame)
             btn.setProperty("pill", "recent")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -284,6 +289,7 @@ class ProjectStepWidget(QWidget):
             if reply != QMessageBox.StandardButton.Yes:
                 return
         create_project_dirs(proj, rename_existing=True)
+        save_project(proj)
         self.set_project(proj)
         self.log_message.emit("success", f"Created project directory: {proj.work_dir}")
         self.project_created.emit(proj)

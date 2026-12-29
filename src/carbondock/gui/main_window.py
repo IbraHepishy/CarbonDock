@@ -891,5 +891,8 @@ class MainWindow(QMainWindow):
     ) -> None:
         self.execution_ctrl.submit_worker(worker, busy_message=busy_message, on_finished=on_finished)
 
+    def open_project_path(self, path: Path | str) -> None:
+        self.project_ctrl.open_project_path(path)
+
     def _compute_redock_rmsd(self) -> None:
         self.viz_ctrl.compute_redock_rmsd()

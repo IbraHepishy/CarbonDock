@@ -497,5 +497,46 @@ class TestModelsStorageCache(unittest.TestCase):
             ):
                 self.assertIn(expected, names)
 
+    def test_cdock_resolve_heal_relocate_and_recent_dedup(self) -> None:
+        from carbondock.core.config import CarbonDockConfig
+        from carbondock.core.project_io import resolve_project_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            proj = Project(name="CdockProj", location=root, program=DockingProgram.VINA)
+            save_project(proj)
+            self.assertTrue(proj.db_path.is_file())
+
+            # Directory containing only .cdock resolves cleanly
+            proj.manifest_path.unlink()
+            self.assertEqual(resolve_project_path(proj.work_dir), proj.db_path)
+            loaded_dir = load_project(proj.work_dir)
+            self.assertEqual(loaded_dir.name, "CdockProj")
+
+            # Heal cache-only .cdock (no project_json) from sibling project.carbondock.json
+            save_project(proj)
+            stale_db = proj.work_dir / "heal.cdock"
+            init_project_db(stale_db)
+            healed = load_project(stale_db)
+            self.assertEqual(healed.name, "CdockProj")
+            # Now stale_db itself holds project_json and loads standalone
+            proj.manifest_path.unlink()
+            self.assertEqual(load_project(stale_db).name, "CdockProj")
+
+            # Relocate moved project directory transparently
+            moved_root = root / "moved"
+            moved_root.mkdir()
+            moved_dir = moved_root / "CdockProj"
+            proj.work_dir.rename(moved_dir)
+            relocated = load_project(moved_dir / "CdockProj.cdock")
+            self.assertEqual(relocated.location.resolve(), moved_root.resolve())
+
+            # Recent projects deduplicate .cdock and project.carbondock.json for same folder
+            cfg = CarbonDockConfig()
+            cfg.add_recent_project(moved_dir / "project.carbondock.json")
+            cfg.add_recent_project(moved_dir / "CdockProj.cdock")
+            self.assertEqual(len(cfg.ui.recent_projects), 1)
+            self.assertTrue(cfg.ui.recent_projects[0].endswith("CdockProj.cdock"))
+
 if __name__ == "__main__":
     unittest.main()

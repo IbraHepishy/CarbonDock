@@ -366,8 +366,9 @@ def populate_ranking_table(
                     break
         tab.ranking_table.selectRow(target_row)
         tab._on_ligand_selected()
-    tab.sar_panel.set_data(tab._project, tab._collect_all_interaction_reports())
-    tab.exports_panel.set_project(tab._project, tab._config)
+    all_reports = tab._collect_all_interaction_reports()
+    tab.sar_panel.set_data(tab._project, all_reports)
+    tab.exports_panel.set_project(tab._project, tab._config, reports=all_reports)
 
 
 def populate_poses_table(tab: ResultsTab, lig: LigandItem, select_pose_id: int | None = None) -> None:

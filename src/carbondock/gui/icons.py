@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRect, QSize, Qt
@@ -12,9 +13,12 @@ try:
     from PySide6.QtSvg import QSvgRenderer
 
     _HAS_QT_SVG = True
-except Exception:  # pragma: no cover - optional QtSvg fallback
+except Exception as exc:  # pragma: no cover - optional QtSvg fallback
     QSvgRenderer = None  # type: ignore[assignment]
     _HAS_QT_SVG = False
+    logging.getLogger("carbondock.lifecycle").warning(
+        "PySide6.QtSvg unavailable (%s); falling back to QPixmap SVG image plugin.", exc
+    )
 
 from carbondock.gui.theme import get_palette
 
@@ -94,10 +98,37 @@ _SVG_PATHS: dict[str, str] = {
 }
 
 
+def _render_svg_bytes(svg_bytes: bytes, w: int, h: int, *, opacity: float = 1.0) -> QPixmap:
+    """Render SVG bytes via QSvgRenderer, falling back to QPixmap.loadFromData('SVG')."""
+    if _HAS_QT_SVG and QSvgRenderer is not None:
+        renderer = QSvgRenderer(QByteArray(svg_bytes))
+        if renderer.isValid():
+            pm = QPixmap(w, h)
+            pm.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pm)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            if opacity < 1.0:
+                painter.setOpacity(opacity)
+            renderer.render(painter)
+            painter.end()
+            return pm
+    raw_pm = QPixmap()
+    if raw_pm.loadFromData(svg_bytes, b"SVG") and not raw_pm.isNull():
+        scaled = raw_pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        if opacity < 1.0:
+            faded = QPixmap(scaled.size())
+            faded.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(faded)
+            painter.setOpacity(opacity)
+            painter.drawPixmap(0, 0, scaled)
+            painter.end()
+            return faded
+        return scaled
+    return QPixmap()
+
+
 def svg_pixmap(name: str, color: str | None = None, size: int = 18, theme: str = "light") -> QPixmap:
     """Render an inline SVG icon into a crisp transparent QPixmap."""
-    if not _HAS_QT_SVG or QSvgRenderer is None:
-        return QPixmap()
     body = _SVG_PATHS.get(name)
     if not body:
         return QPixmap()
@@ -109,15 +140,10 @@ def svg_pixmap(name: str, color: str | None = None, size: int = 18, theme: str =
         f"{body.replace('currentColor', stroke)}"
         f"</svg>"
     )
-    renderer = QSvgRenderer(QByteArray(svg_xml.encode("utf-8")))
     dpr = 2
-    pm = QPixmap(size * dpr, size * dpr)
-    pm.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    renderer.render(painter)
-    painter.end()
-    pm.setDevicePixelRatio(dpr)
+    pm = _render_svg_bytes(svg_xml.encode("utf-8"), size * dpr, size * dpr)
+    if not pm.isNull():
+        pm.setDevicePixelRatio(dpr)
     return pm
 
 
@@ -172,21 +198,17 @@ class ThemedIconEngine(QIconEngine):
             return QPixmap()
         w = max(1, size.width())
         h = max(1, size.height())
-        if self._asset_path.suffix.lower() == ".svg" and _HAS_QT_SVG and QSvgRenderer is not None:
+        if self._asset_path.suffix.lower() == ".svg":
             raw_svg = self._asset_path.read_text(encoding="utf-8")
             if not self._keep_original_color():
                 hex_col = self._resolve_color(mode, state).name()
                 raw_svg = raw_svg.replace("currentColor", hex_col)
-            renderer = QSvgRenderer(QByteArray(raw_svg.encode("utf-8")))
-            pm = QPixmap(w, h)
-            pm.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(pm)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            if mode == QIcon.Mode.Disabled:
-                painter.setOpacity(0.40)
-            renderer.render(painter)
-            painter.end()
-            return pm
+            return _render_svg_bytes(
+                raw_svg.encode("utf-8"),
+                w,
+                h,
+                opacity=0.40 if mode == QIcon.Mode.Disabled else 1.0,
+            )
         src = QPixmap(str(self._asset_path))
         if src.isNull():
             return QPixmap()
@@ -202,8 +224,6 @@ class ThemedIconEngine(QIconEngine):
         return scaled
 
     def _render_svg_pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
-        if not _HAS_QT_SVG or QSvgRenderer is None:
-            return QPixmap()
         body = _SVG_PATHS.get(self._name)
         if not body:
             return QPixmap()
@@ -216,18 +236,12 @@ class ThemedIconEngine(QIconEngine):
             f"{body.replace('currentColor', stroke)}"
             f"</svg>"
         )
-        renderer = QSvgRenderer(QByteArray(svg_xml.encode("utf-8")))
-        w = max(1, size.width())
-        h = max(1, size.height())
-        pm = QPixmap(w, h)
-        pm.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pm)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        if mode == QIcon.Mode.Disabled:
-            painter.setOpacity(0.40)
-        renderer.render(painter)
-        painter.end()
-        return pm
+        return _render_svg_bytes(
+            svg_xml.encode("utf-8"),
+            max(1, size.width()),
+            max(1, size.height()),
+            opacity=0.40 if mode == QIcon.Mode.Disabled else 1.0,
+        )
 
     def pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
         if self._asset_path is not None:

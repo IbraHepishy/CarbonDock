@@ -74,6 +74,9 @@ dev = [
 carbondock = "carbondock.__main__:main"
 carbondock-cli = "carbondock.cli:main"
 
+[project.gui-scripts]
+carbondock-gui = "carbondock.__main__:main"
+
 [project.urls]
 Homepage = "https://github.com/IbraHepishy/CarbonDock"
 Repository = "https://github.com/IbraHepishy/CarbonDock"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QFrame,
     QHBoxLayout,
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from carbondock.core.citations import collect_used_citations
+from carbondock.core.citations import collect_used_citations, format_citations_text
 from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import Project
 from carbondock.core.repro import format_citations_bibtex, generate_methods_paragraph
@@ -131,6 +132,8 @@ class ExportsReproPanel(QWidget):
         self._project: Project | None = None
         self._theme = "light"
         self._bibtex_text = ""
+        self._formatted_citations_text = ""
+        self._last_reports: list | None = None
         self._has_xlsx = True
         self._rows: dict[str, _ArtifactRow] = {}
 
@@ -199,6 +202,32 @@ class ExportsReproPanel(QWidget):
         self.methods_preview.setMaximumHeight(160)
         ml.addWidget(self.methods_preview)
 
+        cit_hdr = QHBoxLayout()
+        self.citations_title_lbl = QLabel("Citations Preview", meth_card)
+        self.citations_title_lbl.setProperty("role", "muted")
+        self.cit_fmt_btn = QPushButton("Formatted", meth_card)
+        self.cit_fmt_btn.setObjectName("exports_btn_cit_formatted")
+        self.cit_fmt_btn.setCheckable(True)
+        self.cit_fmt_btn.setChecked(True)
+        self.cit_bib_btn = QPushButton("BibTeX", meth_card)
+        self.cit_bib_btn.setObjectName("exports_btn_cit_bibtex")
+        self.cit_bib_btn.setCheckable(True)
+        self._cit_mode_group = QButtonGroup(self)
+        self._cit_mode_group.setExclusive(True)
+        self._cit_mode_group.addButton(self.cit_fmt_btn)
+        self._cit_mode_group.addButton(self.cit_bib_btn)
+        cit_hdr.addWidget(self.citations_title_lbl, 1)
+        cit_hdr.addWidget(self.cit_fmt_btn)
+        cit_hdr.addWidget(self.cit_bib_btn)
+        ml.addLayout(cit_hdr)
+
+        self.citations_preview = QTextEdit(meth_card)
+        self.citations_preview.setObjectName("exports_citations_preview")
+        self.citations_preview.setReadOnly(True)
+        self.citations_preview.setMinimumHeight(120)
+        self.citations_preview.setMaximumHeight(210)
+        ml.addWidget(self.citations_preview)
+
         self.bibtex_keys_lbl = QLabel("", meth_card)
         self.bibtex_keys_lbl.setObjectName("exports_bibtex_keys")
         self.bibtex_keys_lbl.setProperty("role", "muted")
@@ -233,6 +262,8 @@ class ExportsReproPanel(QWidget):
         self.copy_bib_btn.clicked.connect(self._copy_bibtex)
         self.save_cit_btn.clicked.connect(self.save_citations_requested.emit)
         self.export_selected_btn.clicked.connect(self._emit_export_selected)
+        self.cit_fmt_btn.toggled.connect(lambda _c: self._sync_citations_preview())
+        self.cit_bib_btn.toggled.connect(lambda _c: self._sync_citations_preview())
 
         self._update_selected_count()
         self.apply_theme("light")
@@ -253,27 +284,58 @@ class ExportsReproPanel(QWidget):
             row.setToolTip("")
         self._update_selected_count()
 
-    def set_project(self, project: Project | None, config: CarbonDockConfig | None = None) -> None:
+    def _sync_citations_preview(self) -> None:
+        if self._project is None:
+            self.citations_preview.setPlainText(
+                "Open or run a docking project to preview formatted citations and BibTeX entries."
+            )
+            return
+        if self.cit_bib_btn.isChecked():
+            self.citations_preview.setPlainText(self._bibtex_text or "No BibTeX entries recorded yet.")
+        else:
+            self.citations_preview.setPlainText(self._formatted_citations_text or "No tool citations recorded yet.")
+
+    def set_project(
+        self,
+        project: Project | None,
+        config: CarbonDockConfig | None = None,
+        *,
+        reports: list | None = None,
+    ) -> None:
         self._project = project
         if config is not None:
             self._config = config
+        if reports is not None:
+            self._last_reports = reports
+        elif project is None:
+            self._last_reports = None
         if project is None:
             self.dest_lbl.setText("Destination: —")
             self.methods_preview.setPlainText(
                 "Open or run a docking project to generate the Methods paragraph and paper-only BibTeX citations."
             )
+            self.citations_title_lbl.setText("Citations Preview")
             self.bibtex_keys_lbl.setText("")
             self._bibtex_text = ""
+            self._formatted_citations_text = ""
             self.copy_bib_btn.setText("Copy BibTeX")
+            self._sync_citations_preview()
             return
 
         self.dest_lbl.setText(f"Destination: {project.results_dir}")
         self.methods_preview.setPlainText(generate_methods_paragraph(project, self._config))
-        entries = collect_used_citations(project)
+        include_xlsx = bool(self._rows.get("xlsx") and self._rows["xlsx"].is_selected())
+        entries = collect_used_citations(project, reports=self._last_reports, include_xlsx=include_xlsx)
+        if not entries:
+            entries = collect_used_citations(project, reports=self._last_reports, papers_only=False)
+        self._formatted_citations_text = format_citations_text(entries, project_name=project.name) if entries else ""
         self._bibtex_text = format_citations_bibtex(entries)
+        noun = "reference" if len(entries) == 1 else "references"
+        self.citations_title_lbl.setText(f"Citations Preview ({len(entries)} {noun})")
         keys = [f"@misc{{{e.key.replace('-', '_').replace('.', '_')}}}" for e in entries]
         self.bibtex_keys_lbl.setText(" · ".join(keys) if keys else "No tool citations recorded yet.")
         self.copy_bib_btn.setText(f"Copy BibTeX ({len(entries)})" if entries else "Copy BibTeX")
+        self._sync_citations_preview()
         self._update_selected_count()
 
     def apply_theme(self, theme_name: str) -> None:

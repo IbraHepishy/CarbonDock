@@ -1140,3 +1140,119 @@ def test_qtbot_6_polish_tweaks_overlay_overflow_pocket_loading_stepper_basic(qtb
         set_animations_enabled(True)
         win.close()
         win.deleteLater()
+
+
+def test_3dmol_html_brave_webgl_resilience_and_fallback(tmp_path: Path) -> None:
+    """Ensure 3Dmol HTML bypasses OffscreenCanvas WebGL2 bugs, stays compact embedded, and falls back standalone."""
+    import re
+    import shutil
+    import subprocess
+    from carbondock.gui import viewer_3d
+
+    # Backward-compatible re-exports from viewer_3d.py
+    for name in ("build_3dmol_html", "get_3dmol_js_path", "_serve_3d_html", "_read_struct_payload", "Embedded3DViewerWidget"):
+        assert hasattr(viewer_3d, name), f"Missing re-export {name} on viewer_3d"
+
+    payload = {"mode": "pocket", "title": "Brave Test", "box": {"center": [0, 0, 0], "size": [20, 20, 20]}}
+    html_ext = viewer_3d.build_3dmol_html(dark=True, initial_payload=payload, inline_js=False)
+    assert len(html_ext) < 20_000
+    assert "OffscreenCanvas" in html_ext
+    assert "failIfMajorPerformanceCaveat: false" in html_ext
+    assert "webglcontextlost" in html_ext
+    assert "brave://settings/system" in html_ext
+    assert "Lower Shields".lower() in html_ext.lower()
+    assert "resGroups" in html_ext
+    assert "minSep" in html_ext
+    assert "inFront: true" in html_ext
+    assert "radius: 0.035" in html_ext
+    for token in ("__BG__", "__INIT_JSON__", "__SCRIPT_TAG__", "__FALLBACK_JS__"):
+        assert token not in html_ext
+
+    html_full = viewer_3d.build_3dmol_html(dark=True, initial_payload=payload, inline_js=True)
+    assert "cd-fallback-canvas" in html_full
+    assert "createCanvasFallback" in html_full
+    assert "parsePDB" in html_full
+    assert "parseSDF" in html_full
+    for token in ("__BG__", "__INIT_JSON__", "__SCRIPT_TAG__", "__FALLBACK_JS__"):
+        assert token not in html_full
+
+    # Verify extracted app inline scripts pass node --check when node is available
+    scripts_ext = re.findall(r"<script>\s*(.*?)\s*</script>", html_ext, flags=re.DOTALL)
+    scripts_full = re.findall(r"<script>\s*(.*?)\s*</script>", html_full, flags=re.DOTALL)
+    assert len(scripts_ext) == 1
+    assert len(scripts_full) >= 2
+    node = shutil.which("node")
+    if node is not None:
+        for idx, js_src in enumerate((scripts_ext[0], scripts_full[-1])):
+            js_file = tmp_path / f"viewer_check_{idx}.js"
+            js_file.write_text(js_src, encoding="utf-8")
+            proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True, check=False)
+            assert proc.returncode == 0, f"JS syntax error in script {idx}:\n{proc.stderr}"
+
+
+def test_qtbot_viewer_3d_browser_btn_only_visible_as_fallback(qtbot) -> None:
+    """browser_btn is shown only when embedded QtWebEngine is unavailable."""
+    from unittest.mock import MagicMock
+    from PySide6.QtCore import Signal
+    from PySide6.QtWidgets import QWidget
+    from carbondock.gui import viewer_3d
+
+    # Offscreen / no WebEngine -> fallback visible
+    w_fb = viewer_3d.Embedded3DViewerWidget()
+    qtbot.addWidget(w_fb)
+    try:
+        assert w_fb.web_view is None
+        assert not w_fb.browser_btn.isHidden()
+    finally:
+        w_fb.close()
+        w_fb.deleteLater()
+
+    # Simulated active QtWebEngine -> browser_btn hidden from toolbar
+    class _FakeWebView(QWidget):
+        loadFinished = Signal(bool)
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self._settings = MagicMock()
+
+        def settings(self):
+            return self._settings
+
+        def setHtml(self, _html, _base_url):
+            pass
+
+    with (
+        patch("carbondock.gui.viewer_3d.has_webengine", return_value=True),
+        patch("carbondock.gui.viewer_3d._load_qwebengineview_cls", return_value=_FakeWebView),
+    ):
+        w_we = viewer_3d.Embedded3DViewerWidget()
+        qtbot.addWidget(w_we)
+        try:
+            assert w_we.web_view is not None
+            assert w_we.browser_btn.isHidden()
+        finally:
+            w_we.close()
+            w_we.deleteLater()
+
+
+def test_windows_icon_and_runtime_bootstrap(tmp_path: Path, monkeypatch) -> None:
+    """Ensure multi-size .ico loads cleanly and Windows runtime bootstrap wires DLL/Qt6 plugin paths."""
+    from carbondock.__main__ import _bootstrap_windows_runtime
+    from carbondock.gui.theme import app_ico_path, load_app_icon
+
+    _ensure_qapp()
+    assert app_ico_path().is_file()
+    icon = load_app_icon()
+    assert not icon.isNull()
+
+    lib_bin = tmp_path / "Library" / "bin"
+    qt_plugins = tmp_path / "Library" / "lib" / "qt6" / "plugins"
+    lib_bin.mkdir(parents=True)
+    qt_plugins.mkdir(parents=True)
+
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("QT_PLUGIN_PATH", "")
+    found = _bootstrap_windows_runtime(prefix=tmp_path, force=True)
+    assert qt_plugins in found
+    assert str(lib_bin) in os.environ["PATH"]
+    assert str(qt_plugins) in os.environ["QT_PLUGIN_PATH"]

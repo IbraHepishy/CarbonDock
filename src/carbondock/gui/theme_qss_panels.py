@@ -236,7 +236,7 @@ QTableWidget#sar_ifp_table::item {{
     padding: 3px 6px;
 }}
 
-QTextEdit#exports_methods_preview {{
+QTextEdit#exports_methods_preview, QTextEdit#exports_citations_preview {{
     background-color: {p['subtle_bg']};
     color: {p['text']};
     border: 1px solid {p['border']};

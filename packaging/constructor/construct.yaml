@@ -2,6 +2,7 @@ name: CarbonDock
 version: 1.3.0
 company: CarbonDock
 license_file: ../../LICENSE.txt
+icon_image: ../../src/carbondock/data/carbondock_icon.png
 
 channels:
   - conda-forge
@@ -34,8 +35,11 @@ installer_type: sh    # [linux]
 installer_type: pkg   # [osx]
 installer_type: exe   # [win]
 
-post_install: post_install.sh   # [unix]
-post_install: post_install.bat  # [win]
+post_install: post_install.sh      # [unix]
+post_install: post_install.bat     # [win]
+pre_uninstall: pre_uninstall.bat   # [win]
 
 extra_files:
   - staged/carbondock-wheels.zip: share/carbondock-wheels.zip
+  - ../../src/carbondock/data/carbondock_icon.ico: carbondock_icon.ico
+  - ../../src/carbondock/data/carbondock_icon.png: carbondock_icon.png

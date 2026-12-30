@@ -1,0 +1,31 @@
+{
+  "project_name": "4ASD_Consensus_Vina_Smina",
+  "location": "./runs",
+  "programs": [
+    "AutoDock Vina",
+    "Smina"
+  ],
+  "consensus_method": "ecr",
+  "mode": "batch",
+  "ph": 7.4,
+  "target": "../../examples/4asd_vegfr2_example/4asd.pdb",
+  "reference_ligand": "A:BAX:1500",
+  "ligands": [
+    "../../examples/4asd_vegfr2_example/vegfr2_inhibitors.smi"
+  ],
+  "box": {
+    "mode": "hetero",
+    "selection": "A:BAX:1500"
+  },
+  "box_strategy": "largest_ligand",
+  "vina": {
+    "exhaustiveness": 8,
+    "num_poses": 9,
+    "seed": 42
+  },
+  "run_plip": true,
+  "plip_top_n": 1,
+  "run_pose_audit": true,
+  "generate_html_report": true,
+  "use_cache": true
+}

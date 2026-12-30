@@ -109,9 +109,9 @@ class TestLigandPrep(unittest.TestCase):
             sdf = tdir / "mini.sdf"
             sdf.write_text(_MINI_SDF.format(title="methanol_2d"), encoding="utf-8")
 
-            tut_mol2 = REPO_ROOT / "Doc/Tutorials/V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/lig1.mol2"
-            tut_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
-            tut_pdbqt = REPO_ROOT / "Doc/Tutorials/V_Additional_Tutorials/3.Input_a_customized_AD4_parameter_file/lig.pdbqt"
+            tut_mol2 = REPO_ROOT / "tests/fixtures/lig1.mol2"
+            tut_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
+            tut_pdbqt = REPO_ROOT / "tests/fixtures/lig.pdbqt"
 
             proj = Project(name="BatchPrep", location=tdir)
             items = ingest_ligands([smi, sdf, tut_mol2, tut_pdb, tut_pdbqt], proj.ligands_dir)
@@ -213,7 +213,7 @@ SMALL
         if ToolRegistry().find_executable("obabel") is None:
             self.skipTest("obabel binary not available")
 
-        tut_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        tut_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
         smi = perceive_smiles(tut_pdb)
         self.assertIsNotNone(smi)
         assert smi is not None
@@ -316,33 +316,30 @@ SMALL
             )
 
     def test_validate_ligand_rejects_proteins_and_accepts_ligands(self) -> None:
-        tut_dir = REPO_ROOT / "Doc" / "Tutorials"
-        mixed_dir = tut_dir / "I_Simple_Docking" / "2.Box_Hetero" / "2.1.re-Docking"
-        if not mixed_dir.is_dir():
-            self.skipTest("Tutorial fixtures not present")
+        import shutil
 
-        # Real protein / complex PDBs must be rejected
-        for rel in (
-            "I_Simple_Docking/2.Box_Hetero/2.1.re-Docking/4uwh.pdb",
-            "I_Simple_Docking/2.Box_Hetero/2.1.re-Docking/complex.pdb",
-            "V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/rec.pdb",
-        ):
-            ok, reason = validate_ligand_file(tut_dir / rel)
+        ds_dir = REPO_ROOT / "docs" / "tutorials" / "datasets"
+        fix_dir = REPO_ROOT / "tests" / "fixtures"
+        if not ds_dir.is_dir():
+            self.skipTest("Tutorial datasets not present")
+
+        # Real protein PDBs must be rejected
+        for rel in ("4uwh.pdb", "3apf.pdb", "hFTase.pdb"):
+            ok, reason = validate_ligand_file(ds_dir / rel)
             self.assertFalse(ok, f"Expected protein rejection for {rel}")
             self.assertIsNotNone(reason)
 
         # Real small-molecule ligands must be accepted
-        for rel in (
-            "I_Simple_Docking/2.Box_Hetero/2.1.re-Docking/ligand.pdb",
-            "II_Off-Target_Docking/sar405.pdb",
-            "III_Scoring/FPP_CVLS.pdb",
-            "V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/lig1.mol2",
-        ):
-            ok, reason = validate_ligand_file(tut_dir / rel)
-            self.assertTrue(ok, f"Unexpected rejection for ligand {rel}: {reason}")
+        for lig_file in (ds_dir / "sar405.pdb", ds_dir / "L-778_123.pdb", fix_dir / "lig1.mol2"):
+            ok, reason = validate_ligand_file(lig_file)
+            self.assertTrue(ok, f"Unexpected rejection for ligand {lig_file}: {reason}")
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
+            mixed_dir = tdir / "mixed_in"
+            mixed_dir.mkdir()
+            shutil.copy2(ds_dir / "4uwh.pdb", mixed_dir / "4uwh.pdb")
+            shutil.copy2(ds_dir / "sar405.pdb", mixed_dir / "sar405.pdb")
 
             # Rigid receptor PDBQT (protein residues without ROOT/TORSDOF)
             rec_pdbqt = tdir / "rec.pdbqt"
@@ -392,10 +389,9 @@ SMALL
             # ingest_ligands skips proteins and keeps ligands when given a mixed folder + rejected=[]
             rejected: list[tuple[Path, str]] = []
             items = ingest_ligands([mixed_dir], tdir / "mixed_out", rejected=rejected)
-            self.assertEqual([i.name for i in items], ["ligand"])
+            self.assertEqual([i.name for i in items], ["sar405"])
             rejected_names = {p.name for p, _ in rejected}
             self.assertIn("4uwh.pdb", rejected_names)
-            self.assertIn("complex.pdb", rejected_names)
 
     def test_paste_smiles_dedup_stereo_and_medchem_descriptors(self) -> None:
         try:

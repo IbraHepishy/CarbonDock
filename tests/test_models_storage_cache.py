@@ -458,6 +458,42 @@ class TestModelsStorageCache(unittest.TestCase):
         self.assertTrue(tracker.has_advanced_overrides())
         self.assertIn("pdb2pqr.forcefield", tracker.advanced_overrides())
 
+        # Strict parity: every scientific/workflow field in CarbonDockConfig maps to PARAMETER_REGISTRY
+        from dataclasses import fields as dc_fields
+        from carbondock.core.params import CONFIG_FIELD_TO_PARAM_KEY, _defaults_from_config
+
+        excluded_sections = {"ui", "log", "tool_paths"}
+        excluded_fields = {("project", "default_directory")}
+        expected_pairs: set[tuple[str, str]] = set()
+        for f in dc_fields(cfg):
+            if f.name in excluded_sections:
+                continue
+            sub = getattr(cfg, f.name)
+            for sf in dc_fields(sub):
+                pair = (f.name, sf.name)
+                if pair not in excluded_fields:
+                    expected_pairs.add(pair)
+        self.assertEqual(set(CONFIG_FIELD_TO_PARAM_KEY.keys()), expected_pairs)
+        defaults = _defaults_from_config(cfg)
+        for pair, key in CONFIG_FIELD_TO_PARAM_KEY.items():
+            self.assertIn(key, PARAMETER_REGISTRY, f"Missing registry entry for {pair} -> {key}")
+            self.assertIn(key, defaults, f"Missing default value for {key}")
+            ok, err = validate_parameter_value(key, defaults[key])
+            self.assertTrue(ok, f"Default for {key} failed validation: {err}")
+
+        # Bundled 4ASD guided example is discoverable and included in package-data
+        from carbondock.core.paths import get_bundled_guided_example_dir
+
+        ex_dir = get_bundled_guided_example_dir()
+        self.assertIsNotNone(ex_dir)
+        assert ex_dir is not None
+        self.assertTrue((ex_dir / "4asd.pdb").is_file())
+        self.assertTrue((ex_dir / "vegfr2_inhibitors.smi").is_file())
+        self.assertIn(
+            "data/examples/4asd_vegfr2/*",
+            (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"),
+        )
+
         restored_tracker = ParameterTracker.from_dict(tracker.to_dict())
         self.assertEqual(restored_tracker.get("pdb2pqr.forcefield"), "CHARMM")
         self.assertTrue(restored_tracker.has_advanced_overrides())

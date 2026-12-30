@@ -56,7 +56,6 @@ docking_cache.sqlite*
 # Local AI / Antigravity / Graphify / MemPalace artifacts
 AGENTS.md
 .agents/
-docs/
 graphify-out/
 .mempalace/
 *.mempalace.lock

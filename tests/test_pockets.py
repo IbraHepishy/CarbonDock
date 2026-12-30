@@ -211,7 +211,7 @@ class PocketDetectionTests(unittest.TestCase):
             self.assertIsNotNone(b.center)
             self.assertLess(abs(b.center[0]), 2.5)
 
-        tut_4uwh = REPO_ROOT / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb"
+        tut_4uwh = REPO_ROOT / "docs" / "tutorials" / "datasets" / "4uwh.pdb"
         if tut_4uwh.is_file():
             rc = cli_main(["detect-pockets", str(tut_4uwh), "--backend", "builtin", "--top", "3"])
             self.assertEqual(rc, 0)
@@ -223,7 +223,7 @@ class PocketDetectionTests(unittest.TestCase):
             pdb_path = Path(tmp) / "hollow_sphere.pdb"
             _write_hollow_sphere_pdb(pdb_path)
 
-            tut_4uwh = REPO_ROOT / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb"
+            tut_4uwh = REPO_ROOT / "docs" / "tutorials" / "datasets" / "4uwh.pdb"
             if has_pykvfinder() and tut_4uwh.is_file():
                 pockets = _run_pykvfinder_in_subprocess(tut_4uwh, step=0.6, volume_cutoff=50.0, max_pockets=5)
                 self.assertGreaterEqual(len(pockets), 1)

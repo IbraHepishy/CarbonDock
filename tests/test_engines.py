@@ -189,8 +189,8 @@ class TestEngines(unittest.TestCase):
             self.assertNotIn("--seed", cmd_score)
 
     def test_zinc_pseudo_and_gpf_dpf_generation(self) -> None:
-        rec_pdbqt = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/hFTase.pdbqt"
-        lig_pdbqt = REPO_ROOT / "Doc/Tutorials/V_Additional_Tutorials/3.Input_a_customized_AD4_parameter_file/lig.pdbqt"
+        rec_pdbqt = REPO_ROOT / "tests/fixtures/zn_site.pdbqt"
+        lig_pdbqt = REPO_ROOT / "tests/fixtures/lig.pdbqt"
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)

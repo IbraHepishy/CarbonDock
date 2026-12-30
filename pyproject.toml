@@ -86,7 +86,7 @@ Issues = "https://github.com/IbraHepishy/CarbonDock/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-carbondock = ["data/*", "data/fonts/*"]
+carbondock = ["data/*", "data/fonts/*", "data/examples/4asd_vegfr2/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

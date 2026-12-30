@@ -84,7 +84,7 @@ END
 
 class TestStructureAndPdbFetch(unittest.TestCase):
     def test_inspect_4uwh_protein_and_hetero(self) -> None:
-        pdb_path = REPO_ROOT / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb"
+        pdb_path = REPO_ROOT / "docs" / "tutorials" / "datasets" / "4uwh.pdb"
         info = StructureInfo(pdb_path)
         self.assertGreater(len(info.protein_residues), 100)
         self.assertTrue(any("JXM" in res for _ch, res in info.het_residues))
@@ -94,24 +94,24 @@ class TestStructureAndPdbFetch(unittest.TestCase):
         self.assertEqual(len(center), 3)
 
     def test_inspect_hftase_zinc_metalloprotein(self) -> None:
-        pdb_path = REPO_ROOT / "Doc" / "Tutorials" / "III_Scoring" / "hFTase.pdb"
+        pdb_path = REPO_ROOT / "docs" / "tutorials" / "datasets" / "hFTase.pdb"
         info = StructureInfo(pdb_path)
         self.assertTrue(len(info.zn_atoms) >= 1, "Expected ZN atom in hFTase.pdb")
         self.assertEqual(info.zn_atoms[0][0], "B")
         self.assertIn("ZN", info.zn_atoms[0][1])
 
     def test_ligand_descriptors_and_pdbqt_to_pdb(self) -> None:
-        lig_path = REPO_ROOT / "Doc" / "Tutorials" / "I_Simple_Docking" / "1.Custom_Box" / "L-778_123.pdb"
+        lig_path = REPO_ROOT / "docs" / "tutorials" / "datasets" / "L-778_123.pdb"
         lig = StructureInfo(lig_path)
         self.assertGreater(lig.heavy_atom_count(), 20)
         rg = lig.radius_of_gyration()
         self.assertGreater(rg, 1.0)
         self.assertGreaterEqual(lig.optimal_box_size(), 10)
 
-        pdbqt_path = REPO_ROOT / "Doc" / "Tutorials" / "I_Simple_Docking" / "1.Custom_Box" / "hFTase.pdbqt"
+        pdbqt_path = REPO_ROOT / "tests" / "fixtures" / "zn_site.pdbqt"
         pdbqt = StructureInfo(pdbqt_path)
         self.assertTrue(pdbqt.is_pdbqt)
-        self.assertGreater(pdbqt.heavy_atom_count(), 1000)
+        self.assertGreater(pdbqt.heavy_atom_count(), 50)
 
         with tempfile.TemporaryDirectory() as tmp:
             out_pdb = Path(tmp) / "converted.pdb"
@@ -167,7 +167,7 @@ class TestStructureAndPdbFetch(unittest.TestCase):
             self.assertIn("ZN", names)
 
     def test_extract_het_ligand_from_4uwh(self) -> None:
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
+        rec_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
         info = StructureInfo(rec_pdb)
         with tempfile.TemporaryDirectory() as tmp:
             out1 = Path(tmp) / "jxm1.pdb"

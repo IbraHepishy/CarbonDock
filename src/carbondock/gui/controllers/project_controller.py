@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QTimer, QUrl
@@ -10,6 +11,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from carbondock.chemistry.filters import annotate_tanimoto_vs_reference
+from carbondock.chemistry.ligand_prep import ingest_ligands
 from carbondock.chemistry.pdb_fetch import (
     extract_pdb_hetnam,
     fetch_alphafold_from_ebi,
@@ -20,7 +22,8 @@ from carbondock.chemistry.pdb_fetch import (
 )
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.logging_setup import log_project_event
-from carbondock.core.models import BoxMode, DockingBox, DockingMode, DockingProgram, LigandStatus, Project
+from carbondock.core.models import BoxMode, DockingBox, DockingMode, DockingProgram, LigandStatus, Project, Receptor
+from carbondock.core.paths import get_bundled_guided_example_dir
 from carbondock.core.project_io import create_project_dirs, load_project, resolve_project_path, save_project
 from carbondock.gui.controllers.workers import FunctionWorker
 
@@ -64,38 +67,53 @@ class ProjectController:
 
     def launch_guided_example(self) -> None:
         mw = self._mw
-        repo_root = Path(__file__).resolve().parents[4]
-        candidates = (
-            repo_root / "Doc" / "Tutorials" / "IV_Box_Builder" / "4uwh.pdb",
-            repo_root / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb",
-        )
-        pdb_path = next((p for p in candidates if p.is_file()), None)
-        if pdb_path is None:
+        example_dir = get_bundled_guided_example_dir()
+        if example_dir is None or not (example_dir / "4asd.pdb").is_file():
             QMessageBox.information(
                 mw,
                 "Guided Example Unavailable",
-                "Bundled 4UWH tutorial structure was not found in Doc/Tutorials.",
+                "Bundled 4ASD VEGFR-2 guided example files could not be located in this installation.",
             )
             return
 
+        src_pdb = example_dir / "4asd.pdb"
+        src_smi = example_dir / "vegfr2_inhibitors.smi"
         mode = mw.start_lobby.selected_mode()
         base_dir = Path(mw.config.project.default_directory or (Path.home() / "CarbonDock_Projects")).expanduser()
         default_ph = float(mw.config.project.default_ph)
-        mw.start_lobby.set_loading(True, "Loading 4UWH guided example…")
+        mw.start_lobby.set_loading(True, "Loading 4ASD VEGFR-2 guided example…")
         if QApplication.instance() is not None:
             QApplication.processEvents()
 
         def _prep_example() -> Project:
             proj = Project(
-                name="Guided_4UWH_Example",
+                name="Guided_4ASD_VEGFR2",
                 location=base_dir,
                 mode=DockingMode.BATCH,
                 ph=default_ph,
             )
             create_project_dirs(proj, rename_existing=True)
+            rec_dest = proj.receptors_dir / "4asd.pdb"
+            shutil.copy2(src_pdb, rec_dest)
+            proj.target = Receptor(name="4ASD (VEGFR-2)", source_path=rec_dest)
+
+            info = StructureInfo.from_cache(rec_dest)
+            extract_pdb_hetnam(rec_dest)
+            het_ligs = info.classify_hetatms().get("ligands", [])
+            het_sel = next((h.selection for h in het_ligs if "BAX" in h.selection.upper()), "")
+            if not het_sel and het_ligs:
+                het_sel = het_ligs[0].selection
+            if het_sel:
+                ref_pdb = proj.receptors_dir / "4asd_BAX_1500_ref.pdb"
+                info.extract_het_ligand(het_sel, ref_pdb)
+                proj.reference_ligand = ref_pdb
+                proj.reference_ligand_selection = het_sel
+                proj.target_box = DockingBox(mode=BoxMode.HETERO, selection=het_sel)
+
+            if src_smi.is_file():
+                for lig in ingest_ligands([src_smi], proj.ligands_dir):
+                    proj.add_ligand(lig)
             save_project(proj)
-            StructureInfo.from_cache(pdb_path)
-            extract_pdb_hetnam(pdb_path)
             return proj
 
         worker = FunctionWorker("launch_guided_example", _prep_example)
@@ -104,13 +122,17 @@ class ProjectController:
         def _done(proj: Project) -> None:
             mw._running_workers.discard(worker)
             try:
-                self.on_project_created(proj, target_mode=mode)
+                self.on_project_loaded(proj, sync_ui=True)
+                mw.set_ui_mode(mode, persist=True)
                 if mode == "basic":
-                    self.on_basic_receptor_file(str(pdb_path))
+                    mw.basic_autopilot.go_to_screen(0)
                 else:
-                    mw.step3_receptor.load_receptor_path(pdb_path)
                     mw.go_to_step(2)
-                mw.activity_log.append_log("success", f"Loaded guided example: {pdb_path.name}", source="App")
+                mw.activity_log.append_log(
+                    "success",
+                    f"Loaded guided 4ASD VEGFR-2 example ({len(proj.ligands)} ligands, BAX pocket)",
+                    source="App",
+                )
             finally:
                 mw.start_lobby.set_loading(False)
 
@@ -124,13 +146,16 @@ class ProjectController:
         mw.thread_pool.start(worker)
 
     def open_tutorials_guide(self) -> None:
-        mw = self._mw
         repo_root = Path(__file__).resolve().parents[4]
-        guide = repo_root / "Doc" / "Tutorials" / "README.md"
-        if guide.is_file():
+        example_dir = get_bundled_guided_example_dir()
+        candidates = [repo_root / "docs" / "tutorials" / "README.md"]
+        if example_dir is not None:
+            candidates.append(example_dir / "README.md")
+        guide = next((p for p in candidates if p.is_file()), None)
+        if guide is not None:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(guide)))
         else:
-            QMessageBox.information(mw, "Tutorials Guide", f"Tutorials README not found at:\n{guide}")
+            QDesktopServices.openUrl(QUrl("https://github.com/IbraHepishy/CarbonDock/tree/main/docs/tutorials"))
 
     def record_recent_project(self, project: Project | None, explicit_path: Path | str | None = None) -> None:
         mw = self._mw

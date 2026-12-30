@@ -64,21 +64,18 @@ class TestConfigPathsInstaller(unittest.TestCase):
             loaded_random = CarbonDockConfig.load(cfg_path)
             self.assertIsNone(loaded_random.vina.seed)
 
-    def test_load_missing_returns_defaults(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            loaded = CarbonDockConfig.load(Path(tmp) / "nonexistent.json")
-            self.assertEqual(loaded.pdb2pqr.forcefield, "AMBER")
-            self.assertEqual(loaded.vina.exhaustiveness, 8)
-            self.assertEqual(loaded.vina.seed, 42)
-            self.assertEqual(loaded.ad4.ga_run, 10)
-            self.assertTrue(loaded.protonation.enabled)
-            self.assertEqual(loaded.protonation.program, "auto")
+            missing = CarbonDockConfig.load(Path(tmp) / "nonexistent.json")
+            self.assertEqual(missing.pdb2pqr.forcefield, "AMBER")
+            self.assertEqual(missing.vina.exhaustiveness, 8)
+            self.assertEqual(missing.vina.seed, 42)
+            self.assertEqual(missing.ad4.ga_run, 10)
+            self.assertTrue(missing.protonation.enabled)
+            self.assertEqual(missing.protonation.program, "auto")
 
-    def test_default_config_path_is_path(self) -> None:
-        path = get_default_config_path()
-        self.assertIsInstance(path, Path)
-        self.assertEqual(path.name, "config.json")
-        self.assertIn("carbondock", str(path).lower())
+        default_cfg_path = get_default_config_path()
+        self.assertIsInstance(default_cfg_path, Path)
+        self.assertEqual(default_cfg_path.name, "config.json")
+        self.assertIn("carbondock", str(default_cfg_path).lower())
 
     def test_tool_registry_discover_all_and_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -91,8 +88,6 @@ class TestConfigPathsInstaller(unittest.TestCase):
             self.assertIn("AD4Zn.dat", discovered)
             self.assertIsNotNone(discovered["AD4Zn.dat"])
             self.assertTrue(discovered["AD4Zn.dat"].is_file())
-
-    def test_check_python_dependencies_returns_expected_keys(self) -> None:
         deps = check_python_dependencies()
         for key in ["PySide6", "Bio", "rdkit", "meeko", "openbabel", "plip", "vina"]:
             self.assertIn(key, deps)
@@ -180,6 +175,14 @@ class TestConfigPathsInstaller(unittest.TestCase):
             self.assertIn("smina.exe;bin/win", joined_win)
             self.assertIn("vina.exe;bin/win", joined_win)
             self.assertNotIn("gnina", joined_win.lower())
+
+        # Real repo icon bundling check
+        real_win = " ".join(build_pyinstaller_command(platform_tag="win", repo_root=REPO_ROOT))
+        real_linux = " ".join(build_pyinstaller_command(platform_tag="linux", repo_root=REPO_ROOT))
+        self.assertIn("carbondock_icon.ico", real_win)
+        self.assertIn("carbondock_icon.png", real_win)
+        self.assertIn("--icon=", real_win)
+        self.assertIn("carbondock_icon.png", real_linux)
 
     def test_constructor_recipe_and_workflow_assets(self) -> None:
         recipe_dir = REPO_ROOT / "packaging" / "constructor"
@@ -579,6 +582,46 @@ class TestConfigPathsInstaller(unittest.TestCase):
             self.assertEqual(Path(cfg.tool_paths["smina"]), stale_env / "bin" / "smina")
             self.assertEqual(reg.overrides["smina"], stale_env / "bin" / "smina")
             self.assertFalse((plugins_dir / "mamba_root" / "pkgs").exists())
+
+    def test_updater_semver_and_mocked_github_release(self) -> None:
+        import json
+        import urllib.error
+        from carbondock.core.updater import check_for_github_update, is_newer_version, parse_semver
+
+        self.assertEqual(parse_semver("v1.3.0"), (1, 3, 0))
+        self.assertEqual(parse_semver("2.0"), (2, 0))
+        self.assertTrue(is_newer_version("v1.4.0", "1.3.0"))
+        self.assertFalse(is_newer_version("1.3.0", "v1.3.0"))
+        self.assertFalse(is_newer_version("1.2.9", "1.3.0"))
+
+        body = json.dumps(
+            {
+                "tag_name": "v9.9.0",
+                "name": "CarbonDock v9.9.0",
+                "html_url": "https://github.com/IbraHepishy/CarbonDock/releases/tag/v9.9.0",
+                "body": "Test release notes",
+                "published_at": "2026-12-29T00:00:00Z",
+            }
+        ).encode("utf-8")
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                self.close()
+
+        with patch("urllib.request.urlopen", return_value=_FakeResp(body)):
+            res = check_for_github_update("1.3.0")
+        self.assertTrue(res.update_available)
+        self.assertEqual(res.latest_version, "9.9.0")
+        self.assertEqual(res.error, "")
+        self.assertIn("v9.9.0", res.release_url)
+
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")):
+            err_res = check_for_github_update("1.3.0")
+        self.assertFalse(err_res.update_available)
+        self.assertTrue(bool(err_res.error))
 
 if __name__ == "__main__":
     unittest.main()

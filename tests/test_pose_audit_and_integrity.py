@@ -253,7 +253,7 @@ class TestPoseAuditAndIntegrity(unittest.TestCase):
             self.assertIn("cLLE", txt)
             self.assertIn("do not represent experimental binding affinity", txt)
 
-        lic_text = (REPO_ROOT / "Doc" / "LICENCES" / "README.txt").read_text(encoding="utf-8")
+        lic_text = (REPO_ROOT / "docs" / "LICENCES" / "README.txt").read_text(encoding="utf-8")
         for token in ("GPLv3", "Gemmi", "PoseBusters", "spyrmsd", "P2Rank", "admet-ai", "DrugBank"):
             self.assertIn(token, lic_text)
 
@@ -482,7 +482,7 @@ class TestPoseAuditAndIntegrity(unittest.TestCase):
         self.assertEqual(prof_bad.headline_status, "QC Failed")
 
     def test_rmsd_self_and_translated(self) -> None:
-        ref_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        ref_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
         self.assertAlmostEqual(compute_heavy_atom_rmsd(ref_pdb, ref_pdb), 0.0, places=5)
 
         with tempfile.TemporaryDirectory() as tmp:

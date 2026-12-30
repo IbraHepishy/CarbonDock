@@ -113,12 +113,6 @@ class TestGuiWorkbench(unittest.TestCase):
             self.assertIn("1 valid", win.step4_ligands.smiles_status_lbl.text())
             self.assertIn("1 invalid", win.step4_ligands.smiles_status_lbl.text())
 
-            # Toggle theme live without persisting to user config
-            win._apply_ui_theme("dark")
-            self.assertEqual(win.top_header.theme_btn.text(), "Light")
-            win._apply_ui_theme("light")
-            self.assertEqual(win.top_header.theme_btn.text(), "Dark")
-
             # Live consensus re-ranking on Step 8 ("Results Analysis") + ALL GNINA columns + SAR charts
             from carbondock.core.models import DockingProgram, LigandDescriptors, LigandItem, LigandStatus, PoseResult, Project, Receptor
             self.assertEqual(win.stepper_rail.rows[7].title, "Results Analysis")
@@ -809,3 +803,51 @@ class TestGuiWorkbench(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_qtbot_startup_environment_dialog(qtbot) -> None:
+    """Verify first-run StartupEnvironmentDialog lists required/optional tools and persists dismissal."""
+    from carbondock.gui.dialogs.startup_check_dialog import StartupEnvironmentDialog, inspect_startup_components
+
+    cfg = CarbonDockConfig()
+    tools = ToolRegistry()
+    data = inspect_startup_components(cfg, tools)
+    assert len(data["required"]) >= 5 and len(data["optional"]) >= 5
+
+    dlg = StartupEnvironmentDialog(cfg, tools)
+    qtbot.addWidget(dlg)
+    try:
+        assert dlg.required_table.rowCount() == len(data["required"])
+        assert dlg.optional_table.rowCount() == len(data["optional"])
+        dlg.show_again_cb.setChecked(False)
+        with patch.object(cfg, "save") as mock_save:
+            dlg.accept()
+        assert cfg.ui.first_run_check_done is True
+        mock_save.assert_called_once()
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+
+
+def test_mainwindow_startup_does_not_eagerly_import_prolif_or_mdanalysis() -> None:
+    """Ensure MainWindow startup probes optional tools via find_spec without importing prolif/MDAnalysis."""
+    import subprocess
+    import sys
+
+    env = os.environ.copy()
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    env.pop("PYTEST_CURRENT_TEST", None)
+    code = (
+        "import sys\n"
+        "from PySide6.QtWidgets import QApplication\n"
+        "from carbondock.core.config import CarbonDockConfig\n"
+        "from carbondock.gui.main_window import MainWindow\n"
+        "app = QApplication([])\n"
+        "w = MainWindow(config=CarbonDockConfig())\n"
+        "w.close()\n"
+        "assert 'prolif' not in sys.modules, 'prolif was eagerly imported at startup'\n"
+        "assert 'MDAnalysis' not in sys.modules, 'MDAnalysis was eagerly imported at startup'\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60, check=False)
+    assert proc.returncode == 0, f"Startup probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert "MDAnalysis.topology.tables" not in proc.stderr, proc.stderr

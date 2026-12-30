@@ -479,12 +479,12 @@ class StartLobbyWidget(QWidget):
         ib_lay.addWidget(self.tutorial_icon_lbl)
         tf_lay.addWidget(icon_box)
 
-        tut_title = QLabel("Try Guided Example — 4UWH Kinase Redocking", self.tutorial_footer)
+        tut_title = QLabel("Try Guided Example — 4ASD VEGFR-2 Kinase", self.tutorial_footer)
         tut_title.setProperty("role", "step_title")
         tf_lay.addWidget(tut_title)
 
         self.tutorial_text_lbl = QLabel(
-            "· 1-click walkthrough with bundled kinase structure and binding-site setup.",
+            "· 1-click walkthrough with bundled 4ASD receptor, co-crystal BAX pocket, and 6 VEGFR-2 inhibitors.",
             self.tutorial_footer,
         )
         self.tutorial_text_lbl.setProperty("role", "muted")

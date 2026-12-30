@@ -1,0 +1,26 @@
+{
+  "project_name": "4UWH_vs_3APF_Selectivity",
+  "location": "./runs",
+  "program": "AutoDock Vina",
+  "mode": "offtarget",
+  "ph": 7.4,
+  "target": "4uwh.pdb",
+  "offtarget": "3apf.pdb",
+  "ligands": [
+    "sar405.pdb"
+  ],
+  "box": {
+    "mode": "hetero",
+    "selection": "A:JXM:1876"
+  },
+  "box_strategy": "largest_ligand",
+  "vina": {
+    "exhaustiveness": 8,
+    "num_poses": 9,
+    "seed": 42
+  },
+  "run_plip": true,
+  "plip_top_n": 1,
+  "run_pose_audit": true,
+  "use_cache": true
+}

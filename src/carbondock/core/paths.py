@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import importlib.metadata
+import importlib.resources
 import importlib.util
 import os
 from pathlib import Path
@@ -36,6 +37,29 @@ KNOWN_TOOLS: tuple[str, ...] = (
 def _repo_root() -> Path:
     # src/carbondock/core/paths.py -> repo root
     return Path(__file__).resolve().parents[3]
+
+
+def get_bundled_guided_example_dir() -> Path | None:
+    """Locate the bundled 4ASD VEGFR-2 guided example inside installed packages or source tree."""
+    candidates: list[Path] = []
+    try:
+        pkg_res = importlib.resources.files("carbondock") / "data" / "examples" / "4asd_vegfr2"
+        candidates.append(Path(str(pkg_res)))
+    except Exception:  # noqa: BLE001
+        pass
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "carbondock" / "data" / "examples" / "4asd_vegfr2")
+    candidates.extend(
+        [
+            Path(__file__).resolve().parents[1] / "data" / "examples" / "4asd_vegfr2",
+            _repo_root() / "docs" / "examples" / "4asd_vegfr2_example",
+        ]
+    )
+    for folder in candidates:
+        if (folder / "4asd.pdb").is_file():
+            return folder
+    return None
 
 
 def _exe_candidates(name: str) -> list[str]:

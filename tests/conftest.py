@@ -47,6 +47,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 @pytest.fixture(autouse=True)
 def _cleanup_qt_top_level_widgets():
     """Close and deleteLater any Qt top-level widgets leaked by a test (handles lazy PySide6 imports)."""
+    import gc
     import sys
 
     before: set[object] = set()
@@ -59,6 +60,7 @@ def _cleanup_qt_top_level_widgets():
     yield
     if "PySide6.QtWidgets" not in sys.modules:
         return
+    from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance()
@@ -71,6 +73,10 @@ def _cleanup_qt_top_level_widgets():
                 w.deleteLater()
             except RuntimeError:
                 pass
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    gc.collect()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
 
 
@@ -81,9 +87,21 @@ def repo_root() -> Path:
 
 
 @pytest.fixture(scope="session")
-def sample_4uwh_pdb(repo_root: Path) -> Path:
+def fixtures_dir(repo_root: Path) -> Path:
+    """Return the compact tests/fixtures/ directory."""
+    return repo_root / "tests" / "fixtures"
+
+
+@pytest.fixture(scope="session")
+def datasets_dir(repo_root: Path) -> Path:
+    """Return the deduplicated docs/tutorials/datasets/ directory."""
+    return repo_root / "docs" / "tutorials" / "datasets"
+
+
+@pytest.fixture(scope="session")
+def sample_4uwh_pdb(datasets_dir: Path) -> Path:
     """Return the tutorial 4uwh.pdb path (skipping if missing)."""
-    pdb_path = repo_root / "Doc" / "Tutorials" / "II_Off-Target_Docking" / "4uwh.pdb"
+    pdb_path = datasets_dir / "4uwh.pdb"
     if not pdb_path.is_file():
         pytest.skip(f"Tutorial fixture not found: {pdb_path}")
     return pdb_path

@@ -48,6 +48,19 @@ from carbondock.core.workflow import run_headless_workflow
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+_SYNTH_HOLO_PDB = (
+    "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00           N\n"
+    "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 10.00           C\n"
+    "ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 10.00           C\n"
+    "ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00 10.00           O\n"
+    "ATOM      5  N   GLY A   2       3.310   1.550   0.000  1.00 10.00           N\n"
+    "ATOM      6  CA  GLY A   2       3.950   2.850   0.000  1.00 10.00           C\n"
+    "ATOM      7  C   GLY A   2       5.460   2.750   0.000  1.00 10.00           C\n"
+    "ATOM      8  O   GLY A   2       6.050   1.680   0.000  1.00 10.00           O\n"
+    "HETATM    9  C1  JXM A1876       3.000   0.000   0.000  1.00 10.00           C\n"
+    "END\n"
+)
+
 
 def _atom_line(rec: str, serial: int, name: str, res: str, ch: str, seq: int, x: float, y: float, z: float, elem: str) -> str:
     return (
@@ -422,24 +435,12 @@ class TestPipelineAndCli(unittest.TestCase):
         if ToolRegistry().find_executable("obabel") is None:
             self.skipTest("obabel binary not available")
 
-        synth_holo_pdb = (
-            "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00           N\n"
-            "ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 10.00           C\n"
-            "ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 10.00           C\n"
-            "ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00 10.00           O\n"
-            "ATOM      5  N   GLY A   2       3.310   1.550   0.000  1.00 10.00           N\n"
-            "ATOM      6  CA  GLY A   2       3.950   2.850   0.000  1.00 10.00           C\n"
-            "ATOM      7  C   GLY A   2       5.460   2.750   0.000  1.00 10.00           C\n"
-            "ATOM      8  O   GLY A   2       6.050   1.680   0.000  1.00 10.00           O\n"
-            "HETATM    9  C1  JXM A1876       3.000   0.000   0.000  1.00 10.00           C\n"
-            "END\n"
-        )
-        lig_mol2 = REPO_ROOT / "Doc/Tutorials/V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/lig1.mol2"
+        lig_mol2 = REPO_ROOT / "tests/fixtures/lig1.mol2"
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
             rec_pdb = tdir / "synth_holo.pdb"
-            rec_pdb.write_text(synth_holo_pdb, encoding="utf-8")
+            rec_pdb.write_text(_SYNTH_HOLO_PDB, encoding="utf-8")
             smi = tdir / "extra.smi"
             smi.write_text("CCO ethanol\n", encoding="utf-8")
 
@@ -480,8 +481,6 @@ class TestPipelineAndCli(unittest.TestCase):
         from unittest.mock import patch
         from carbondock.engines.base import DockingOutcome
 
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
-
         def _fake_dock_batch(self_engine, jobs, max_workers=1, skip_failed=True, on_progress=None):
             outs = []
             for idx, job in enumerate(jobs):
@@ -498,6 +497,8 @@ class TestPipelineAndCli(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
+            rec_pdb = tdir / "synth_holo_cons.pdb"
+            rec_pdb.write_text(_SYNTH_HOLO_PDB, encoding="utf-8")
             spec = {
                 "project_name": "ConsensusPhase5",
                 "location": str(tdir / "runs"),
@@ -545,7 +546,7 @@ class TestPipelineAndCli(unittest.TestCase):
         import io
         from carbondock.cli import main as cli_main
 
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
+        rec_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = cli_main(["inspect", str(rec_pdb)])

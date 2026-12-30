@@ -1,0 +1,26 @@
+{
+  "project_name": "4ASD_VEGFR2_Example",
+  "location": "./runs",
+  "program": "AutoDock Vina",
+  "mode": "batch",
+  "ph": 7.4,
+  "target": "4asd.pdb",
+  "reference_ligand": "A:BAX:1500",
+  "ligands": [
+    "vegfr2_inhibitors.smi"
+  ],
+  "box": {
+    "mode": "hetero",
+    "selection": "A:BAX:1500"
+  },
+  "box_strategy": "largest_ligand",
+  "vina": {
+    "exhaustiveness": 8,
+    "num_poses": 9,
+    "seed": 42
+  },
+  "run_plip": true,
+  "plip_top_n": 1,
+  "run_pose_audit": true,
+  "use_cache": true
+}

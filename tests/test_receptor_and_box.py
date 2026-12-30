@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class TestReceptorAndBox(unittest.TestCase):
     def test_prepare_precomputed_pdbqt_receptor(self) -> None:
-        src_pdbqt = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/hFTase.pdbqt"
+        src_pdbqt = REPO_ROOT / "tests/fixtures/zn_site.pdbqt"
         with tempfile.TemporaryDirectory() as tmp:
             rec = Receptor(name="hFTase", source_path=src_pdbqt)
             prepare_receptor(rec, output_dir=Path(tmp) / "receptors")
@@ -26,7 +26,7 @@ class TestReceptorAndBox(unittest.TestCase):
     def test_prepare_pdb_receptor_with_obabel_fallback(self) -> None:
         if ToolRegistry().find_executable("obabel") is None:
             self.skipTest("obabel binary not available")
-        src_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
+        src_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
         with tempfile.TemporaryDirectory() as tmp:
             rec = Receptor(name="4uwh", source_path=src_pdb)
             prepare_receptor(rec, output_dir=Path(tmp) / "receptors", ph=7.4)
@@ -44,7 +44,7 @@ class TestReceptorAndBox(unittest.TestCase):
     def test_prepare_zinc_receptor_retains_zn(self) -> None:
         if ToolRegistry().find_executable("obabel") is None:
             self.skipTest("obabel binary not available")
-        src_pdb = REPO_ROOT / "Doc/Tutorials/III_Scoring/hFTase.pdb"
+        src_pdb = REPO_ROOT / "docs/tutorials/datasets/hFTase.pdb"
         with tempfile.TemporaryDirectory() as tmp:
             rec = Receptor(name="hFTase", source_path=src_pdb)
             prepare_receptor(rec, output_dir=Path(tmp) / "receptors", ph=7.4)
@@ -52,7 +52,7 @@ class TestReceptorAndBox(unittest.TestCase):
             self.assertIn("ZN", {a.res_name.upper() for a in pdb_info.atoms})
 
     def test_series_box_strategies(self) -> None:
-        src_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
+        src_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
         rec_info = StructureInfo(src_pdb)
         base = DockingBox(mode=BoxMode.CUSTOM, center=(10.0, 20.0, 30.0))
 

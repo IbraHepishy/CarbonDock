@@ -129,8 +129,8 @@ _SAMPLE_PLIP_XML = """\
 
 class TestInteractionsAndPyMol(unittest.TestCase):
     def test_build_complex_pdb_from_tutorial_files(self) -> None:
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
-        lig_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        rec_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
+        lig_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
 
         rec_count = len(StructureInfo(rec_pdb).atoms)
         lig_count = len(StructureInfo(lig_pdb).atoms)
@@ -243,8 +243,8 @@ class TestInteractionsAndPyMol(unittest.TestCase):
             self.assertEqual(s_rows[0]["hbonds"], "2")
 
     def test_plip_service_analyze_pose_race_free(self) -> None:
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
-        lig_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        rec_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
+        lig_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
 
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "plip_out"
@@ -277,8 +277,8 @@ class TestInteractionsAndPyMol(unittest.TestCase):
             self.assertTrue(report.complex_pdb.is_file())
 
     def test_plip_service_analyze_batch_writes_svg_heatmap(self) -> None:
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
-        lig_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        rec_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
+        lig_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -353,8 +353,8 @@ class TestInteractionsAndPyMol(unittest.TestCase):
         import sys
         import types
 
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
-        lig_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        rec_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
+        lig_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
 
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "plip_inproc"
@@ -428,8 +428,8 @@ class TestInteractionsAndPyMol(unittest.TestCase):
         import sys
         import types
 
-        rec_pdb = REPO_ROOT / "Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb"
-        lig_pdb = REPO_ROOT / "Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb"
+        rec_pdb = REPO_ROOT / "docs/tutorials/datasets/4uwh.pdb"
+        lig_pdb = REPO_ROOT / "docs/tutorials/datasets/L-778_123.pdb"
 
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "plip_stdout"

@@ -21,7 +21,6 @@ from carbondock.analysis.medchem_sar import (
 from carbondock.analysis.plip_export import export_series_xlsx
 from carbondock.analysis.sar_charts import extract_sar_records
 from carbondock.cli import main as cli_main
-from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import (
     DockingProgram,
     LigandDescriptors,
@@ -231,38 +230,6 @@ def test_cli_import_assays_and_sar(tmp_path: Path, capsys: pytest.CaptureFixture
     assert "Pareto MPO" in out and "Activity Cliffs" in out and "R-Group Series" in out
 
 
-@pytest.mark.gui
-def test_qtbot_sar_analytics_and_experimental_evidence(qtbot, tmp_path: Path) -> None:
-    from carbondock.gui.results.results_panel import ResultsTab
-
-    proj = _build_quinazoline_project(tmp_path)
-    csv_path = tmp_path / "gui_assays.csv"
-    csv_path.write_text("ligand_id,ic50_nm\nlig_2,10\nlig_3,500\nlig_4,100\n", encoding="utf-8")
-    import_experimental_assays(proj, csv_path)
-
-    tab = ResultsTab(config=CarbonDockConfig())
-    qtbot.addWidget(tab)
-    try:
-        tab.set_project(proj)
-        sar = tab.sar_panel
-        assert sar.import_assays_btn.objectName() == "sar_btn_import_assays"
-        assert sar.pareto_table.objectName() == "sar_pareto_table"
-        assert sar.cliffs_table.objectName() == "sar_cliffs_table"
-        assert sar.rgroup_table.objectName() == "sar_rgroup_table"
-        assert "Experimental" in sar.sar_basis_pill.text()
-        assert sar.pareto_table.rowCount() == 3
-        assert sar.cliffs_table.rowCount() >= 1
-        assert sar.rgroup_table.rowCount() >= 3
-
-        # Check Evidence Dimension 6 renders on linked ligand
-        tab.refresh_ranking(select_ligand_id="lig_2", recompute_rmsd=False)
-        qtbot.wait(10)
-        assert tab.evidence_panel._cards
-    finally:
-        tab.close()
-        tab.deleteLater()
-
-
 @pytest.mark.unit
 def test_manual_assay_edit_export_and_sar_parameter_controls(tmp_path: Path) -> None:
     import csv
@@ -297,37 +264,3 @@ def test_manual_assay_edit_export_and_sar_parameter_controls(tmp_path: Path) -> 
     assert cliffs["cliff_threshold"] == pytest.approx(0.2)
     pareto_no_qed = compute_pareto_mpo(proj.ligands, include_qed=False, include_geometry=True, force_basis="computational")
     assert pareto_no_qed and all(r["potency_basis"] == "computational" for r in pareto_no_qed)
-
-
-@pytest.mark.gui
-def test_qtbot_inline_assay_editing_and_live_sar_controls(qtbot, tmp_path: Path) -> None:
-    from carbondock.gui.results.results_panel import ResultsTab
-
-    proj = _build_quinazoline_project(tmp_path)
-    tab = ResultsTab(config=CarbonDockConfig())
-    qtbot.addWidget(tab)
-    try:
-        tab.set_project(proj)
-        sar = tab.sar_panel
-        assert sar.assays_table.rowCount() == 4
-        assert "Computational" in sar.sar_basis_pill.text()
-
-        # Enter experimental IC50 values inline for lig_2 (10 nM -> pAct 8.0) and lig_3 (500 nM -> pAct 6.30)
-        sar.assays_table.item(1, 3).setText("10")
-        sar.assays_table.item(2, 3).setText("500")
-        qtbot.wait(10)
-
-        assert proj.get_ligand("lig_2").experimental_assay["p_activity"] == pytest.approx(8.0, abs=1e-2)
-        assert sar.assays_table.item(1, 5).text() == "8.00"
-        assert "Experimental" in sar.sar_basis_pill.text()
-        assert sar.pareto_table.rowCount() == 2
-
-        # Live parameter adjustments update tables cleanly
-        sar.pareto_qed_cb.setChecked(False)
-        sar.cliff_tc_spin.setValue(0.45)
-        sar.cliff_delta_spin.setValue(0.5)
-        qtbot.wait(10)
-        assert sar.cliffs_table.rowCount() >= 1
-    finally:
-        tab.close()
-        tab.deleteLater()

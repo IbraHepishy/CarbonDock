@@ -1157,6 +1157,10 @@ def test_3dmol_html_brave_webgl_resilience_and_fallback(tmp_path: Path) -> None:
     html_ext = viewer_3d.build_3dmol_html(dark=True, initial_payload=payload, inline_js=False)
     assert len(html_ext) < 20_000
     assert "OffscreenCanvas" in html_ext
+    assert "viewportReady" in html_ext
+    assert "cdSyncViewport" in html_ext
+    assert "withWebGLResilience" in html_ext
+    assert "created.destroy" in html_ext
     assert "failIfMajorPerformanceCaveat: false" in html_ext
     assert "webglcontextlost" in html_ext
     assert "brave://settings/system" in html_ext
@@ -1207,16 +1211,26 @@ def test_qtbot_viewer_3d_browser_btn_only_visible_as_fallback(qtbot) -> None:
         w_fb.close()
         w_fb.deleteLater()
 
-    # Simulated active QtWebEngine -> browser_btn hidden from toolbar
+    # Simulated active QtWebEngine -> browser_btn hidden from toolbar and show triggers cdSyncViewport
+    js_calls: list[str] = []
+
+    class _FakePage:
+        def runJavaScript(self, code: str, *_args) -> None:  # noqa: N802
+            js_calls.append(code)
+
     class _FakeWebView(QWidget):
         loadFinished = Signal(bool)
 
         def __init__(self, parent=None):
             super().__init__(parent)
             self._settings = MagicMock()
+            self._page = _FakePage()
 
         def settings(self):
             return self._settings
+
+        def page(self):
+            return self._page
 
         def setHtml(self, _html, _base_url):
             pass
@@ -1230,6 +1244,10 @@ def test_qtbot_viewer_3d_browser_btn_only_visible_as_fallback(qtbot) -> None:
         try:
             assert w_we.web_view is not None
             assert w_we.browser_btn.isHidden()
+            w_we.web_view.loadFinished.emit(True)
+            w_we.show()
+            w_we._sync_viewport()
+            assert any("cdSyncViewport" in code for code in js_calls)
         finally:
             w_we.close()
             w_we.deleteLater()

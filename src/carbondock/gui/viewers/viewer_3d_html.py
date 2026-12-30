@@ -144,123 +144,85 @@ __SCRIPT_TAG__
     highlightRes: null
   };
 
-  function bgHex() {
-    return state.dark ? '#0F1419' : '#F4F7FA';
-  }
-
-  function fgHex() {
-    return state.dark ? '#E2E8F0' : '#181C1E';
-  }
-
+  function bgHex() { return state.dark ? '#0F1419' : '#F4F7FA'; }
+  function fgHex() { return state.dark ? '#E2E8F0' : '#181C1E'; }
   function showNotice(msg) {
-    const box = document.getElementById('webgl-notice');
-    const txt = document.getElementById('webgl-notice-text');
+    const box = document.getElementById('webgl-notice'), txt = document.getElementById('webgl-notice-text');
     if (txt) txt.textContent = msg;
     if (box) box.classList.add('visible');
   }
-
   const noticeClose = document.getElementById('webgl-notice-close');
-  if (noticeClose) {
-    noticeClose.addEventListener('click', function() {
-      const box = document.getElementById('webgl-notice');
-      if (box) box.classList.remove('visible');
-    });
-  }
-
+  if (noticeClose) noticeClose.addEventListener('click', function() {
+    const box = document.getElementById('webgl-notice'); if (box) box.classList.remove('visible');
+  });
   function braveFallbackMsg(reason) {
-    const prefix = reason ? (reason + ' — ') : '';
-    return prefix + 'WebGL unavailable in this browser — using interactive Canvas 3D fallback. In Brave: lower Shields (Fingerprinting) for 127.0.0.1 or enable Graphics Acceleration in brave://settings/system.';
+    return (reason ? reason + ' — ' : '') + 'WebGL unavailable in this browser — using interactive Canvas 3D fallback. In Brave: lower Shields (Fingerprinting) for 127.0.0.1 or enable Graphics Acceleration in brave://settings/system.';
   }
-
   function releaseProbeContext(gl) {
     if (!gl) return;
-    try {
-      const ext = gl.getExtension && gl.getExtension('WEBGL_lose_context');
-      if (ext && ext.loseContext) ext.loseContext();
-    } catch (_e) {}
+    try { const ext = gl.getExtension && gl.getExtension('WEBGL_lose_context'); if (ext && ext.loseContext) ext.loseContext(); } catch (_e) {}
   }
-
   function probeWebGL() {
     const types = ['webgl2', 'webgl', 'experimental-webgl'];
-    const attrSets = [
-      { alpha: true, depth: true, antialias: true },
-      { alpha: true, depth: true, antialias: false, failIfMajorPerformanceCaveat: false }
-    ];
+    const attrSets = [{ alpha: true, depth: true, antialias: true }, { alpha: true, depth: true, antialias: false, failIfMajorPerformanceCaveat: false }];
     for (let i = 0; i < types.length; i++) {
       for (let j = 0; j < attrSets.length; j++) {
         let gl = null;
         try {
-          const c = document.createElement('canvas');
-          c.width = 16;
-          c.height = 16;
+          const c = document.createElement('canvas'); c.width = 16; c.height = 16;
           gl = c.getContext(types[i], attrSets[j]);
-          if (gl && typeof gl.clearDepth === 'function') {
-            releaseProbeContext(gl);
-            return { ok: true, type: types[i], antialias: !!attrSets[j].antialias };
-          }
-        } catch (_e) {
-          gl = null;
-        }
+          if (gl && typeof gl.clearDepth === 'function') { releaseProbeContext(gl); return { ok: true, type: types[i], antialias: !!attrSets[j].antialias }; }
+        } catch (_e) { gl = null; }
         releaseProbeContext(gl);
       }
     }
     return { ok: false, type: null, antialias: false };
   }
-
-  function create3DmolViewerSafe(container) {
-    const probe = probeWebGL();
-    if (!probe.ok) {
-      return { viewer: null, reason: 'WebGL context blocked' };
-    }
-    const origOffscreen = window.OffscreenCanvas;
-    const proto = window.HTMLCanvasElement && window.HTMLCanvasElement.prototype;
-    const origGetContext = proto ? proto.getContext : null;
-    const hadOwnOffscreen = Object.prototype.hasOwnProperty.call(window, 'OffscreenCanvas');
-    let created = null;
-    let errMsg = '';
+  function viewportReady(vp) { return !!(vp && vp.offsetWidth > 0 && vp.offsetHeight > 0); }
+  function withWebGLResilience(fn) {
+    const origOff = window.OffscreenCanvas, proto = window.HTMLCanvasElement && window.HTMLCanvasElement.prototype, origCtx = proto ? proto.getContext : null;
     try {
-      // Bypass 3Dmol.js v3.0.0's OffscreenCanvas-only webgl2 branch, which returns null
-      // and crashes in setDefaultGLState() -> clearDepth() under Brave Shields / WebGL1-only GPUs.
-      try {
-        window.OffscreenCanvas = undefined;
-      } catch (_e) {
-        try {
-          Object.defineProperty(window, 'OffscreenCanvas', { value: undefined, configurable: true, writable: true });
-        } catch (_e2) {}
+      // Bypass 3Dmol.js v3.0.0's OffscreenCanvas-only webgl2 branch.
+      try { window.OffscreenCanvas = undefined; } catch (_e) {
+        try { Object.defineProperty(window, 'OffscreenCanvas', { value: undefined, configurable: true, writable: true }); } catch (_e2) {}
       }
-      if (proto && origGetContext) {
+      if (proto && origCtx) {
         proto.getContext = function(type, attrs) {
           const norm = String(type || '').toLowerCase();
-          if (norm !== 'webgl2' && norm !== 'webgl' && norm !== 'experimental-webgl') {
-            return origGetContext.call(this, type, attrs);
-          }
+          if (norm !== 'webgl2' && norm !== 'webgl' && norm !== 'experimental-webgl') return origCtx.call(this, type, attrs);
           const base = Object.assign({ alpha: true, depth: true }, attrs || {});
           const relaxed = Object.assign({}, base, { antialias: false, failIfMajorPerformanceCaveat: false });
-          const order = norm === 'webgl2'
-            ? ['webgl2', 'webgl', 'experimental-webgl']
-            : [norm, 'webgl', 'experimental-webgl'];
-          const seen = {};
+          const order = norm === 'webgl2' ? ['webgl2', 'webgl', 'experimental-webgl'] : [norm, 'webgl', 'experimental-webgl'], seen = {};
           for (let i = 0; i < order.length; i++) {
-            const t = order[i];
-            if (seen[t]) continue;
-            seen[t] = true;
-            let ctx = origGetContext.call(this, t, base);
-            if (ctx && typeof ctx.clearDepth === 'function') return ctx;
-            ctx = origGetContext.call(this, t, relaxed);
-            if (ctx && typeof ctx.clearDepth === 'function') return ctx;
+            const t = order[i]; if (seen[t]) continue; seen[t] = true;
+            let ctx = origCtx.call(this, t, base); if (ctx && typeof ctx.clearDepth === 'function') return ctx;
+            ctx = origCtx.call(this, t, relaxed); if (ctx && typeof ctx.clearDepth === 'function') return ctx;
           }
           return null;
         };
       }
-      created = $3Dmol.createViewer(container, {
-        backgroundColor: bgHex(),
-        antialias: probe.antialias,
-        cartoonQuality: 10
+      return fn();
+    } finally {
+      if (proto && origCtx) proto.getContext = origCtx;
+      try { if (origOff !== undefined) window.OffscreenCanvas = origOff; } catch (_e) {}
+    }
+  }
+
+  function create3DmolViewerSafe(container) {
+    if (!viewportReady(container)) return { viewer: null, deferred: true, reason: '' };
+    const probe = probeWebGL();
+    if (!probe.ok) return { viewer: null, deferred: false, reason: 'WebGL context blocked' };
+    let created = null;
+    let errMsg = '';
+    try {
+      created = withWebGLResilience(function() {
+        return $3Dmol.createViewer(container, { backgroundColor: bgHex(), antialias: probe.antialias, cartoonQuality: 10 });
       });
       const r = created && created.renderer;
       const gl = (r && typeof r.getContext === 'function') ? r.getContext() : null;
       const isLost = (r && typeof r.isLost === 'function') ? r.isLost() : false;
       if (!created || isLost || (r && !gl)) {
+        try { if (created && typeof created.destroy === 'function') created.destroy(); } catch (_e) {}
         created = null;
         errMsg = 'WebGL renderer unavailable';
       } else {
@@ -269,26 +231,16 @@ __SCRIPT_TAG__
           cvs.__cdLostHooked = true;
           cvs.addEventListener('webglcontextlost', function(ev) {
             if (ev && ev.preventDefault) ev.preventDefault();
-            showNotice('WebGL context lost — reload page or click Reset. In Brave, check Shields / Graphics Acceleration.');
+            showNotice('WebGL context lost — reload or click Reset. In Brave, check Shields / Graphics Acceleration.');
           }, false);
         }
       }
     } catch (err) {
+      try { if (created && typeof created.destroy === 'function') created.destroy(); } catch (_e) {}
       created = null;
       errMsg = String(err && err.message ? err.message : err);
-    } finally {
-      if (proto && origGetContext) {
-        proto.getContext = origGetContext;
-      }
-      try {
-        if (hadOwnOffscreen) {
-          window.OffscreenCanvas = origOffscreen;
-        } else if (origOffscreen !== undefined) {
-          window.OffscreenCanvas = origOffscreen;
-        }
-      } catch (_e) {}
     }
-    return { viewer: created, reason: errMsg };
+    return { viewer: created, deferred: false, reason: errMsg };
   }
 
 __FALLBACK_JS__
@@ -309,22 +261,11 @@ __FALLBACK_JS__
     }
     if (!viewer) {
       const vp = document.getElementById('viewport');
+      if (!viewportReady(vp)) return null;
       const res = create3DmolViewerSafe(vp);
-      if (!res.viewer) {
-        ensureFallback(res.reason);
-        return null;
-      }
+      if (res.deferred) return null;
+      if (!res.viewer) { ensureFallback(res.reason); return null; }
       viewer = res.viewer;
-      if (window.ResizeObserver) {
-        const ro = new ResizeObserver(function() {
-          if (resizeRaf) cancelAnimationFrame(resizeRaf);
-          resizeRaf = requestAnimationFrame(function() {
-            if (viewer) { viewer.resize(); viewer.render(); }
-            else if (fallback) { fallback.render(); }
-          });
-        });
-        ro.observe(vp);
-      }
     }
     return viewer;
   }
@@ -332,73 +273,35 @@ __FALLBACK_JS__
   function atomCentroid(atoms) {
     if (!atoms || !atoms.length) return null;
     let sx = 0, sy = 0, sz = 0;
-    for (let i = 0; i < atoms.length; i++) {
-      sx += atoms[i].x; sy += atoms[i].y; sz += atoms[i].z;
-    }
+    for (let i = 0; i < atoms.length; i++) { sx += atoms[i].x; sy += atoms[i].y; sz += atoms[i].z; }
     return { x: sx / atoms.length, y: sy / atoms.length, z: sz / atoms.length };
   }
-
   function nearestAtomPair(resAtoms, poseAtoms) {
     if (!resAtoms || !resAtoms.length || !poseAtoms || !poseAtoms.length) return null;
     let best = null, bestD2 = Infinity;
     for (let i = 0; i < resAtoms.length; i++) {
-      const a = resAtoms[i];
-      if (a.elem === 'H') continue;
+      const a = resAtoms[i]; if (a.elem === 'H') continue;
       for (let j = 0; j < poseAtoms.length; j++) {
-        const b = poseAtoms[j];
-        if (b.elem === 'H') continue;
-        const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          best = { start: {x: a.x, y: a.y, z: a.z}, end: {x: b.x, y: b.y, z: b.z} };
-        }
+        const b = poseAtoms[j]; if (b.elem === 'H') continue;
+        const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z, d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bestD2) { bestD2 = d2; best = { start: {x: a.x, y: a.y, z: a.z}, end: {x: b.x, y: b.y, z: b.z} }; }
       }
     }
     return best;
   }
-
   function drawSearchBox(v, box) {
     if (!box || !box.center || !box.size) return;
-    const cx = box.center[0], cy = box.center[1], cz = box.center[2];
-    const hx = box.size[0] * 0.5, hy = box.size[1] * 0.5, hz = box.size[2] * 0.5;
+    const cx = box.center[0], cy = box.center[1], cz = box.center[2], hx = box.size[0] * 0.5, hy = box.size[1] * 0.5, hz = box.size[2] * 0.5;
     const corners = [
-      {x: cx - hx, y: cy - hy, z: cz - hz},
-      {x: cx + hx, y: cy - hy, z: cz - hz},
-      {x: cx + hx, y: cy + hy, z: cz - hz},
-      {x: cx - hx, y: cy + hy, z: cz - hz},
-      {x: cx - hx, y: cy - hy, z: cz + hz},
-      {x: cx + hx, y: cy - hy, z: cz + hz},
-      {x: cx + hx, y: cy + hy, z: cz + hz},
-      {x: cx - hx, y: cy + hy, z: cz + hz}
+      {x: cx - hx, y: cy - hy, z: cz - hz}, {x: cx + hx, y: cy - hy, z: cz - hz}, {x: cx + hx, y: cy + hy, z: cz - hz}, {x: cx - hx, y: cy + hy, z: cz - hz},
+      {x: cx - hx, y: cy - hy, z: cz + hz}, {x: cx + hx, y: cy - hy, z: cz + hz}, {x: cx + hx, y: cy + hy, z: cz + hz}, {x: cx - hx, y: cy + hy, z: cz + hz}
     ];
-    const edges = [
-      [0,1],[1,2],[2,3],[3,0],
-      [4,5],[5,6],[6,7],[7,4],
-      [0,4],[1,5],[2,6],[3,7]
-    ];
-    edges.forEach(function(e) {
-      v.addCylinder({
-        start: corners[e[0]],
-        end: corners[e[1]],
-        radius: 0.14,
-        color: '#3EAEDE',
-        fromCap: 1,
-        toCap: 1
-      });
+    [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]].forEach(function(e) {
+      v.addCylinder({start: corners[e[0]], end: corners[e[1]], radius: 0.14, color: '#3EAEDE', fromCap: 1, toCap: 1});
     });
-    v.addLabel(
-      'Box: ' + Number(box.size[0]).toFixed(1) + ' × ' + Number(box.size[1]).toFixed(1) + ' × ' + Number(box.size[2]).toFixed(1) + ' Å',
-      {
-        position: {x: cx - hx, y: cy + hy + 1.0, z: cz + hz},
-        fontSize: 11,
-        fontColor: '#E0F2FE',
-        backgroundColor: '#0F2936',
-        backgroundOpacity: 0.88,
-        borderColor: '#3EAEDE',
-        borderThickness: 1
-      }
-    );
+    v.addLabel('Box: ' + Number(box.size[0]).toFixed(1) + ' × ' + Number(box.size[1]).toFixed(1) + ' × ' + Number(box.size[2]).toFixed(1) + ' Å', {
+      position: {x: cx - hx, y: cy + hy + 1.0, z: cz + hz}, fontSize: 11, fontColor: '#E0F2FE', backgroundColor: '#0F2936', backgroundOpacity: 0.88, borderColor: '#3EAEDE', borderThickness: 1
+    });
   }
 
   function renderScene() {
@@ -449,31 +352,14 @@ __FALLBACK_JS__
       if (mode === 'pocket') {
         if (p.pocket && p.pocket.center) {
           const pc = p.pocket.center;
-          const rad = Number(p.pocket.radius || 6.0);
-          v.addSphere({
-            center: {x: pc[0], y: pc[1], z: pc[2]},
-            radius: rad,
-            color: '#26B8A8',
-            opacity: 0.22
-          });
+          v.addSphere({center: {x: pc[0], y: pc[1], z: pc[2]}, radius: Number(p.pocket.radius || 6.0), color: '#26B8A8', opacity: 0.22});
         }
-        if (state.showBox && p.box && p.box.center && p.box.size) {
-          drawSearchBox(v, p.box);
-        }
+        if (state.showBox && p.box && p.box.center && p.box.size) drawSearchBox(v, p.box);
         if (recModel) {
-          v.addStyle(
-            {model: recModel.getID(), hetflag: true, predicate: function(a) { return a.resn !== 'HOH' && a.resn !== 'WAT'; }},
-            {stick: {radius: 0.20, colorscheme: 'orangeCarbon'}}
-          );
+          v.addStyle({model: recModel.getID(), hetflag: true, predicate: function(a) { return a.resn !== 'HOH' && a.resn !== 'WAT'; }}, {stick: {radius: 0.20, colorscheme: 'orangeCarbon'}});
           if (p.box && p.box.center && p.box.size) {
-            const bc = p.box.center;
-            const hx = p.box.size[0] * 0.5, hy = p.box.size[1] * 0.5, hz = p.box.size[2] * 0.5;
-            v.addStyle(
-              {model: recModel.getID(), hetflag: false, predicate: function(a) {
-                return Math.abs(a.x - bc[0]) <= hx && Math.abs(a.y - bc[1]) <= hy && Math.abs(a.z - bc[2]) <= hz;
-              }},
-              {stick: {radius: 0.11, colorscheme: 'grayCarbon'}}
-            );
+            const bc = p.box.center, hx = p.box.size[0] * 0.5, hy = p.box.size[1] * 0.5, hz = p.box.size[2] * 0.5;
+            v.addStyle({model: recModel.getID(), hetflag: false, predicate: function(a) { return Math.abs(a.x - bc[0]) <= hx && Math.abs(a.y - bc[1]) <= hy && Math.abs(a.z - bc[2]) <= hz; }}, {stick: {radius: 0.11, colorscheme: 'grayCarbon'}});
           }
         }
       }
@@ -569,51 +455,28 @@ __FALLBACK_JS__
       }
 
       if (recModel && state.highlightRes) {
-        const h = state.highlightRes;
-        const resiInt = parseInt(h.resi, 10);
-        if (!isNaN(resiInt)) {
-          const hSel = h.chain
-            ? {model: recModel.getID(), chain: h.chain, resi: resiInt}
-            : {model: recModel.getID(), resi: resiInt};
-          v.addStyle(hSel, {stick: {radius: 0.24, color: '#F59E0B'}});
-          v.addLabel(
-            h.label || (h.resn + h.resi),
-            {
-              fontSize: 12,
-              fontColor: state.dark ? '#FDE68A' : '#92400E',
-              backgroundColor: state.dark ? '#181E24' : '#FEF3C7',
-              backgroundOpacity: 0.85
-            },
-            hSel
-          );
-          v.zoomTo(hSel, 400);
+        const h = state.highlightRes, ri = parseInt(h.resi, 10);
+        if (!isNaN(ri)) {
+          const hs = h.chain ? {model: recModel.getID(), chain: h.chain, resi: ri} : {model: recModel.getID(), resi: ri};
+          v.addStyle(hs, {stick: {radius: 0.24, color: '#F59E0B'}});
+          v.addLabel(h.label || (h.resn + h.resi), {fontSize: 12, fontColor: state.dark ? '#FDE68A' : '#92400E', backgroundColor: state.dark ? '#181E24' : '#FEF3C7', backgroundOpacity: 0.85}, hs);
+          v.zoomTo(hs, 400);
         }
       } else if (mode === 'pocket' && refModel) {
-        v.zoomTo({model: refModel.getID()});
-        v.zoom(0.65);
+        v.zoomTo({model: refModel.getID()}); v.zoom(0.65);
       } else if (mode === 'pocket' && recModel && p.box && p.box.center && p.box.size) {
-        const bc = p.box.center;
-        const hx = p.box.size[0] * 0.5, hy = p.box.size[1] * 0.5, hz = p.box.size[2] * 0.5;
-        const boxPred = function(a) {
-          return Math.abs(a.x - bc[0]) <= hx && Math.abs(a.y - bc[1]) <= hy && Math.abs(a.z - bc[2]) <= hz;
-        };
-        const boxSel = {model: recModel.getID(), predicate: boxPred};
-        const nearAtoms = recModel.selectedAtoms({predicate: boxPred});
-        if (nearAtoms && nearAtoms.length) {
-          v.zoomTo(boxSel);
-        } else {
-          v.zoomTo({model: recModel.getID()});
-        }
-      } else if (poseModel) {
-        v.zoomTo({model: poseModel.getID()});
-      } else if (recModel) {
-        v.zoomTo({model: recModel.getID()});
-      }
+        const bc = p.box.center, hx = p.box.size[0] * 0.5, hy = p.box.size[1] * 0.5, hz = p.box.size[2] * 0.5;
+        const bp = function(a) { return Math.abs(a.x - bc[0]) <= hx && Math.abs(a.y - bc[1]) <= hy && Math.abs(a.z - bc[2]) <= hz; };
+        const na = recModel.selectedAtoms({predicate: bp});
+        v.zoomTo(na && na.length ? {model: recModel.getID(), predicate: bp} : {model: recModel.getID()});
+      } else if (poseModel) { v.zoomTo({model: poseModel.getID()}); }
+      else if (recModel) { v.zoomTo({model: recModel.getID()}); }
 
       v.render();
     } catch (err) {
       const msg = String(err && err.message ? err.message : err);
       if (msg.indexOf('clearDepth') !== -1 || msg.indexOf('WebGL') !== -1 || !viewer) {
+        if (!viewportReady(document.getElementById('viewport'))) return;
         viewer = null;
         ensureFallback(msg).render();
         return;
@@ -623,63 +486,40 @@ __FALLBACK_JS__
     }
   }
 
-  window.cdLoadScene = function(payload) {
-    state.payload = payload;
-    state.highlightRes = null;
-    renderScene();
-  };
-
-  window.cdHighlightInteraction = function(resInfo) {
-    state.highlightRes = resInfo || null;
-    renderScene();
-  };
-
-  window.cdSetStyle = function(opts) {
-    if (opts) {
-      Object.keys(opts).forEach(function(k) { state[k] = opts[k]; });
-    }
-    renderScene();
-  };
-
+  window.cdLoadScene = function(payload) { state.payload = payload; state.highlightRes = null; renderScene(); };
+  window.cdHighlightInteraction = function(resInfo) { state.highlightRes = resInfo || null; renderScene(); };
+  window.cdSetStyle = function(opts) { if (opts) Object.keys(opts).forEach(function(k) { state[k] = opts[k]; }); renderScene(); };
   window.cdSetTheme = function(isDark) {
     state.dark = !!isDark;
     document.body.style.background = bgHex();
     document.body.style.color = fgHex();
     const ov = document.getElementById('overlay');
-    if (ov) {
-      ov.style.background = state.dark ? 'rgba(15, 20, 25, 0.72)' : 'rgba(255, 255, 255, 0.80)';
-      ov.style.borderColor = state.dark ? 'rgba(45, 51, 57, 0.85)' : 'rgba(201, 207, 214, 0.90)';
-    }
+    if (ov) { ov.style.background = state.dark ? 'rgba(15,20,25,0.72)' : 'rgba(255,255,255,0.80)'; ov.style.borderColor = state.dark ? 'rgba(45,51,57,0.85)' : 'rgba(201,207,214,0.90)'; }
     renderScene();
   };
+  window.cdResetView = function() { state.highlightRes = null; if (fallback) { fallback.reset(); return; } renderScene(); };
+  window.cdPngDataUrl = function() { if (fallback && fallback.canvas) return fallback.canvas.toDataURL('image/png'); const v = ensureViewer(); return v ? v.pngURI() : ''; };
 
-  window.cdResetView = function() {
-    state.highlightRes = null;
-    if (fallback) { fallback.reset(); return; }
-    renderScene();
-  };
-
-  window.cdPngDataUrl = function() {
-    if (fallback && fallback.canvas) return fallback.canvas.toDataURL('image/png');
-    const v = ensureViewer();
-    return v ? v.pngURI() : '';
-  };
-
-  window.addEventListener('resize', function() {
-    if (viewer) {
-      viewer.resize();
-      viewer.render();
-    } else if (fallback) {
-      fallback.render();
-    }
-  });
+  function safeResizeViewer() {
+    const vp = document.getElementById('viewport');
+    if (!viewportReady(vp)) return;
+    if (!viewer && !webglFailed) { renderScene(); return; }
+    if (viewer) { withWebGLResilience(function() { viewer.resize(); viewer.render(); }); }
+    else if (fallback) { fallback.render(); }
+  }
+  function scheduleSync() {
+    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(safeResizeViewer);
+  }
+  window.cdSyncViewport = scheduleSync;
 
   function bootScene() {
+    const vp = document.getElementById('viewport');
+    if (vp && window.ResizeObserver) new ResizeObserver(scheduleSync).observe(vp);
+    window.addEventListener('resize', scheduleSync);
+    document.addEventListener('visibilitychange', function() { if (!document.hidden) scheduleSync(); });
     renderScene();
-    requestAnimationFrame(function() {
-      if (viewer) { viewer.resize(); viewer.render(); }
-      else if (fallback) { fallback.render(); }
-    });
+    scheduleSync();
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bootScene);

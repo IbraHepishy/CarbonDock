@@ -10,7 +10,7 @@ import tempfile
 from typing import Any
 import webbrowser
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -83,6 +83,10 @@ class Embedded3DViewerWidget(QWidget):
         self._page_ready = False
         self._pending_payload: dict[str, Any] | None = None
         self._last_title = ""
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(30)
+        self._sync_timer.timeout.connect(self._sync_viewport)
         self._styles = {
             "cartoon": True,
             "surface": False,
@@ -303,10 +307,21 @@ class Embedded3DViewerWidget(QWidget):
         self.consensus_btn.setVisible(is_res)
         self.pymol_btn.setVisible(is_res or is_pk or is_rec)
 
+    def _sync_viewport(self) -> None:
+        if self.web_view is not None and self._page_ready and self.isVisible():
+            self._run_js("window.cdSyncViewport && window.cdSyncViewport();")
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self.web_view is not None and self._page_ready:
+            self._sync_timer.start()
+
     def _on_load_finished(self, ok: bool) -> None:
         self._page_ready = bool(ok)
         if self._page_ready and self._pending_payload is not None:
             self._push_payload(self._pending_payload)
+        if self._page_ready and self.isVisible():
+            self._sync_timer.start()
 
     def _run_js(self, code: str, callback=None) -> None:
         if self.web_view is None or not self._page_ready:

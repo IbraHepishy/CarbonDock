@@ -9,21 +9,18 @@ channels:
 
 specs:
   - python=3.11
-  - pyside6>=6.6
-  - qt6-webengine
-  - biopython>=1.83
   - rdkit>=2024.3
   - gemmi>=0.6
-  - openbabel>=3.1.1
-  - pymol-open-source
+  - openbabel>=3.2
   - vina>=1.2.5  # [unix]
   - fpocket  # [unix]
   - numpy>=1.26
-  - pandas>=2.2
   - scipy>=1.11
+  - libblas=*=*openblas  # [win]
   - requests>=2.31
   - lxml>=5.0
   - xlsxwriter>=3.2
+  - micromamba
   - pip
   - wheel
   - setuptools
@@ -41,5 +38,6 @@ pre_uninstall: pre_uninstall.bat   # [win]
 
 extra_files:
   - staged/carbondock-wheels.zip: share/carbondock-wheels.zip
+  - prune_prefix.py: share/prune_prefix.py
   - ../../src/carbondock/data/carbondock_icon.ico: carbondock_icon.ico
   - ../../src/carbondock/data/carbondock_icon.png: carbondock_icon.png

@@ -11,8 +11,12 @@ import shutil
 import sys
 from typing import TYPE_CHECKING
 
+from carbondock.core.wsl_bridge import is_wsl_uri, make_wsl_uri, parse_wsl_uri
+
 if TYPE_CHECKING:
     from carbondock.core.config import CarbonDockConfig
+
+OPTIONAL_PYTHON_DEPS: frozenset[str] = frozenset({"Bio", "pandas"})
 
 KNOWN_TOOLS: tuple[str, ...] = (
     "vina",
@@ -55,6 +59,7 @@ class ToolRegistry:
     """Locate external docking/chemistry binaries and parameter files across OSes."""
 
     overrides: dict[str, Path] = field(default_factory=dict)
+    wsl_overrides: dict[str, str] = field(default_factory=dict)
     extra_search_dirs: list[Path] = field(default_factory=list)
 
     def _search_dirs(self) -> list[Path]:
@@ -85,12 +90,23 @@ class ToolRegistry:
         try:
             from carbondock.core.config import get_default_config_path
 
-            managed_tools = get_default_config_path().parent / "tools"
-            if managed_tools.is_dir():
-                dirs.append(managed_tools)
-                for sub in sorted(managed_tools.iterdir()):
-                    if sub.is_dir():
+            cfg_root = get_default_config_path().parent
+            for container in (cfg_root / "tools", cfg_root / "plugins"):
+                if not container.is_dir():
+                    continue
+                if container.name == "tools":
+                    dirs.append(container)
+                for sub in sorted(container.iterdir()):
+                    if not sub.is_dir():
+                        continue
+                    if container.name == "tools":
                         dirs.append(sub)
+                    if sub.name.endswith("_env"):
+                        if sys.platform == "win32":
+                            dirs.append(sub / "Library" / "bin")
+                        dirs.append(sub / "bin")
+                        if sys.platform == "win32":
+                            dirs.append(sub / "Scripts")
         except Exception:  # noqa: BLE001
             pass
         dirs.extend(self.extra_search_dirs)
@@ -135,12 +151,44 @@ class ToolRegistry:
                 return path
         return None
 
+    def resolve_wsl_tool(self, name: str) -> tuple[str, str] | None:
+        """Return ``(distro, linux_path)`` if ``name`` is configured via a ``wsl://`` URI."""
+        raw = self.wsl_overrides.get(name)
+        if raw:
+            parsed = parse_wsl_uri(raw)
+            if parsed is not None:
+                return parsed
+        if name in self.overrides:
+            parsed = parse_wsl_uri(self.overrides[name])
+            if parsed is not None:
+                return parsed
+        return None
+
+    def describe_tool(self, name: str) -> str | None:
+        """Return a display-safe path or ``wsl://`` URI string for ``name`` (or None)."""
+        wsl = self.resolve_wsl_tool(name)
+        if wsl is not None:
+            return make_wsl_uri(wsl[0], wsl[1])
+        resolved = self.resolve_tool(name)
+        return str(resolved) if resolved is not None else None
+
     @classmethod
     def from_config(cls, config: CarbonDockConfig) -> ToolRegistry:
         """Build a ToolRegistry pre-seeded with persisted overrides from CarbonDockConfig."""
         raw_paths = getattr(config, "tool_paths", None) or {}
-        overrides = {str(name): Path(path) for name, path in raw_paths.items() if path}
-        return cls(overrides=overrides)
+        overrides: dict[str, Path] = {}
+        wsl_overrides: dict[str, str] = {}
+        for name, path in raw_paths.items():
+            if not path:
+                continue
+            key = str(name)
+            val = str(path)
+            if is_wsl_uri(val):
+                parsed = parse_wsl_uri(val)
+                wsl_overrides[key] = make_wsl_uri(parsed[0], parsed[1]) if parsed else val
+            else:
+                overrides[key] = Path(val)
+        return cls(overrides=overrides, wsl_overrides=wsl_overrides)
 
     def scan_directory(
         self,
@@ -263,9 +311,11 @@ class ToolRegistry:
         return self.find_executable(name)
 
     def missing_tools(self, required: list[str]) -> list[str]:
-        """Return required tool names that are unavailable (accounting for Python Vina API)."""
+        """Return required tool names that are unavailable (accounting for Python Vina & WSL2)."""
         missing: list[str] = []
         for name in required:
+            if self.resolve_wsl_tool(name) is not None:
+                continue
             if self.resolve_tool(name) is not None:
                 continue
             if name == "vina" and has_python_vina():
@@ -275,13 +325,19 @@ class ToolRegistry:
 
     def discover_all(self) -> dict[str, Path | None]:
         """Return discovered paths for all external tools used by CarbonDock."""
+        def _native_or_wsl(tool_name: str) -> Path | None:
+            wsl = self.resolve_wsl_tool(tool_name)
+            if wsl is not None:
+                return Path(make_wsl_uri(wsl[0], wsl[1]))
+            return self.find_executable(tool_name)
+
         return {
             "vina": self.find_executable("vina"),
             "smina": self.find_executable("smina"),
-            "gnina": self.find_executable("gnina"),
+            "gnina": _native_or_wsl("gnina"),
             "autodock4": self.find_executable("autodock4"),
             "autogrid4": self.find_executable("autogrid4"),
-            "fpocket": self.find_executable("fpocket"),
+            "fpocket": _native_or_wsl("fpocket"),
             "p2rank": self.resolve_tool("p2rank"),
             "obabel": self.find_executable("obabel"),
             "pdb2pqr": self.find_executable("pdb2pqr") or self.find_executable("pdb2pqr30"),

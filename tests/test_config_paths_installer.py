@@ -198,12 +198,16 @@ class TestConfigPathsInstaller(unittest.TestCase):
         self.assertIn("pre_uninstall: pre_uninstall.bat", yaml_text)
         self.assertIn("carbondock_icon.ico", yaml_text)
         self.assertIn("carbondock_icon.png", yaml_text)
-        self.assertIn("pyside6>=6.6", yaml_text)
-        self.assertIn("qt6-webengine", yaml_text)
         self.assertIn("rdkit>=2024.3", yaml_text)
-        self.assertIn("openbabel>=3.1.1", yaml_text)
+        self.assertIn("openbabel>=3.2", yaml_text)
         self.assertIn("vina>=1.2.5", yaml_text)
-        self.assertIn("pymol-open-source", yaml_text)
+        self.assertIn("micromamba", yaml_text)
+        self.assertIn("libblas=*=*openblas", yaml_text)
+        self.assertIn("prune_prefix.py", yaml_text)
+        # Tier 2 slim base: heavy optional/duplicate Conda specs moved to PyPI or isolated plugins
+        self.assertNotIn("pymol-open-source", yaml_text)
+        self.assertNotIn("pandas", yaml_text)
+        self.assertNotIn("qt6-webengine", yaml_text)
         self.assertIn("installer_type: exe", yaml_text)
         self.assertIn("installer_type: pkg", yaml_text)
         self.assertIn("installer_type: sh", yaml_text)
@@ -212,12 +216,18 @@ class TestConfigPathsInstaller(unittest.TestCase):
         sh_text = post_sh.read_text(encoding="utf-8")
         bat_text = post_bat.read_text(encoding="utf-8")
         for script_text in (sh_text, bat_text):
+            self.assertIn("PySide6-WebEngine>=6.6", script_text)
             self.assertIn("meeko>=0.5", script_text)
             self.assertIn("dimorphite-dl>=1.3", script_text)
             self.assertIn("pdb2pqr>=3.6", script_text)
             self.assertIn("pyKVFinder>=0.6", script_text)
             self.assertIn("plip>=2.3.0", script_text)
             self.assertIn("--no-index", script_text)
+            self.assertIn("--no-deps", script_text)
+            self.assertIn("--no-cache-dir", script_text)
+            self.assertIn("prune_prefix.py", script_text)
+        self.assertIn('rm -rf "${WHEEL_DIR}"', sh_text)
+        self.assertIn('rmdir /S /Q "%WHEEL_DIR%"', bat_text)
 
         # Windows shortcuts, launcher, Qt6 plugin path, and .cdock file association
         for token in (
@@ -239,6 +249,9 @@ class TestConfigPathsInstaller(unittest.TestCase):
         self.assertIn("windows-latest", wf_text)
         self.assertTrue("macos-15" in wf_text or "macos-latest" in wf_text)
         self.assertIn("packaging/build_constructor.py", wf_text)
+        self.assertIn("--extra-bin-dir staged_bins", wf_text)
+        self.assertIn("ccsb-scripps/AutoDock4", wf_text)
+        self.assertIn("ccsb-scripps/AutoGrid", wf_text)
         self.assertIn("pillow", wf_text)
         self.assertIn("actions: write", wf_text)
         self.assertIn("retention-days: 1", wf_text)
@@ -249,6 +262,56 @@ class TestConfigPathsInstaller(unittest.TestCase):
         self.assertEqual(cmd[1], str(recipe_dir))
         self.assertTrue(cmd[2].startswith("--output-dir="))
         self.assertEqual(_CONSTRUCTOR_MOD.main(["--dry-run", "--skip-wheel"]), 0)
+
+    def test_prune_prefix_removes_bloat_and_preserves_carbondock_and_enus(self) -> None:
+        prune_spec = importlib.util.spec_from_file_location(
+            "carbondock_prune_prefix",
+            REPO_ROOT / "packaging" / "constructor" / "prune_prefix.py",
+        )
+        assert prune_spec is not None and prune_spec.loader is not None
+        prune_mod = importlib.util.module_from_spec(prune_spec)
+        prune_spec.loader.exec_module(prune_mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Bloat items to remove
+            for rel in (
+                "include/foo.h",
+                "Library/include/bar.h",
+                "lib/libQt6QmlDom.a",
+                "Library/lib/libfoo.lib",
+                "share/RDKit/Contrib/demo.py",
+                "share/doc/pkg/README",
+                "lib/cmake/Pkg/PkgConfig.cmake",
+                "Lib/test/test_a.py",
+                "Lib/site-packages/numpy/tests/test_x.py",
+                "Lib/site-packages/PySide6/translations/qt_fr.qm",
+                "Lib/site-packages/PySide6/resources/qtwebengine_locales/fr.pak",
+                "Lib/site-packages/PySide6/designer.exe",
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"x" * 128)
+
+            # Must-keep items
+            keep_enus = root / "Lib/site-packages/PySide6/resources/qtwebengine_locales/en-US.pak"
+            keep_enus.parent.mkdir(parents=True, exist_ok=True)
+            keep_enus.write_bytes(b"enus")
+            keep_cd = root / "Lib/site-packages/carbondock/tests/keep.py"
+            keep_cd.parent.mkdir(parents=True, exist_ok=True)
+            keep_cd.write_bytes(b"keep")
+
+            stats = prune_mod.prune_prefix(root)
+            self.assertGreater(sum(stats.values()), 0)
+            self.assertFalse((root / "include").exists())
+            self.assertFalse((root / "lib/libQt6QmlDom.a").exists())
+            self.assertFalse((root / "Library/lib/libfoo.lib").exists())
+            self.assertFalse((root / "share/RDKit/Contrib").exists())
+            self.assertFalse((root / "Lib/site-packages/numpy/tests").exists())
+            self.assertFalse((root / "Lib/site-packages/PySide6/resources/qtwebengine_locales/fr.pak").exists())
+            self.assertFalse((root / "Lib/site-packages/PySide6/designer.exe").exists())
+            self.assertTrue(keep_enus.is_file())
+            self.assertTrue(keep_cd.is_file())
 
     def test_cli_set_tool_and_scan_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -281,8 +344,29 @@ class TestConfigPathsInstaller(unittest.TestCase):
         self.assertTrue(plan_vina_win.supported)
         self.assertTrue(plan_vina_win.download_url.endswith(".exe"))
 
+        with patch("platform.machine", return_value="arm64"):
+            plan_vina_mac_arm = build_install_plan("vina", platform_name="darwin")
+        self.assertIn("mac_aarch64", plan_vina_mac_arm.download_url)
+
+        for plat in ("win32", "darwin", "linux"):
+            smina_plan = build_install_plan("smina", platform_name=plat)
+            self.assertTrue(smina_plan.supported)
+            self.assertEqual(smina_plan.method, "isolated_conda")
+
+        pymol_plan = build_install_plan("pymol", platform_name="win32")
+        self.assertTrue(pymol_plan.supported)
+        self.assertEqual(pymol_plan.method, "isolated_conda")
+
         plan_gnina_win = build_install_plan("gnina", platform_name="win32")
-        self.assertFalse(plan_gnina_win.supported)
+        self.assertTrue(plan_gnina_win.supported)
+        self.assertEqual(plan_gnina_win.method, "wsl2_runtime")
+
+        plan_fpocket_win = build_install_plan("fpocket", platform_name="win32")
+        self.assertTrue(plan_fpocket_win.supported)
+        self.assertEqual(plan_fpocket_win.method, "wsl2_runtime")
+
+        plan_gnina_mac = build_install_plan("gnina", platform_name="darwin")
+        self.assertFalse(plan_gnina_mac.supported)
 
         plan_p2rank = build_install_plan("p2rank", platform_name="linux")
         self.assertTrue(plan_p2rank.supported)
@@ -415,6 +499,86 @@ class TestConfigPathsInstaller(unittest.TestCase):
         cit = get_citation("pdbfixer")
         self.assertIsNotNone(cit)
         self.assertIn("Eastman", cit.short_ref)
+
+    def test_micromamba_unix_prefix_discovery_and_isolated_conda_reinstall(self) -> None:
+        from carbondock.core.installer import (
+            _active_conda_prefix,
+            _discover_isolated_binary,
+            _find_conda_exe,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1) Unix layout: <prefix>/bin/python + <prefix>/bin/micromamba + <prefix>/conda-meta
+            unix_prefix = root / "unix_env"
+            (unix_prefix / "bin").mkdir(parents=True)
+            (unix_prefix / "conda-meta").mkdir(parents=True)
+            unix_py = unix_prefix / "bin" / "python"
+            unix_py.write_text("", encoding="utf-8")
+            unix_mm = unix_prefix / "bin" / "micromamba"
+            unix_mm.write_text("", encoding="utf-8")
+            with patch.object(sys, "executable", str(unix_py)), patch.dict("os.environ", {"CONDA_PREFIX": ""}, clear=False):
+                self.assertEqual(Path(_find_conda_exe() or ""), unix_mm)
+                self.assertEqual(Path(_active_conda_prefix() or ""), unix_prefix)
+
+            # 2) Windows layout: <prefix>/python.exe + <prefix>/Library/bin/micromamba.exe + <prefix>/conda-meta
+            win_prefix = root / "win_env"
+            (win_prefix / "Library" / "bin").mkdir(parents=True)
+            (win_prefix / "conda-meta").mkdir(parents=True)
+            win_py = win_prefix / "python.exe"
+            win_py.write_text("", encoding="utf-8")
+            win_mm = win_prefix / "Library" / "bin" / "micromamba.exe"
+            win_mm.write_text("", encoding="utf-8")
+            with patch.object(sys, "executable", str(win_py)), patch.dict("os.environ", {"CONDA_PREFIX": ""}, clear=False):
+                self.assertEqual(Path(_find_conda_exe() or ""), win_mm)
+                self.assertEqual(Path(_active_conda_prefix() or ""), win_prefix)
+
+            # 3) Flexible binary lookup finds Scripts/pymol.exe on win32
+            pymol_env = root / "pymol_env"
+            (pymol_env / "Scripts").mkdir(parents=True)
+            pymol_exe = pymol_env / "Scripts" / "pymol.exe"
+            pymol_exe.write_text("", encoding="utf-8")
+            self.assertEqual(_discover_isolated_binary(pymol_env, "pymol", "win32"), pymol_exe)
+
+            # 4) Isolated conda reinstall clears stale env, creates MAMBA_ROOT_PREFIX, cleans pkgs cache, persists path
+            tools_dir = root / "tools"
+            plugins_dir = root / "plugins"
+            stale_env = tools_dir / "smina_env"
+            (stale_env / "stale_marker").mkdir(parents=True)
+            stale_file = stale_env / "stale_marker" / "old.txt"
+            stale_file.write_text("old", encoding="utf-8")
+
+            seen_env: list[dict[str, str] | None] = []
+
+            def _fake_run_cmd(_cmd, env=None, **_kwargs):
+                seen_env.append(env)
+                self.assertFalse(stale_file.exists(), "Stale isolated env should be removed before create")
+                assert env is not None
+                mm_root = Path(env["MAMBA_ROOT_PREFIX"])
+                self.assertTrue(mm_root.is_dir())
+                pkgs_dir = mm_root / "pkgs"
+                pkgs_dir.mkdir(parents=True, exist_ok=True)
+                (pkgs_dir / "cached.conda").write_bytes(b"pkg")
+                bin_out = stale_env / "bin" / "smina"
+                bin_out.parent.mkdir(parents=True, exist_ok=True)
+                bin_out.write_text("#!/bin/sh\n", encoding="utf-8")
+                return 0, "ok"
+
+            cfg = CarbonDockConfig()
+            reg = ToolRegistry()
+            with patch("carbondock.core.installer.get_tools_install_dir", return_value=tools_dir), \
+                 patch("carbondock.core.installer.get_plugins_install_dir", return_value=plugins_dir), \
+                 patch("carbondock.core.installer._find_conda_exe", return_value=str(unix_mm)), \
+                 patch("carbondock.core.installer._run_cmd", side_effect=_fake_run_cmd), \
+                 patch.dict("os.environ", {"MAMBA_ROOT_PREFIX": ""}, clear=False), \
+                 patch.object(CarbonDockConfig, "save", return_value=root / "cfg.json"):
+                res = install_component("smina", config=cfg, tools=reg, platform_name="linux")
+
+            self.assertTrue(res.ok)
+            self.assertEqual(Path(cfg.tool_paths["smina"]), stale_env / "bin" / "smina")
+            self.assertEqual(reg.overrides["smina"], stale_env / "bin" / "smina")
+            self.assertFalse((plugins_dir / "mamba_root" / "pkgs").exists())
 
 if __name__ == "__main__":
     unittest.main()

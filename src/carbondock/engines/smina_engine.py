@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
 from pathlib import Path
+import sys
 import threading
 
 from carbondock.chemistry.structure import sanitize_ligand_pdbqt, sanitize_receptor_pdbqt
 from carbondock.core.config import VinaConfig
 from carbondock.core.paths import ToolRegistry
 from carbondock.core.runner import OutputCallback, TaskRunner, TaskSpec
+from carbondock.core.wsl_bridge import build_wsl_exec_command, kill_wsl_process, win_to_wsl_path
 from carbondock.engines.base import BatchProgressCallback, DockingEngine, DockingJob, DockingOutcome
 from carbondock.engines.result_parser import parse_vina_pdbqt, parse_vina_score_log
 
@@ -53,7 +56,14 @@ class SminaEngine(DockingEngine):
         *,
         cpu_override: int | None = None,
     ) -> list[str]:
-        exe = str(executable) if executable is not None else str(self._bin_path())
+        exe_name = "gnina" if self.use_gnina else "smina"
+        wsl_spec = self.tools.resolve_wsl_tool(exe_name) if executable is None else None
+        if wsl_spec is not None:
+            _distro, exe = wsl_spec
+            to_arg = win_to_wsl_path
+        else:
+            exe = str(executable) if executable is not None else str(self._bin_path())
+            to_arg = str
         if job.receptor.prepared_pdbqt is None:
             raise ValueError(f"Receptor '{job.receptor.name}' has no prepared PDBQT")
         if job.ligand.prepared_pdbqt is None:
@@ -62,9 +72,9 @@ class SminaEngine(DockingEngine):
         cmd = [
             exe,
             "--receptor",
-            str(job.receptor.prepared_pdbqt),
+            to_arg(job.receptor.prepared_pdbqt),
             "--ligand",
-            str(job.ligand.prepared_pdbqt),
+            to_arg(job.ligand.prepared_pdbqt),
         ]
         if job.score_only:
             cmd.append("--score_only")
@@ -86,7 +96,7 @@ class SminaEngine(DockingEngine):
                     "--cpu", str(cpu_val),
                     "--num_modes", str(self.config.num_poses),
                     "--exhaustiveness", str(self.config.exhaustiveness),
-                    "--out", str(out_pdbqt),
+                    "--out", to_arg(out_pdbqt),
                 ]
             )
         if self.config.scoring and self.config.scoring not in {"default", "vina"}:
@@ -100,7 +110,22 @@ class SminaEngine(DockingEngine):
                 cmd.extend(["--cnn", self.cnn_model])
             if self.no_gpu:
                 cmd.append("--no_gpu")
+        if wsl_spec is not None:
+            return build_wsl_exec_command(wsl_spec[0], cmd)
         return cmd
+
+    def _subprocess_env(self) -> dict[str, str] | None:
+        if sys.platform != "win32":
+            return None
+        exe_name = "gnina" if self.use_gnina else "smina"
+        if self.tools.resolve_wsl_tool(exe_name) is not None:
+            return None
+        exe = self.tools.find_executable(exe_name)
+        if exe is None:
+            return None
+        env = dict(os.environ)
+        env["PATH"] = str(exe.parent) + os.pathsep + env.get("PATH", "")
+        return env
 
     def dock_job(self, job: DockingJob, *, cpu_override: int | None = None) -> DockingOutcome:
         job.output_dir.mkdir(parents=True, exist_ok=True)
@@ -113,14 +138,22 @@ class SminaEngine(DockingEngine):
         if job.ligand.prepared_pdbqt is not None and Path(job.ligand.prepared_pdbqt).is_file():
             sanitize_ligand_pdbqt(job.ligand.prepared_pdbqt)
 
+        wsl_spec = self.tools.resolve_wsl_tool(tag)
         try:
             cmd = self.build_command(job, cpu_override=cpu_override)
             runner = TaskRunner(cancel_event=self.cancel_event)
             res = runner.run(
-                TaskSpec(name=f"{tag}:{job.ligand.id}:{job.receptor.name}", command=cmd, cwd=job.output_dir),
+                TaskSpec(
+                    name=f"{tag}:{job.ligand.id}:{job.receptor.name}",
+                    command=cmd,
+                    cwd=job.output_dir,
+                    env=self._subprocess_env(),
+                ),
                 on_stdout=self.on_output,
                 on_stderr=self.on_output,
             )
+            if self.cancel_event.is_set() and wsl_spec is not None:
+                kill_wsl_process(wsl_spec[0], tag)
             log_path.write_text(res.stdout + ("\n" + res.stderr if res.stderr else ""), encoding="utf-8")
             if not res.ok:
                 return DockingOutcome(

@@ -3,6 +3,7 @@ setlocal enabledelayedexpansion
 
 set "WHEEL_DIR=%PREFIX%\share\carbondock-wheels"
 set "WHEEL_ZIP=%PREFIX%\share\carbondock-wheels.zip"
+set "PRUNE_SCRIPT=%PREFIX%\share\prune_prefix.py"
 set "PY_EXE=%PREFIX%\python.exe"
 set "PYW_EXE=%PREFIX%\pythonw.exe"
 set "PIP_CMD="%PY_EXE%" -m pip"
@@ -12,31 +13,37 @@ if exist "%WHEEL_ZIP%" (
     "%PY_EXE%" -m zipfile -e "%WHEEL_ZIP%" "%WHEEL_DIR%"
 )
 
+if not exist "%PREFIX%\Library\bin" mkdir "%PREFIX%\Library\bin"
 if exist "%WHEEL_DIR%\vina.exe" (
-    if not exist "%PREFIX%\Library\bin" mkdir "%PREFIX%\Library\bin"
     copy /Y "%WHEEL_DIR%\vina.exe" "%PREFIX%\Library\bin\vina.exe" >nul
 )
-
-set "CARBONDOCK_WHL="
-for %%F in ("%WHEEL_DIR%\carbondock-*.whl") do (
-    set "CARBONDOCK_WHL=%%~fF"
+if exist "%WHEEL_DIR%\bin" (
+    for %%B in ("%WHEEL_DIR%\bin\*") do (
+        copy /Y "%%~fB" "%PREFIX%\Library\bin\%%~nxB" >nul
+    )
 )
 
 if exist "%WHEEL_DIR%\.offline" (
-    echo Installing CarbonDock and pip dependencies from bundled offline wheels...
-    if defined CARBONDOCK_WHL (
-        %PIP_CMD% install --no-index --find-links "%WHEEL_DIR%" --no-warn-script-location "%CARBONDOCK_WHL%"
+    echo Installing CarbonDock, PySide6, and chemistry dependencies from bundled offline wheels...
+    for %%W in ("%WHEEL_DIR%\*.whl") do (
+        %PIP_CMD% install --no-index --no-deps --no-cache-dir --no-warn-script-location "%%~fW"
     )
-    %PIP_CMD% install --no-index --find-links "%WHEEL_DIR%" --no-warn-script-location "meeko>=0.5" "dimorphite-dl>=1.3" "pdb2pqr>=3.6" "pyKVFinder>=0.6" "plip>=2.3.0"
 ) else (
     echo Installing CarbonDock wheel and pip dependencies...
-    if defined CARBONDOCK_WHL (
-        %PIP_CMD% install --no-deps --no-warn-script-location "%CARBONDOCK_WHL%"
+    for %%W in ("%WHEEL_DIR%\carbondock-*.whl") do (
+        %PIP_CMD% install --no-deps --no-cache-dir --no-warn-script-location "%%~fW"
     )
-    %PIP_CMD% install --no-warn-script-location "meeko>=0.5" "dimorphite-dl>=1.3" "pdb2pqr>=3.6" "pyKVFinder>=0.6" "plip>=2.3.0"
+    %PIP_CMD% install --no-cache-dir --no-warn-script-location "PySide6-WebEngine>=6.6"
+    %PIP_CMD% install --no-deps --no-cache-dir --no-warn-script-location "meeko>=0.5" "dimorphite-dl>=1.3" "loguru>=0.7.2,<0.8" "colorama>=0.3.4" "win32-setctime>=1.0.0" "pdb2pqr>=3.6" "mmcif-pdbx>=1.1.2" "propka>=3.5" "typing-extensions>=4.8" "pyKVFinder>=0.6" "tomlkit>=0.14.0" "plip>=2.3.0"
 )
 
+REM Reclaim disk space: remove temporary wheel archive, unpacked wheels, and non-runtime SDK bloat
 if exist "%WHEEL_ZIP%" del /Q "%WHEEL_ZIP%"
+if exist "%WHEEL_DIR%" rmdir /S /Q "%WHEEL_DIR%"
+if exist "%PRUNE_SCRIPT%" (
+    "%PY_EXE%" "%PRUNE_SCRIPT%" "%PREFIX%"
+    del /Q "%PRUNE_SCRIPT%"
+)
 
 REM Ensure Windows .ico exists at prefix root (fallback to installed package data)
 set "ICON_FILE=%PREFIX%\carbondock_icon.ico"
@@ -68,9 +75,9 @@ set "LAUNCHER_PYW=%PREFIX%\launch_carbondock.pyw"
     echo             except OSError:
     echo                 pass
     echo qt_dirs = [
+    echo     prefix / "Lib" / "site-packages" / "PySide6" / "plugins",
     echo     prefix / "Library" / "lib" / "qt6" / "plugins",
     echo     prefix / "Library" / "plugins",
-    echo     prefix / "Lib" / "site-packages" / "PySide6" / "plugins",
     echo ]
     echo qt_existing = [str(d^) for d in qt_dirs if d.is_dir(^)]
     echo if qt_existing:
@@ -88,6 +95,7 @@ set "LAUNCHER=%PREFIX%\Launch_CarbonDock.bat"
     echo @echo off
     echo set "CONDA_PREFIX=%PREFIX%"
     echo set "PATH=%PREFIX%;%PREFIX%\Library\bin;%PREFIX%\Scripts;%%PATH%%"
+    echo if exist "%PREFIX%\Lib\site-packages\PySide6\plugins" set "QT_PLUGIN_PATH=%PREFIX%\Lib\site-packages\PySide6\plugins;%%QT_PLUGIN_PATH%%"
     echo if exist "%PREFIX%\Library\lib\qt6\plugins" set "QT_PLUGIN_PATH=%PREFIX%\Library\lib\qt6\plugins;%%QT_PLUGIN_PATH%%"
     echo if exist "%PREFIX%\Library\plugins" set "QT_PLUGIN_PATH=%PREFIX%\Library\plugins;%%QT_PLUGIN_PATH%%"
     echo start "" "%PYW_EXE%" "%LAUNCHER_PYW%" %%*

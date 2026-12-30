@@ -29,8 +29,9 @@ from PySide6.QtWidgets import (
 from carbondock import __version__
 from carbondock.core.citations import CitationEntry, format_citations_text, get_citation
 from carbondock.core.config import CarbonDockConfig
-from carbondock.core.installer import build_install_plan, install_component
+from carbondock.core.installer import build_install_plan, get_plugins_install_dir, install_component
 from carbondock.core.paths import ToolRegistry, check_python_dependencies, has_python_vina
+from carbondock.core.wsl_bridge import is_wsl_uri, uninstall_wsl_gnina_runtime
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 from carbondock.gui.controllers.workers import FunctionWorker
@@ -40,6 +41,9 @@ _OPTIONAL_TOOLS = frozenset({
     "gnina",
     "fpocket",
     "p2rank",
+    "pymol",
+    "Bio",
+    "pandas",
     "pdbfixer",
     "prolif",
     "posebusters",
@@ -189,9 +193,14 @@ class _EnvironmentTab(QWidget):
         self.copy_cit_btn.setObjectName("env_btn_copy_citation")
         self.export_cit_btn = QPushButton("Export Citations…", self)
         self.export_cit_btn.setObjectName("env_btn_export_citations")
+        self.uninstall_wsl_btn = QPushButton("Uninstall WSL2 Runtime", self)
+        self.uninstall_wsl_btn.setObjectName("env_btn_uninstall_wsl")
+        self.uninstall_wsl_btn.setToolTip("Unregister CarbonDock's private WSL2 GNINA/fpocket runtime")
+        self.uninstall_wsl_btn.hide()
         btn_row.addWidget(self.env_search_edit)
         btn_row.addWidget(self.refresh_btn)
         btn_row.addWidget(self.scan_btn)
+        btn_row.addWidget(self.uninstall_wsl_btn)
         btn_row.addStretch(1)
         btn_row.addWidget(self.copy_cit_btn)
         btn_row.addWidget(self.export_cit_btn)
@@ -214,6 +223,7 @@ class _EnvironmentTab(QWidget):
         self.env_search_edit.textChanged.connect(self._apply_search_filter)
         self.refresh_btn.clicked.connect(self.refresh)
         self.scan_btn.clicked.connect(self._scan_folder)
+        self.uninstall_wsl_btn.clicked.connect(self._uninstall_wsl_runtime)
         self.copy_cit_btn.clicked.connect(self._copy_selected_citation)
         self.export_cit_btn.clicked.connect(self._export_available_citations)
         self._available_citations: list[CitationEntry] = []
@@ -349,6 +359,24 @@ class _EnvironmentTab(QWidget):
             QMessageBox.information(self, "Scan Complete", "No matching CarbonDock tools were found in that folder.")
         self.refresh()
 
+    def _uninstall_wsl_runtime(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            "Uninstall Private WSL2 Runtime?",
+            "Unregister the private CarbonDock-GNINA WSL2 distro and remove its disk image?\n"
+            "(Your personal WSL distributions will not be affected.)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        uninstall_wsl_gnina_runtime(install_dir=get_plugins_install_dir() / "wsl_gnina")
+        for key in list(self._config.tool_paths.keys()):
+            if is_wsl_uri(self._config.tool_paths.get(key)):
+                self._config.tool_paths.pop(key, None)
+        self._tools.wsl_overrides.clear()
+        self._config.save()
+        self.refresh()
+
     def _copy_selected_citation(self) -> None:
         active_tbl = self.env_tabs.currentWidget()
         if not isinstance(active_tbl, QTableWidget):
@@ -463,7 +491,11 @@ class _EnvironmentTab(QWidget):
         plugin_rows: list[tuple[str, str, str, bool, bool]] = []
 
         for name, path in self._tools.discover_all().items():
-            if path is not None:
+            wsl_str = self._tools.describe_tool(name) if self._tools.resolve_wsl_tool(name) is not None else None
+            if wsl_str is not None:
+                status = wsl_str
+                available = True
+            elif path is not None:
                 status = str(path)
                 available = True
             elif name == "vina" and py_vina:
@@ -473,8 +505,8 @@ class _EnvironmentTab(QWidget):
             else:
                 status = "NOT FOUND"
                 available = False
-            row = ("Plugin Binary" if name == "p2rank" else "Binary / Data", name, status, True, available)
-            if name == "p2rank":
+            row = ("Plugin Binary" if name in {"p2rank", "pymol"} else "Binary / Data", name, status, True, available)
+            if name in {"p2rank", "pymol"}:
                 plugin_rows.append(row)
             else:
                 conda_rows.append(row)
@@ -565,5 +597,7 @@ class _EnvironmentTab(QWidget):
         self.summary_plugins_pill.setProperty("pill", "info" if pl_ok else "neutral")
         for pill in (self.summary_bins_pill, self.summary_py_pill, self.summary_plugins_pill):
             repolish(pill)
+        has_wsl = bool(self._tools.wsl_overrides) or any(is_wsl_uri(v) for v in self._config.tool_paths.values())
+        self.uninstall_wsl_btn.setVisible(has_wsl)
         self._apply_search_filter()
         self.tools_updated.emit()

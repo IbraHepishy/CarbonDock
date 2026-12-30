@@ -516,19 +516,33 @@ def detect_pockets_fpocket(
     cancel_event: threading.Event | None = None,
     max_pockets: int = 10,
 ) -> list[PocketInfo]:
-    """Run external ``fpocket`` executable inside an isolated temporary directory."""
+    """Run external ``fpocket`` (native or WSL2-bridged) inside an isolated temp directory."""
+    from carbondock.core.wsl_bridge import build_wsl_exec_command, kill_wsl_process, win_to_wsl_path
+
     src = Path(pdb_path).resolve()
     registry = tools or ToolRegistry()
-    exe = registry.find_executable("fpocket")
-    if exe is None:
+    wsl_spec = registry.resolve_wsl_tool("fpocket")
+    exe = None if wsl_spec is not None else registry.find_executable("fpocket")
+    if wsl_spec is None and exe is None:
         raise RuntimeError("fpocket executable not found")
 
     with tempfile.TemporaryDirectory(prefix="carbondock_fpocket_") as tmp:
         tmp_path = Path(tmp)
         local_pdb = tmp_path / src.name
         shutil.copy2(src, local_pdb)
+        if wsl_spec is not None:
+            cmd = build_wsl_exec_command(
+                wsl_spec[0],
+                [wsl_spec[1], "-f", local_pdb.name],
+                cwd_wsl=win_to_wsl_path(tmp_path),
+            )
+        else:
+            assert exe is not None
+            cmd = [str(exe), "-f", local_pdb.name]
         runner = TaskRunner(cancel_event=cancel_event)
-        res = runner.run(TaskSpec(name="fpocket", command=[str(exe), "-f", local_pdb.name], cwd=tmp_path))
+        res = runner.run(TaskSpec(name="fpocket", command=cmd, cwd=tmp_path))
+        if cancel_event is not None and cancel_event.is_set() and wsl_spec is not None:
+            kill_wsl_process(wsl_spec[0], "fpocket")
         if not res.ok:
             raise RuntimeError(res.error or res.stderr or "fpocket failed")
         out_dir = tmp_path / f"{local_pdb.stem}_out"

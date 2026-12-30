@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import platform
 import shutil
 import stat
 import subprocess
@@ -18,6 +19,11 @@ import zipfile
 
 from carbondock.core.config import CarbonDockConfig, get_default_config_path
 from carbondock.core.paths import ToolRegistry
+from carbondock.core.wsl_bridge import (
+    WSL_DISTRO_NAME,
+    install_wsl_gnina_runtime,
+    resolve_latest_gnina_url,
+)
 
 
 OutputCallback = Callable[[str], None]
@@ -64,16 +70,26 @@ class InstallResult:
 _VINA_URLS: dict[str, str] = {
     "win32": "https://github.com/forlilab/AutoDock-Vina/releases/download/v1.2.7/vina_1.2.7_win.exe",
     "linux": "https://github.com/forlilab/AutoDock-Vina/releases/download/v1.2.7/vina_1.2.7_linux_x86_64",
+    "linux_arm64": "https://github.com/forlilab/AutoDock-Vina/releases/download/v1.2.7/vina_1.2.7_linux_aarch64",
     "darwin": "https://github.com/forlilab/AutoDock-Vina/releases/download/v1.2.7/vina_1.2.7_mac_x86_64",
-}
-_SMINA_URLS: dict[str, str] = {
-    "linux": "https://sourceforge.net/projects/smina/files/smina.static/download",
-    "darwin": "https://sourceforge.net/projects/smina/files/smina.osx.12/download",
+    "darwin_arm64": "https://github.com/forlilab/AutoDock-Vina/releases/download/v1.2.7/vina_1.2.7_mac_aarch64",
 }
 _GNINA_URLS: dict[str, str] = {
-    "linux": "https://github.com/gnina/gnina/releases/latest/download/gnina",
+    "linux": "https://github.com/gnina/gnina/releases/download/v1.3.3/gnina.cuda12.8.static",
 }
 _P2RANK_URL = "https://github.com/rdk/p2rank/releases/download/2.4.2/p2rank_2.4.2.tar.gz"
+
+
+def _is_arm64() -> bool:
+    return platform.machine().lower() in {"arm64", "aarch64"}
+
+
+def _vina_url_for_platform(plat: str) -> str:
+    if plat == "darwin":
+        return _VINA_URLS["darwin_arm64" if _is_arm64() else "darwin"]
+    if plat == "linux":
+        return _VINA_URLS["linux_arm64" if _is_arm64() else "linux"]
+    return _VINA_URLS.get(plat, "")
 
 _PIP_PACKAGES: dict[str, tuple[str, str, str]] = {
     "gemmi": ("Gemmi (mmCIF Parser)", "gemmi>=0.6", "Enables native mmCIF/CIF parsing and Meeko."),
@@ -97,6 +113,7 @@ INSTALLABLE_KEYS: tuple[str, ...] = (
     "autogrid4",
     "fpocket",
     "p2rank",
+    "pymol",
     "gemmi",
     "posebusters",
     "spyrmsd",
@@ -114,11 +131,78 @@ INSTALLABLE_KEYS: tuple[str, ...] = (
 
 
 def _find_conda_exe() -> str | None:
-    return shutil.which("mamba") or shutil.which("conda")
+    py_dir = Path(sys.executable).resolve().parent
+    bundled = (
+        py_dir / "Library" / "bin" / "micromamba.exe",
+        py_dir / "micromamba",
+        py_dir / "bin" / "micromamba",
+        py_dir.parent / "bin" / "micromamba",
+        py_dir / "micromamba.exe",
+        py_dir / "Scripts" / "micromamba.exe",
+    )
+    for cand in bundled:
+        if cand.is_file():
+            return str(cand)
+    return shutil.which("micromamba") or shutil.which("mamba") or shutil.which("conda")
+
+
+def _conda_env_for_run(exe: str | None) -> dict[str, str] | None:
+    if not exe or "micromamba" not in Path(exe).name.lower():
+        return None
+    env = dict(os.environ)
+    root_prefix = Path(env.get("MAMBA_ROOT_PREFIX") or (get_plugins_install_dir() / "mamba_root"))
+    root_prefix.mkdir(parents=True, exist_ok=True)
+    env["MAMBA_ROOT_PREFIX"] = str(root_prefix)
+    return env
 
 
 def _active_conda_prefix() -> str | None:
-    return os.environ.get("CONDA_PREFIX") or (str(Path(sys.executable).resolve().parent) if (Path(sys.executable).resolve().parent / "conda-meta").is_dir() else None)
+    env_prefix = os.environ.get("CONDA_PREFIX")
+    if env_prefix:
+        return env_prefix
+    py_dir = Path(sys.executable).resolve().parent
+    if (py_dir / "conda-meta").is_dir():
+        return str(py_dir)
+    if (py_dir.parent / "conda-meta").is_dir():
+        return str(py_dir.parent)
+    return None
+
+
+def _prefix_has_conda_qt6(prefix: str | None) -> bool:
+    if not prefix:
+        return False
+    meta = Path(prefix) / "conda-meta"
+    return meta.is_dir() and any(meta.glob("qt6-main-*.json"))
+
+
+def _isolated_bin_path(env_dir: Path, exe_stem: str, plat: str) -> Path:
+    if plat == "win32":
+        return env_dir / "Library" / "bin" / f"{exe_stem}.exe"
+    return env_dir / "bin" / exe_stem
+
+
+def _isolated_env_dir_from_cmd(command: list[str]) -> Path | None:
+    for idx, tok in enumerate(command):
+        if tok == "-p" and idx + 1 < len(command):
+            return Path(command[idx + 1])
+    return None
+
+
+def _discover_isolated_binary(env_dir: Path, exe_stem: str, plat: str) -> Path | None:
+    if plat == "win32":
+        search_dirs = (env_dir / "Library" / "bin", env_dir / "Scripts", env_dir / "bin")
+        names = (f"{exe_stem}.exe", f"{exe_stem}.bat", f"{exe_stem}.cmd", exe_stem)
+    else:
+        search_dirs = (env_dir / "bin",)
+        names = (exe_stem,)
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for name in names:
+            cand = d / name
+            if cand.is_file():
+                return cand
+    return None
 
 
 def build_install_plan(key: str, *, platform_name: str | None = None) -> InstallPlan:
@@ -129,7 +213,7 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
 
     if key == "PySide6-WebEngine":
         prefix = _active_conda_prefix()
-        if prefix:
+        if prefix and _prefix_has_conda_qt6(prefix):
             conda = _find_conda_exe() or "conda"
             cmd = [conda, "install", "-y", "-c", "conda-forge", "qt6-webengine", "-p", prefix]
             return InstallPlan(
@@ -165,7 +249,7 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
         )
 
     if key == "vina":
-        url = _VINA_URLS.get(plat, "")
+        url = _vina_url_for_platform(plat)
         exe_name = "vina.exe" if plat == "win32" else "vina"
         return InstallPlan(
             key=key,
@@ -175,32 +259,55 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
             download_url=url,
             target_path=tools_dir / "vina" / exe_name,
             description="Official AutoDock Vina 1.2.7 standalone executable.",
-            notes="Downloads directly from the official forlilab/AutoDock-Vina GitHub release.",
+            notes="Downloads the matching architecture binary from forlilab/AutoDock-Vina GitHub releases.",
         )
 
     if key == "smina":
-        if plat == "win32":
-            return InstallPlan(
-                key=key,
-                display_name="Smina",
-                supported=False,
-                method="manual",
-                description="Smina standalone executable.",
-                notes="No official native Windows binary is published. On Windows, use WSL2 or browse to a custom build.",
-            )
-        url = _SMINA_URLS.get(plat, "")
+        env_dir = tools_dir / "smina_env"
+        conda = _find_conda_exe() or "micromamba"
+        cmd = [conda, "create", "-y", "-p", str(env_dir), "-c", "conda-forge", "--override-channels", "smina"]
         return InstallPlan(
             key=key,
-            display_name="Smina",
-            supported=bool(url),
-            method="github_release",
-            download_url=url,
-            target_path=tools_dir / "smina" / "smina",
-            description="Official Smina static binary (SourceForge).",
-            notes="Marked executable automatically on Linux/macOS and saved to config.json.",
+            display_name="Smina (Isolated conda-forge env)",
+            supported=True,
+            method="isolated_conda",
+            command=cmd,
+            target_path=_isolated_bin_path(env_dir, "smina", plat),
+            description="Native Smina installed in an isolated conda-forge environment.",
+            notes="Isolates Smina's libboost 1.82 from RDKit's libboost across Windows, macOS ARM64, and Linux.",
+        )
+
+    if key == "pymol":
+        env_dir = plugins_dir / "pymol_env"
+        conda = _find_conda_exe() or "micromamba"
+        cmd = [conda, "create", "-y", "-p", str(env_dir), "-c", "conda-forge", "--override-channels", "pymol-open-source"]
+        return InstallPlan(
+            key=key,
+            display_name="PyMOL Open-Source (Isolated Plugin)",
+            supported=True,
+            method="isolated_conda",
+            command=cmd,
+            target_path=_isolated_bin_path(env_dir, "pymol", plat),
+            description="Optional external PyMOL 3D viewer in its own isolated environment.",
+            notes="Keeps Qt5/LLVM22 out of core CarbonDock (~650 MB saved in base install).",
         )
 
     if key == "gnina":
+        if plat == "win32":
+            wsl_dir = plugins_dir / "wsl_gnina"
+            return InstallPlan(
+                key=key,
+                display_name=f"GNINA Runtime (Private WSL2: {WSL_DISTRO_NAME})",
+                supported=True,
+                method="wsl2_runtime",
+                target_path=wsl_dir,
+                description="1-click minimal Linux rootfs (~28 MB) + official GNINA binary (+ optional fpocket) inside a private WSL2 distro.",
+                notes=(
+                    "No Microsoft Store Ubuntu needed. Automatically inherits Windows NVIDIA GPU drivers "
+                    "(falls back to --no_gpu on CPU-only laptops) and uninstalls cleanly with "
+                    f"'wsl --unregister {WSL_DISTRO_NAME}'."
+                ),
+            )
         if plat != "linux":
             return InstallPlan(
                 key=key,
@@ -208,7 +315,10 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
                 supported=False,
                 method="manual",
                 description="GNINA deep-learning docking engine.",
-                notes="Official prebuilt GNINA binaries are Linux-only (CUDA/CPU). On Windows/macOS, use WSL2/Docker or browse to a custom binary.",
+                notes=(
+                    "Official prebuilt GNINA binaries are Linux CUDA/x86_64 only (no native macOS/Apple Silicon binary). "
+                    "On macOS, run GNINA via Docker/Colima (--platform linux/amd64, CPU rescoring) or a remote Linux host."
+                ),
             )
         return InstallPlan(
             key=key,
@@ -217,8 +327,8 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
             method="github_release",
             download_url=_GNINA_URLS["linux"],
             target_path=tools_dir / "gnina" / "gnina",
-            description="Official GNINA Linux executable (latest release).",
-            notes="Large binary (~500 MB–1 GB depending on release). Ensure sufficient disk space.",
+            description="Official GNINA Linux executable (resolved from GitHub Releases).",
+            notes="Large binary (~1.3–2.0 GB depending on CUDA version). Ensure sufficient disk space.",
         )
 
     if key in {"autodock4", "autogrid4"}:
@@ -229,9 +339,39 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
                 supported=False,
                 method="manual",
                 description="AutoDock4 / AutoGrid4 engine suite.",
-                notes="Bioconda does not publish AutoDock4 for Windows. Download the official Windows executable from autodock.scripps.edu and click Browse...",
+                notes=(
+                    "Native Windows autodock4.exe / autogrid4.exe are bundled in CarbonDock release installers. "
+                    "For dev installs, download AutoDock 4.2.6 from autodock.scripps.edu and click Browse..."
+                ),
             )
-        conda = _find_conda_exe() or "conda"
+        if plat == "darwin" and _is_arm64() and key == "autogrid4":
+            conda = _find_conda_exe() or "micromamba"
+            prefix = _active_conda_prefix()
+            cmd = [conda, "install", "-y", "-c", "conda-forge", "autogrid"]
+            if prefix:
+                cmd.extend(["-p", prefix])
+            return InstallPlan(
+                key=key,
+                display_name="autogrid4 (conda-forge ARM64)",
+                supported=True,
+                method="conda",
+                command=cmd,
+                description="Installs native Apple Silicon autogrid4 from conda-forge.",
+                notes="Bioconda autodock4 is Intel-only; CarbonDock macOS ARM64 installers bundle a native build.",
+            )
+        if plat == "darwin" and _is_arm64() and key == "autodock4":
+            return InstallPlan(
+                key=key,
+                display_name="autodock4 (macOS ARM64)",
+                supported=False,
+                method="manual",
+                description="AutoDock4 engine on Apple Silicon.",
+                notes=(
+                    "Bioconda autodock4 is Intel (osx-64) only. CarbonDock macOS ARM64 installers bundle a native "
+                    "compiled binary; for dev setups build ccsb-scripps/AutoDock4 or click Browse..."
+                ),
+            )
+        conda = _find_conda_exe() or "micromamba"
         prefix = _active_conda_prefix()
         cmd = [conda, "install", "-y", "-c", "conda-forge", "-c", "bioconda", "autodock", "autogrid"]
         if prefix:
@@ -243,20 +383,21 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
             method="conda",
             command=cmd,
             description="Installs both autodock4 and autogrid4 from Bioconda.",
-            notes="Uses conda/mamba into the active environment.",
+            notes="Uses micromamba/conda into the active environment.",
         )
 
     if key == "fpocket":
         if plat == "win32":
             return InstallPlan(
                 key=key,
-                display_name="fpocket (Pocket Detector)",
-                supported=False,
-                method="manual",
-                description="Alpha-sphere binding pocket detector (used in Consensus Pocket Detection).",
-                notes="fpocket is published for Linux/macOS via conda-forge. On Windows, use WSL2 or pyKVFinder.",
+                display_name=f"fpocket (Private WSL2: {WSL_DISTRO_NAME})",
+                supported=True,
+                method="wsl2_runtime",
+                target_path=plugins_dir / "wsl_gnina",
+                description="Alpha-sphere pocket detector installed inside CarbonDock's private WSL2 runtime.",
+                notes="Unlocks Consensus Pocket Detection (pyKVFinder + fpocket) on Windows without Store Ubuntu.",
             )
-        conda = _find_conda_exe() or "conda"
+        conda = _find_conda_exe() or "micromamba"
         prefix = _active_conda_prefix()
         cmd = [conda, "install", "-y", "-c", "conda-forge", "fpocket"]
         if prefix:
@@ -268,7 +409,7 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
             method="conda",
             command=cmd,
             description="Installs fpocket for standalone & Consensus (pyKVFinder + fpocket) pocket detection.",
-            notes="Uses conda/mamba into the active environment.",
+            notes="Uses micromamba/conda into the active environment.",
         )
 
     if key == "p2rank":
@@ -287,7 +428,7 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
         )
 
     if key == "pdbfixer":
-        conda = _find_conda_exe() or "conda"
+        conda = _find_conda_exe() or "micromamba"
         prefix = _active_conda_prefix()
         cmd = [conda, "install", "-y", "-c", "conda-forge", "pdbfixer", "openmm"]
         if prefix:
@@ -299,7 +440,7 @@ def build_install_plan(key: str, *, platform_name: str | None = None) -> Install
             method="conda",
             command=cmd,
             description="Optional controlled receptor repair (missing heavy atoms, loops, and protonation).",
-            notes="Uses conda/mamba to install pdbfixer and openmm from conda-forge into the active environment.",
+            notes="Uses micromamba/conda to install pdbfixer and openmm from conda-forge into the active environment.",
         )
 
     if key == "admet-ai":
@@ -463,6 +604,7 @@ def _make_executable(path: Path) -> None:
 def _run_cmd(
     cmd: list[str],
     *,
+    env: dict[str, str] | None = None,
     on_output: OutputCallback | None = None,
     cancel_event: threading.Event | None = None,
 ) -> tuple[int, str]:
@@ -470,6 +612,7 @@ def _run_cmd(
         on_output("Running: " + " ".join(cmd))
     proc = subprocess.Popen(
         cmd,
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -508,21 +651,88 @@ def install_component(
         return InstallResult(key=key, ok=False, method=plan.method, error=plan.notes or "Unsupported on this platform.")
 
     try:
-        if plan.method in {"pip", "conda"}:
-            if plan.method == "conda" and _find_conda_exe() is None:
+        if plan.method in {"pip", "conda", "isolated_conda"}:
+            conda_exe = _find_conda_exe() if plan.method in {"conda", "isolated_conda"} else None
+            if plan.method in {"conda", "isolated_conda"} and conda_exe is None:
                 return InstallResult(
                     key=key,
                     ok=False,
                     method=plan.method,
-                    error="Neither 'mamba' nor 'conda' was found on PATH.",
+                    error="No Conda solver (micromamba, mamba, or conda) was found.",
                 )
-            rc, tail = _run_cmd(plan.command, on_output=on_output, cancel_event=cancel_event)
+            env_dir = _isolated_env_dir_from_cmd(plan.command) if plan.method == "isolated_conda" else None
+            if env_dir is not None and env_dir.exists():
+                if on_output:
+                    on_output(f"Removing existing isolated environment before reinstall: {env_dir}")
+                shutil.rmtree(env_dir, ignore_errors=True)
+            cmd = [conda_exe, *plan.command[1:]] if (conda_exe and plan.command) else list(plan.command)
+            run_env = _conda_env_for_run(conda_exe)
+            rc, tail = _run_cmd(
+                cmd,
+                env=run_env,
+                on_output=on_output,
+                cancel_event=cancel_event,
+            )
             if rc != 0:
                 return InstallResult(key=key, ok=False, method=plan.method, error=tail or f"Installer exited {rc}")
+            if plan.method == "isolated_conda":
+                eff_plat = platform_name or sys.platform
+                if run_env is not None and "MAMBA_ROOT_PREFIX" in run_env:
+                    pkgs_cache = Path(run_env["MAMBA_ROOT_PREFIX"]) / "pkgs"
+                    if pkgs_cache.is_dir():
+                        shutil.rmtree(pkgs_cache, ignore_errors=True)
+                dest = (
+                    (_discover_isolated_binary(env_dir, key, eff_plat) if env_dir is not None else None)
+                    or plan.target_path
+                )
+                if dest is not None and config is not None and dest.exists():
+                    config.tool_paths[key] = str(dest)
+                    config.save()
+                if dest is not None and tools is not None and dest.exists():
+                    tools.overrides[key] = dest
+                return InstallResult(
+                    key=key,
+                    ok=True,
+                    method=plan.method,
+                    installed_path=dest if (dest is not None and dest.exists()) else None,
+                    message=f"Installed isolated {plan.display_name} -> {dest}",
+                )
             return InstallResult(key=key, ok=True, method=plan.method, message=f"Installed {plan.display_name}.")
+
+        if plan.method == "wsl2_runtime":
+            assert plan.target_path is not None
+            info = install_wsl_gnina_runtime(
+                plan.target_path,
+                include_fpocket=True,
+                install_gnina=(key == "gnina"),
+                on_output=on_output,
+                cancel_event=cancel_event,
+            )
+            if config is not None:
+                if info.get("gnina_uri"):
+                    config.tool_paths["gnina"] = str(info["gnina_uri"])
+                if info.get("fpocket_uri"):
+                    config.tool_paths["fpocket"] = str(info["fpocket_uri"])
+                config.save()
+            if tools is not None:
+                if info.get("gnina_uri"):
+                    tools.wsl_overrides["gnina"] = str(info["gnina_uri"])
+                if info.get("fpocket_uri"):
+                    tools.wsl_overrides["fpocket"] = str(info["fpocket_uri"])
+            chosen_uri = str(info.get(f"{key}_uri") or info.get("gnina_uri") or "")
+            gpu_note = "NVIDIA GPU ready" if info.get("gpu_available") else "CPU mode (--no_gpu)"
+            return InstallResult(
+                key=key,
+                ok=True,
+                method=plan.method,
+                message=f"Installed {plan.display_name} ({gpu_note}) -> {chosen_uri}",
+            )
 
         if plan.method == "github_release":
             assert plan.target_path is not None and plan.download_url
+            dl_url = plan.download_url
+            if key == "gnina" and (platform_name or sys.platform) == "linux":
+                dl_url, _tag = resolve_latest_gnina_url()
             if key == "p2rank":
                 base_dir = get_tools_install_dir() / "p2rank"
                 archive = base_dir / "p2rank_release.tar.gz"
@@ -553,7 +763,7 @@ def install_component(
                 dest = found
             else:
                 dest = plan.target_path
-                _download_file(plan.download_url, dest, on_output=on_output, cancel_event=cancel_event)
+                _download_file(dl_url, dest, on_output=on_output, cancel_event=cancel_event)
                 _make_executable(dest)
 
             if config is not None:

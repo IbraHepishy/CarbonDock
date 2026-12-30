@@ -223,6 +223,8 @@ QLabel[role="dev_metric_warn"] {{
     color: {p['warning']};
 }}
 
+QTableWidget#admet_table,
+QTableWidget#admet_params_table,
 QTableWidget#sar_ifp_table,
 QTableWidget#sar_admet_table,
 QTableWidget#sar_pareto_table,
@@ -237,6 +239,8 @@ QTableWidget#sar_assays_table {{
     font-size: 8.3pt;
 }}
 
+QTableWidget#admet_table::item,
+QTableWidget#admet_params_table::item,
 QTableWidget#sar_ifp_table::item,
 QTableWidget#sar_admet_table::item,
 QTableWidget#sar_pareto_table::item,
@@ -583,5 +587,37 @@ QLabel[role="basic_meta_chip"] {{
     padding: 2px 7px;
     font-size: 7.8pt;
     font-weight: 500;
+}}
+
+/* Unified Image & SVG Lightbox Viewer + Clickable Chart Cards */
+QFrame[clickable_chart_card="true"]:hover {{
+    border-color: {p['primary']};
+}}
+
+QFrame[image_viewer_bar="true"] {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+
+QScrollArea#image_viewer_scroll {{
+    background-color: {p['subtle_bg']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+
+QScrollArea#image_viewer_scroll > QWidget > QWidget {{
+    background-color: {p['subtle_bg']};
+}}
+
+QLabel[role="zoom_pill"] {{
+    background-color: {p['surface_container']};
+    color: {p['text']};
+    border: 1px solid {p['border']};
+    border-radius: 5px;
+    padding: 2px 8px;
+    font-family: "IBM Plex Mono", "JetBrains Mono", "Consolas", "Menlo", monospace;
+    font-size: 8.2pt;
+    font-weight: 600;
 }}
 """

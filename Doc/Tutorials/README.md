@@ -1,119 +1,98 @@
 # CarbonDock Tutorials
 
-All tutorial datasets in `Doc/Tutorials/` work across **Windows, Linux, and macOS** in **CarbonDock**. Follow any section below using the GUI (`carbondock`) or headless CLI (`carbondock-cli`).
+Hands-on walkthroughs using the sample structures bundled inside `Doc/Tutorials/`. Each tutorial works on **Windows, Linux, and macOS** in either **Basic Autopilot**, the **Advanced 8-Step Workbench**, or `carbondock-cli`.
+
+> **New here?** Start with the **`4UWH` Guided Example** right on the Start Lobby — it loads the kinase structure, extracts its co-crystal ligand, and centers the pocket automatically. For a full worked example with real output numbers and a passing co-crystal redock (`0.51 Å` RMSD), see [`examples/4asd_vegfr2_example/`](../../examples/4asd_vegfr2_example/README.md).
 
 ---
 
-## Tutorial VI: Multi-Ligand Batch Screening, SMILES Lists, GNINA CNN & Batch PLIP (`VI_Batch_PLIP_and_GNINA/`)
-- **Files**: `sample_series.smi` (5 small drug-like molecules) and `workflow_batch.json`.
+## 1. Co-Crystal Redocking & Small Series (`4UWH` Vps34 Kinase)
+*Best first run — validates your pocket, setup, and scoring in under 2 minutes.*
 
-### GUI Walkthrough (Vina, Smina, or GNINA)
-1. Open the **Docking Workflow**, **Smina**, or **GNINA (CNN)** tab (configure `smina` or `gnina` in **Environment** if needed; on CPU-only machines, select **CNN Model = `fast`** and optionally **Force CPU (`--no_gpu`)** in **GNINA (CNN)**).
-2. In **1. Project & Inputs**, set Mode to `Batch Series`, Target Receptor to `Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb` (or fetch `4uwh` / `4ASD` via **Fetch PDB**), and add `Doc/Tutorials/VI_Batch_PLIP_and_GNINA/sample_series.smi` (or any `.smi`/`.smiles` file with `SMILES [name]` per line, or `.csv`/`.tsv` with a `smiles` column and optional `name` column).
-   - CarbonDock automatically blocks protein/receptor PDB, PDBQT, or MOL2 files from being added as ligands (even inside mixed folders).
-   - Use **Filter Library...** to apply Lipinski / Veber / PAINS filters, then click **Prepare Receptors & Ligands** (strips salts/counterions, canonicalizes tautomers, builds RDKit 3D conformers, runs two-step pH 7.4 protonation into Meeko/Open Babel PDBQT, and computes neutral physicochemical descriptors).
-   - Select any ligand row to inspect its RDKit **2D Structure Preview** (click **Open** for full size, background toggle, OS viewer launch, or PNG export).
-3. In **2. Search Space**, select `Hetero` (`A:JXM:1876`) with `Largest Ligand` strategy and click **Compute Search Space**.
-4. In **3. Run & Progress**, click **Start Docking**. Watch live progress and engine logs in the **Log Dock**.
-5. In **Results & PLIP**:
-   - Click **Batch PLIP (Top N Poses)** (e.g., `N = 1` or `3`) to profile all ligands; this automatically writes target-/engine-prefixed CSV, IFP matrix, XLSX (when `xlsxwriter` is installed), **SVG IFP heatmap** (`*_ifp_heatmap.svg`), and paper-only `citations.txt`.
-   - Click **Export Series (CSV / IFP / XLSX / SVG)...** at any time — CarbonDock automatically discovers on-disk `report.xml` files even after reopening a saved project.
+- **Files:** `II_Off-Target_Docking/4uwh.pdb` and `VI_Batch_PLIP_and_GNINA/sample_series.smi` (`5` known drugs).
 
-### Headless CLI Walkthrough
+### Quick Path (Basic Autopilot)
+1. Launch `carbondock`. Pick **Basic** on the Start Lobby and create a project (e.g., `4UWH_Check`).
+2. **1. Receptor:** Browse to `Doc/Tutorials/II_Off-Target_Docking/4uwh.pdb`.
+3. **2. Ligands:** Add `Doc/Tutorials/VI_Batch_PLIP_and_GNINA/sample_series.smi`.
+4. **3. Binding Pocket:** Keep **Co-Crystal Ligand** selected on **`A:JXM:1876`**, and check **Add selected co-crystal to ligands for Redock Gate** so the crystal inhibitor gets re-docked alongside the series.
+5. **4. Docking Preset:** Pick **Balanced** (`exhaustiveness = 8`, `seed = 42`, `5-layer Pose Audit`, PLIP on top `3` poses) and click **Run Autopilot**.
+6. **What to check in Results:**
+   - Look for the **`Redock Gate: PASS`** badge (`JXM` redocked within `≤ 2.0 Å` heavy-atom RMSD of the crystal pose).
+   - Click **Show 3D View** / **2D View** to inspect contacts around the hinge region.
+
+### CLI Path
 ```bash
-# Dry-run preparation & box calculation only:
 carbondock-cli run Doc/Tutorials/VI_Batch_PLIP_and_GNINA/workflow_batch.json --prep-only
-
-# Full preparation, docking, PLIP profiling, CSV/IFP/XLSX export, and SVG heatmap:
 carbondock-cli run Doc/Tutorials/VI_Batch_PLIP_and_GNINA/workflow_batch.json
 ```
 
 ---
 
-## Tutorial I: Simple Docking (`I_Simple_Docking/`)
+## 2. Custom Box & Zinc Metalloprotein (`I_Simple_Docking/1.Custom_Box/`)
+*Good for metalloenzymes using AutoDock4Zn or Vina.*
 
-### 1.1 Custom Box & Zinc Metalloprotein (`1.Custom_Box/`)
-- **Files**: `hFTase.pdbqt` (pre-prepared Zn-containing receptor), `L-778_123.pdb` (ligand), `complex.pdb` (crystal reference).
-- **Steps**:
-  1. Launch `carbondock` and select **AutoDock Vina** (or **AutoDock4 / AutoDock4Zn**).
-  2. In **1. Project & Inputs**, set Mode to `Simple`, load Target Receptor `hFTase.pdbqt` (`.pdbqt` skips re-preparation), and add Ligand `L-778_123.pdb`, then click **Prepare Inputs**.
-  3. In **2. Search Space**, choose `Custom` and enter the active-site coordinates around Zn (or compare against `complex.pdb`), then click **Apply / Compute Search Space**.
-  4. In **3. Run & Progress**, click **Start Docking**.
-  5. Open **Results & PLIP**, select Pose 1, click **Run PLIP (Selected Pose)** to inspect Zn coordination / H-bonds / hydrophobic contacts, and verify redocking accuracy:
+- **Files:** `hFTase.pdbqt` (pre-prepared Zn-containing receptor), `L-778_123.pdb` (ligand), `complex.pdb` (crystal reference).
+- **Advanced Workbench steps:**
+  1. **Step 1 (Project):** Create a project.
+  2. **Step 2 (Engines):** Pick **AutoDock Vina** (or **AutoDock4 / AutoDock4Zn** if `autodock4` and `autogrid4` are installed).
+  3. **Step 3 (Receptor):** Load `hFTase.pdbqt` (already `.pdbqt`, so receptor prep is skipped).
+  4. **Step 4 (Ligands):** Add `L-778_123.pdb`.
+  5. **Step 5 (Prep & QC):** Click **Prepare Inputs**.
+  6. **Step 6 (Pocket & Box):** Choose **Custom Box**, center on the active-site Zn pocket, and inspect the box in the right **3D+2D Inspector**.
+  7. **Step 7 (Run):** Start docking.
+  8. **Step 8 (Results):** Select Pose 1, run **PLIP / ProLIF** to check Zn coordination and H-bonds, and verify RMSD from the terminal if desired:
      ```bash
-     carbondock-cli rmsd Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb <your_pose_01.pdb>
+     carbondock-cli rmsd Doc/Tutorials/I_Simple_Docking/1.Custom_Box/L-778_123.pdb <pose_01.pdb>
      ```
 
-### 1.2 Hetero Ligand Centering & Co-Crystal Redocking (`2.Box_Hetero/`)
-- **Files**: `2.1.re-Docking/4uwh.pdb` + `ligand.pdb` (or `2.2.Similar_Ligand/4uwh.pdb` + `ligand.pdb`).
-- **Steps**:
-  1. Load `4uwh.pdb` as Target Receptor (or enter `4uwh` in the **PDB ID** box and click **Fetch PDB** to download directly from RCSB PDB).
-  2. For **one-click co-crystal redocking**, click **Redock Co-Crystal...** in **1. Project & Inputs** and select `A:JXM:1876` (extracts the bound ligand as both the docking input and heavy-atom RMSD reference), or load `ligand.pdb` manually.
-  3. Prepare inputs and, in **2. Search Space**, select `Hetero Ligand` and pick `A:JXM:1876`.
-  4. Run docking, then in **Results & PLIP** inspect `Ref RMSD (A)` (symmetry-corrected heavy-atom RMSD) and PLIP interactions. Click **Align Co-Crystal in PyMOL** to visualize the docked pose superposed onto the crystal reference (or compute via CLI with `carbondock-cli rmsd`).
+---
 
-### 1.3 Residue-Centered Box (`3.Box_Residues/`)
-- **Files**: `4uwh.pdb` and `ligand.pdb`.
-- **Steps**:
-  1. Load `4uwh.pdb` and `ligand.pdb` and prepare inputs.
-  2. In **2. Search Space**, choose `Residues` and select key pocket residues (chain `A`), or specify residue identifiers directly.
-  3. Confirm the computed center/box dimensions and run docking.
+## 3. Hetero, Residue-Centered & Automatic Pocket Detection (`I_Simple_Docking/`)
 
-### 1.4 Automatic Binding-Site Detection (`4.Box_Auto/`)
-- **Files**: `4uwh.pdb` and `ligand.pdb`.
-- CarbonDock uses **`pyKVFinder`**, optional **`fpocket`**, and a built-in geometric cavity detector that automatically ranks cavities by volume and **Ligand Fit (%)**.
-- **Steps**:
-  1. Load `4uwh.pdb` and `ligand.pdb` and prepare inputs.
-  2. In **2. Search Space**, choose `Automatic`, select backend `auto` (or `pykvfinder` / `fpocket` / `builtin`), and click **Detect Binding Pockets**.
-  3. Review the pocket table (rank, volume, center, recommended box, and ligand fit score), pick the top pocket, and run docking.
-  - CLI preview:
-    ```bash
-    carbondock-cli detect-pockets Doc/Tutorials/I_Simple_Docking/4.Box_Auto/4uwh.pdb --ligand Doc/Tutorials/I_Simple_Docking/4.Box_Auto/ligand.pdb
-    ```
+| Folder | Box Mode (Step 6) | What you learn |
+| :--- | :--- | :--- |
+| `2.Box_Hetero/2.1.re-Docking/` | **Co-Crystal Hetero** (`A:JXM:1876`) | One-click redocking reference + `Ref RMSD (A)` validation |
+| `2.Box_Hetero/2.2.Similar_Ligand/` | **Co-Crystal Hetero** (`A:JXM:1876`) | Cross-docking an analog into a bound pocket |
+| `3.Box_Residues/` | **Residues** (Chain `A` pocket residues) | Defining a binding site without a bound ligand |
+| `4.Box_Auto/` | **Automatic** (`auto`: `pyKVFinder + fpocket` consensus, `P2Rank` plugin, or built-in) | Ranking apo cavities by volume and ligand fit |
+
+Preview automatic pocket detection from the CLI anytime:
+```bash
+carbondock-cli detect-pockets Doc/Tutorials/I_Simple_Docking/4.Box_Auto/4uwh.pdb \
+  --ligand Doc/Tutorials/I_Simple_Docking/4.Box_Auto/ligand.pdb --backend auto --top 5
+```
 
 ---
 
-## Tutorial II: Off-Target Selectivity Docking (`II_Off-Target_Docking/`)
-- **Files**: `4uwh.pdb` (Target, Vps34), `3apf.pdb` (Off-Target, PI3Kγ), `sar405.pdb` (Ligand).
-- **Steps**:
-  1. Set Mode to `Off-Target` in **1. Project & Inputs**.
-  2. Load `4uwh.pdb` as **Target Receptor**, `3apf.pdb` as **Off-Target Receptor**, and `sar405.pdb` as **Ligand**, then click **Prepare Inputs**.
-  3. Configure both Target and Off-Target search spaces in **2. Search Space**.
-  4. Run docking and review the **Selectivity** ratio ($K_{i,\text{off-target}} / K_{i,\text{target}}$) in **Results & PLIP → Ligand Series Ranking**.
+## 4. Target vs. Off-Target Selectivity (`II_Off-Target_Docking/`)
+*Compare computational score gaps across two related kinases.*
+
+- **Files:** `4uwh.pdb` (Target, Vps34), `3apf.pdb` (Off-Target, PI3Kγ), `sar405.pdb` (Ligand).
+- **Advanced Workbench steps:**
+  1. **Step 3 (Receptor):** Switch project mode to **Off-Target**, load `4uwh.pdb` as **Target** and `3apf.pdb` as **Off-Target**.
+  2. **Step 4 (Ligands):** Add `sar405.pdb`, then prepare inputs in **Step 5**.
+  3. **Step 6 (Pocket & Box):** Confirm search boxes for both Target and Off-Target.
+  4. **Step 7 (Run) → Step 8 (Results):** Inspect **`ΔScore (Off-Tgt)`**. *(Remember: this is a computational docking score difference, not an experimental $\Delta\Delta G$ or selectivity ratio.)*
 
 ---
 
-## Tutorial III: Score-Only Evaluation (`III_Scoring/`)
-- **Files**: `hFTase.pdb`, `hFTase_W102T.pdb`, `FPP_CVLS.pdb`, `GGPP_CVLS.pdb` (and background paper PDF).
-- **Steps**:
-  1. Choose Mode `Score Only` in **1. Project & Inputs**.
-  2. Load wild-type `hFTase.pdb` (or mutant `hFTase_W102T.pdb`) and ligand `FPP_CVLS.pdb` / `GGPP_CVLS.pdb` without moving their bound coordinates.
-  3. Run scoring to evaluate in-place binding affinity without conformational search.
+## 5. Score-Only Evaluation (`III_Scoring/`)
+*Rescore pre-positioned complexes without searching for new poses.*
+
+- **Files:** `hFTase.pdb`, `hFTase_W102T.pdb`, `FPP_CVLS.pdb`, `GGPP_CVLS.pdb` (plus the reference PDF).
+- Set project mode to **Score Only** in **Step 1 / Step 3**, load wild-type or mutant receptor + pre-aligned ligand, skip box optimization, and compare empirical scores and PLIP interactions in **Step 8**.
 
 ---
 
-## Tutorial IV: Search Space & Pocket Sizing (`IV_Box_Builder/`)
-- **Files**: `4uwh.pdb`, `ligand.pdb`.
-- **Steps**:
-  1. Inspect optimal ligand-derived box size ($R_g$-based) from the CLI or GUI Search Space tab:
-     ```bash
-     carbondock-cli inspect Doc/Tutorials/IV_Box_Builder/ligand.pdb
-     carbondock-cli detect-pockets Doc/Tutorials/IV_Box_Builder/4uwh.pdb --ligand Doc/Tutorials/IV_Box_Builder/ligand.pdb
-     ```
-  2. Verify how box size adapts automatically for single ligands (`per_ligand`) vs. ligand series (`largest_ligand` or `fixed`).
+## 6. Box Builder & Multi-Engine Consensus (`IV_Box_Builder/` & `V_Additional_Tutorials/`)
+- **`IV_Box_Builder/`** (`4uwh.pdb`, `ligand.pdb`): Experiment with `largest_ligand` vs. fixed padding in **Step 6** and see how pocket size affects box volume and pose sampling.
+- **`V_Additional_Tutorials/1.In_unity_strength/`:** Practice multi-engine consensus docking in **Step 2** (select 2+ engines such as Vina + Smina + GNINA) and compare **ECR**, **Mean Rank**, and **Z-Score** live in **Step 8** without re-docking.
+- **`V_Additional_Tutorials/2.Docking_to_allosteric_binding_sites/`** (`rec.pdb`, `lig1.mol2`): Detect and dock into a secondary allosteric pocket using Automatic detection in **Step 6**.
+- **`V_Additional_Tutorials/3.Input_a_customized_AD4_parameter_file/`** (`lig.pdbqt`, custom `.dat`): Pass custom AutoDock4 parameter files via **Step 2 → AutoDock4**.
 
 ---
 
-## Tutorial V: Additional Tutorials (`V_Additional_Tutorials/`)
-
-### 5.1 Multi-Chain Complexes (`1.In_unity_strength/`)
-- **Files**: `6w63.pdb`, `ligand.pdb`, `complex.pdb`.
-- Demonstrates receptor preparation across multi-chain assemblies and hetero-site selection.
-
-### 5.2 Allosteric Site & Multi-Ligand `.mol2` Screening (`2.Docking_to_allosteric_binding_sites/`)
-- **Files**: `rec.pdb`, `lig1.mol2`, `lig2.mol2`.
-- Load `rec.pdb` and both `lig1.mol2` + `lig2.mol2` in `Batch` mode; CarbonDock handles uppercase SYBYL atom elements (`CL`/`BR`) and filters lipophilic/MW properties cleanly.
-
-### 5.3 Customized AutoDock4 Parameter File (`3.Input_a_customized_AD4_parameter_file/`)
-- **Files**: `rec.pdb`, `lig.pdbqt`, `AD4_customized.dat`, `complex.pdb`.
-- Select **AutoDock4** in **1. Project & Inputs**, attach `AD4_customized.dat` as the custom parameter file, and run AutoGrid4 + AutoDock4.
+## 7. Next Steps
+- Want exact equations, preset thresholds, and papers? Read [`Doc/METHODOLOGY_AND_RULES.md`](../METHODOLOGY_AND_RULES.md).
+- Need full GUI or CLI reference? See [`Doc/GUI_GUIDE.md`](../GUI_GUIDE.md) and [`Doc/CLI_GUIDE.md`](../CLI_GUIDE.md).

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from carbondock.analysis.consensus import CONSENSUS_METHODS
 from carbondock.analysis.plip_service import _has_xlsxwriter
+from carbondock.gui.results.admet_panel import ADMETPanel
 from carbondock.gui.results.evidence_panel import EvidenceProfileWidget
 from carbondock.gui.results.exports_panel import ExportsReproPanel
 from carbondock.gui.viewers.interaction_diagram_2d import InteractionDiagram2DWidget
@@ -371,10 +372,12 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.main_results_splitter.setStretchFactor(0, 3)
     tab.main_results_splitter.setStretchFactor(1, 2)
 
+    tab.admet_panel = ADMETPanel(tab.inner_tabs)
     tab.sar_panel = SARChartsPanel(tab.inner_tabs)
     tab.exports_panel = ExportsReproPanel(tab.inner_tabs, config=tab._config)
     tab.exports_panel.set_xlsx_available(_has_xlsxwriter())
     tab.inner_tabs.addTab(tab.main_results_splitter, "Docking && Poses")
+    tab.inner_tabs.addTab(tab.admet_panel, "ADMET && Developability")
     tab.inner_tabs.addTab(tab.sar_panel, "SAR && MedChem")
     tab.inner_tabs.addTab(tab.exports_panel, "Exports && Reproducibility")
     root.addWidget(tab.inner_tabs, 1)
@@ -406,8 +409,10 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.export_html_btn.clicked.connect(tab._export_html_report)
     tab.repro_bundle_btn.clicked.connect(tab._export_repro_bundle)
     tab.export_cit_btn.clicked.connect(tab._export_citations)
+    tab.admet_panel.run_admet_requested.connect(tab.run_admet_requested.emit)
+    tab.admet_panel.project_data_changed.connect(tab._on_sar_project_data_changed)
+    tab.admet_panel.log_message.connect(tab.log_message.emit)
     tab.sar_panel.export_html_requested.connect(tab._export_html_report)
-    tab.sar_panel.run_admet_requested.connect(tab.run_admet_requested.emit)
     tab.sar_panel.run_plip_batch_requested.connect(tab.run_plip_batch_requested.emit)
     tab.sar_panel.import_assays_requested.connect(tab.import_assays_requested.emit)
     tab.sar_panel.project_data_changed.connect(tab._on_sar_project_data_changed)

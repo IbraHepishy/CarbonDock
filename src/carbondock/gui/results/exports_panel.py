@@ -185,7 +185,7 @@ class ExportsReproPanel(QWidget):
         admet_row = self._rows.get("admet_csv")
         if admet_row is not None:
             admet_row.checkbox.setEnabled(False)
-            admet_row.setToolTip("Run ADMET on the SAR & MedChem tab first.")
+            admet_row.setToolTip("Run ADMET on the ADMET & Developability tab first.")
         lay.addWidget(art_card)
 
         # Card 2 — Auto-Generated Methods & Citations Preview
@@ -336,7 +336,7 @@ class ExportsReproPanel(QWidget):
             if admet_row is not None:
                 admet_row.checkbox.setEnabled(False)
                 admet_row.checkbox.setChecked(False)
-                admet_row.setToolTip("Run ADMET on the SAR & MedChem tab first.")
+                admet_row.setToolTip("Run ADMET on the ADMET & Developability tab first.")
             self._update_selected_count()
             return
 
@@ -353,7 +353,7 @@ class ExportsReproPanel(QWidget):
                 admet_row.setToolTip("")
             else:
                 admet_row.checkbox.setChecked(False)
-                admet_row.setToolTip("Run ADMET on the SAR & MedChem tab first.")
+                admet_row.setToolTip("Run ADMET on the ADMET & Developability tab first.")
         include_xlsx = bool(self._rows.get("xlsx") and self._rows["xlsx"].is_selected())
         entries = collect_used_citations(project, reports=self._last_reports, include_xlsx=include_xlsx)
         if not entries:

@@ -448,7 +448,7 @@ def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) ->
 
     # 1. Zero inline setStyleSheet() in the 4 Pass 3D modules
     gui_dir = REPO_ROOT / "src" / "carbondock" / "gui"
-    for fname in ("shell/basic_autopilot.py", "results/evidence_panel.py", "results/exports_panel.py", "results/sar_panel.py"):
+    for fname in ("shell/basic_autopilot.py", "results/admet_panel.py", "results/evidence_panel.py", "results/exports_panel.py", "results/sar_panel.py"):
         src = (gui_dir / fname).read_text(encoding="utf-8")
         assert ".setStyleSheet(" not in src, f"Unexpected inline setStyleSheet in {fname}"
 
@@ -478,7 +478,7 @@ def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) ->
         win._on_project_created(proj, target_mode="basic")
 
         # 2. Zero visible "offline" text in Basic Autopilot and ResultsTab sub-pages
-        for container in (win.basic_autopilot, win.results_tab.exports_panel, win.results_tab.sar_panel):
+        for container in (win.basic_autopilot, win.results_tab.admet_panel, win.results_tab.exports_panel, win.results_tab.sar_panel):
             for w in (*container.findChildren(QLabel), *container.findChildren(QPushButton)):
                 assert "offline" not in w.text().lower(), f"Found 'offline' in UI text: {w.text()!r}"
                 assert "offline" not in w.toolTip().lower(), f"Found 'offline' in tooltip: {w.toolTip()!r}"
@@ -517,10 +517,10 @@ def test_qtbot_pass3d_basic_autopilot_and_three_page_results(qtbot, tmp_path) ->
         # 5. Three Stitch sub-pages exist with live SAR IFP/developability and Exports Methods/BibTeX
         rt = win.results_tab
         tabs = [rt.inner_tabs.tabText(i) for i in range(rt.inner_tabs.count())]
-        assert tabs == ["Docking && Poses", "SAR && MedChem", "Exports && Reproducibility"]
+        assert tabs == ["Docking && Poses", "ADMET && Developability", "SAR && MedChem", "Exports && Reproducibility"]
 
         assert rt.sar_panel.ifp_table.rowCount() >= 1
-        assert "Erlotinib" in rt.sar_panel.dev_heading_lbl.text()
+        assert "Erlotinib" in rt.admet_panel.dev_heading_lbl.text()
 
         ep = rt.exports_panel
         assert "CarbonDock" in ep.methods_preview.toPlainText()

@@ -46,6 +46,7 @@ if TYPE_CHECKING:
         QTableWidget,
         QTabWidget,
     )
+    from carbondock.gui.results.admet_panel import ADMETPanel
     from carbondock.gui.results.evidence_panel import EvidenceProfileWidget
     from carbondock.gui.results.exports_panel import ExportsReproPanel
     from carbondock.gui.viewers.interaction_diagram_2d import InteractionDiagram2DWidget
@@ -126,6 +127,7 @@ class ResultsTab(QWidget):
         plip_table: QTableWidget
         evidence_panel: EvidenceProfileWidget
         viewer_3d: Embedded3DViewerWidget
+        admet_panel: ADMETPanel
         sar_panel: SARChartsPanel
         exports_panel: ExportsReproPanel
         settings_panel: CollapsibleSettingsPanel
@@ -185,6 +187,7 @@ class ResultsTab(QWidget):
         self.viewer_3d.apply_theme(self._theme)
         self.interaction_2d.apply_theme(self._theme)
         self.evidence_panel.apply_theme(self._theme)
+        self.admet_panel.apply_theme(self._theme)
         self.sar_panel.apply_theme(self._theme)
         self.exports_panel.apply_theme(self._theme)
         self.settings_panel.apply_theme(self._theme)
@@ -246,7 +249,7 @@ class ResultsTab(QWidget):
             self.plip_summary_lbl.setText(message)
 
     def set_admet_running(self, running: bool, message: str = "") -> None:
-        self.sar_panel.set_admet_running(running, message)
+        self.admet_panel.set_admet_running(running, message)
 
     def set_project(self, project: Project | None) -> None:
         self._project = project
@@ -270,6 +273,7 @@ class ResultsTab(QWidget):
             self.interaction_2d.clear()
             self.evidence_panel.clear()
             self.plip_summary_lbl.setText("Select a pose to view or run PLIP / ProLIF interactions.")
+        self.admet_panel.set_project(project)
         self.exports_panel.set_xlsx_available(_has_xlsxwriter())
         self.exports_panel.set_project(project, self._config)
         self.refresh_ranking()
@@ -511,6 +515,7 @@ class ResultsTab(QWidget):
         if isinstance(lig, LigandItem):
             self._current_ligand = lig
             self.preview_widget.set_ligand(lig)
+            self.admet_panel.set_selected_ligand(lig)
             self.sar_panel.set_selected_ligand(lig)
             self._sync_pose_engine_combo(lig)
             self._populate_poses(self._current_ligand)
@@ -703,9 +708,10 @@ class ResultsTab(QWidget):
         return reports
 
     def _on_sar_project_data_changed(self) -> None:
-        """Sync Evidence & Exports after inline ADMET/assay edits without leaving the SAR tab."""
+        """Sync SAR Analytics, Evidence & Exports after inline ADMET/assay edits."""
         if self._project is None:
             return
+        self.sar_panel._refresh_sar_analytics()
         self.exports_panel.set_project(
             self._project,
             self._config,

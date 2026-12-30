@@ -40,6 +40,7 @@ from carbondock.gui.viewers.diagram_2d_utils import (
     resolve_pill_collisions,
 )
 from carbondock.gui.theme.icons import svg_icon
+from carbondock.gui.viewers.image_viewer_dialog import ImageViewerDialog
 from carbondock.gui.viewers.molecule_2d_preview import _load_rdkit_mol as _load_ligand_item_mol
 from carbondock.gui.theme import get_palette, normalize_theme
 
@@ -472,6 +473,12 @@ class PocketDiagram2DWidget(QFrame):
         self.export_svg_btn.setProperty("header_btn", "ghost")
         self.export_svg_btn.setToolTip("Export standalone 2D pocket SVG (honors custom layout)")
 
+        self.open_viewer_btn = QPushButton(hdr)
+        self.open_viewer_btn.setObjectName("pocket_2d_btn_open")
+        self.open_viewer_btn.setProperty("header_btn", "ghost")
+        self.open_viewer_btn.setFixedWidth(26)
+        self.open_viewer_btn.setToolTip("Open full-size viewer (zoom & save)")
+
         for b in (
             self.zoom_out_btn,
             self.zoom_in_btn,
@@ -479,6 +486,7 @@ class PocketDiagram2DWidget(QFrame):
             self.roles_btn,
             self.export_png_btn,
             self.export_svg_btn,
+            self.open_viewer_btn,
         ):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             h_lay.addWidget(b)
@@ -495,6 +503,7 @@ class PocketDiagram2DWidget(QFrame):
         self.roles_btn.toggled.connect(self.canvas.set_show_roles)
         self.export_png_btn.clicked.connect(self._save_png_dialog)
         self.export_svg_btn.clicked.connect(self._save_svg_dialog)
+        self.open_viewer_btn.clicked.connect(self.open_full_viewer)
         self.apply_theme("light")
 
     def _resolve_ligand_mol(
@@ -592,8 +601,8 @@ class PocketDiagram2DWidget(QFrame):
             self.summary_lbl.setText(f"{len(self._residues)} res")
             self.summary_lbl.setToolTip(f"{len(self._residues)} residues inside pocket")
 
-    def export_svg(self, path: Path | str) -> Path:
-        """Write a high-resolution standalone SVG embedding real RDKit vector structure (no distance lines)."""
+    def build_svg_xml(self) -> str:
+        """Build a high-resolution standalone SVG embedding real RDKit vector structure (no distance lines)."""
         p = get_palette(self._theme)
         w, h = 880.0, 520.0
         cx, cy = w * 0.5, h * 0.5
@@ -634,8 +643,8 @@ class PocketDiagram2DWidget(QFrame):
         mol_frag = render_ligand_svg_fragment(self._current_mol, 290, 190, dark=(self._theme == "dark"))
         if mol_frag:
             parts.append(
-                f'<svg x="{cx - 145:.1f}" y="{cy - 95:.1f}" width="290" height="190" viewBox="0 0 290 190">'
-                f"{mol_frag}</svg>"
+                f'<g transform="translate({cx - 145:.1f},{cy - 95:.1f})">'
+                f"{mol_frag}</g>"
             )
         else:
             parts.append(
@@ -643,9 +652,29 @@ class PocketDiagram2DWidget(QFrame):
                 f'stroke-width="1.3" stroke-dasharray="3 3" stroke-opacity="0.5"/>'
             )
         parts.append("</svg>")
+        return "\n".join(parts)
+
+    def export_svg(self, path: Path | str) -> Path:
+        """Write a high-resolution standalone SVG embedding real RDKit vector structure (no distance lines)."""
         out = Path(path)
-        out.write_text("\n".join(parts), encoding="utf-8")
+        out.write_text(self.build_svg_xml(), encoding="utf-8")
         return out
+
+    def create_viewer_dialog(self) -> ImageViewerDialog | None:
+        if not self._residues and self._current_mol is None:
+            return None
+        return ImageViewerDialog(
+            title="2D Binding Pocket Environment",
+            svg_xml=self.build_svg_xml(),
+            default_stem="pocket_environment_2d",
+            theme=self._theme,
+            parent=self,
+        )
+
+    def open_full_viewer(self) -> None:
+        dlg = self.create_viewer_dialog()
+        if dlg is not None:
+            dlg.exec()
 
     def _save_png_dialog(self) -> None:
         if not self._residues:
@@ -678,6 +707,7 @@ class PocketDiagram2DWidget(QFrame):
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
         self.export_svg_btn.setIcon(svg_icon("download", color=p["muted"], size=12, theme=self._theme))
+        self.open_viewer_btn.setIcon(svg_icon("maximize", color=p["muted"], size=12, theme=self._theme))
         self.canvas.set_theme(self._theme)
         if self._last_info is not None:
             self.set_pocket_context(

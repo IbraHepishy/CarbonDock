@@ -1,12 +1,12 @@
-"""Interactive resizable 2x2 HiDPI SVG SAR Charts, IFP Matrix, ADMET & MedChem Analytics panel."""
+"""Interactive resizable 2x2 HiDPI SVG SAR Charts, IFP Matrix & MedChem SAR Analytics panel."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QByteArray, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -18,22 +18,14 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
-
-try:
-    from PySide6.QtSvg import QSvgRenderer
-
-    _HAS_QT_SVG = True
-except Exception:  # pragma: no cover
-    QSvgRenderer = None  # type: ignore[assignment]
-    _HAS_QT_SVG = False
 
 from carbondock.analysis.plip_export import build_interaction_fingerprint
 from carbondock.analysis.plip_models import PLIPReport
@@ -50,90 +42,18 @@ from carbondock.analysis.sar_charts import (
 from carbondock.core.models import LigandItem, Project
 from carbondock.gui.results.sar_analytics_views import (
     apply_analytics_theme,
-    build_admet_card,
     build_sar_analytics_card,
-    export_admet_to_path,
-    refresh_admet_table,
     refresh_assays_table,
     refresh_cliffs_table,
     refresh_pareto_table,
     refresh_rgroup_table,
 )
-from carbondock.gui.theme import get_palette, normalize_theme, repolish
+from carbondock.gui.theme import get_palette, normalize_theme
 from carbondock.gui.theme.icons import svg_icon
+from carbondock.gui.viewers.image_viewer_dialog import SvgChartCard
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QTabWidget
-
-
-def _render_svg_to_pixmap(svg_xml: str, target_w: int, target_h: int) -> QPixmap:
-    if not _HAS_QT_SVG or QSvgRenderer is None or not svg_xml:
-        return QPixmap()
-    renderer = QSvgRenderer(QByteArray(svg_xml.encode("utf-8")))
-    vb = renderer.viewBoxF()
-    aspect = (vb.width() / vb.height()) if (vb.width() > 0 and vb.height() > 0) else (560.0 / 320.0)
-    tw = max(120, target_w)
-    th = max(80, target_h)
-    if tw / th > aspect:
-        draw_h = th
-        draw_w = int(round(th * aspect))
-    else:
-        draw_w = tw
-        draw_h = int(round(tw / aspect))
-    dpr = 2
-    pm = QPixmap(draw_w * dpr, draw_h * dpr)
-    pm.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    renderer.render(painter)
-    painter.end()
-    pm.setDevicePixelRatio(dpr)
-    return pm
-
-
-class _SvgCard(QFrame):
-    """Resizable card displaying a single HiDPI SVG chart."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty("surface", "card")
-        self._svg_xml = ""
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
-        self.img_lbl = QLabel(self)
-        self.img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.img_lbl.setMinimumSize(180, 120)
-        self.img_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        lay.addWidget(self.img_lbl, 1)
-
-    def set_svg(self, svg_xml: str) -> None:
-        self._svg_xml = svg_xml
-        self._redraw()
-
-    def svg_xml(self) -> str:
-        return self._svg_xml
-
-    def has_pixmap(self) -> bool:
-        pm = self.img_lbl.pixmap()
-        return pm is not None and not pm.isNull()
-
-    def _redraw(self) -> None:
-        if not self._svg_xml:
-            self.img_lbl.clear()
-            return
-        w = self.img_lbl.width() if self.img_lbl.width() >= 180 else 500
-        h = self.img_lbl.height() if self.img_lbl.height() >= 120 else 285
-        pm = _render_svg_to_pixmap(self._svg_xml, w, h)
-        if not pm.isNull():
-            self.img_lbl.setPixmap(pm)
-        else:
-            self.img_lbl.setText("Install PySide6 QtSvg to render charts.")
-
-    def resizeEvent(self, event) -> None:  # type: ignore[override]
-        super().resizeEvent(event)
-        if self._svg_xml:
-            self._redraw()
+    from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox
 
 
 def _make_splitter(orientation: Qt.Orientation, object_name: str, parent: QWidget) -> QSplitter:
@@ -145,23 +65,15 @@ def _make_splitter(orientation: Qt.Orientation, object_name: str, parent: QWidge
 
 
 class SARChartsPanel(QWidget):
-    """Resizable 2x2 SVG SAR charts, IFP heatmap, editable ADMET table, and MedChem SAR analytics."""
+    """Resizable 2x2 SVG SAR charts, full-width IFP matrix, and MedChem SAR analytics."""
 
     export_html_requested = Signal()
-    run_admet_requested = Signal()
     run_plip_batch_requested = Signal(int)
     import_assays_requested = Signal(str)
     project_data_changed = Signal()
     log_message = Signal(str, str)
 
     if TYPE_CHECKING:
-        admet_title_lbl: QLabel
-        admet_basis_pill: QLabel
-        export_admet_btn: QPushButton
-        admet_tox_spin: QDoubleSpinBox
-        admet_sol_spin: QDoubleSpinBox
-        admet_reset_thresh_btn: QPushButton
-        admet_table: QTableWidget
         sar_basis_pill: QLabel
         sar_analytics_tabs: QTabWidget
         pareto_basis_combo: QComboBox
@@ -193,7 +105,6 @@ class SARChartsPanel(QWidget):
         self._records: list[dict[str, Any]] = []
         self._selected_ligand: LigandItem | None = None
         self._theme = "light"
-        self._populating_admet = False
         self._populating_assays = False
 
         outer = QVBoxLayout(self)
@@ -211,68 +122,105 @@ class SARChartsPanel(QWidget):
         root.setContentsMargins(10, 8, 10, 10)
         root.setSpacing(8)
 
-        # Controls toolbar
+        # Top slim workspace header bar
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(6)
+        sec_title = QLabel("SAR & MedChem", body)
+        sec_title.setProperty("role", "title_md")
+        top_bar.addWidget(sec_title, 1)
+        self.import_assays_btn = QPushButton("Import Assays…", body)
+        self.import_assays_btn.setObjectName("sar_btn_import_assays")
+        self.import_assays_btn.setProperty("header_btn", "bordered")
+        self.import_assays_btn.setToolTip("Import experimental IC50/Ki/Kd/pActivity table (CSV or TSV)")
+        self.export_svg_btn = QPushButton("SVGs…", body)
+        self.export_svg_btn.setObjectName("sar_btn_export_svg")
+        self.export_svg_btn.setToolTip("Save all 4 SAR charts as SVG files")
+        self.export_html_btn = QPushButton("HTML Report…", body)
+        self.export_html_btn.setObjectName("sar_btn_export_html")
+        self.export_html_btn.setProperty("variant", "primary")
+        top_bar.addWidget(self.import_assays_btn)
+        top_bar.addWidget(self.export_svg_btn)
+        top_bar.addWidget(self.export_html_btn)
+        root.addLayout(top_bar)
+
+        # Clean 3-sub-tab SAR workspace (Charts | IFP Matrix | MedChem Analytics)
+        self.sar_section_tabs = QTabWidget(body)
+        self.sar_section_tabs.setObjectName("sar_section_tabs")
+
+        # Sub-tab 0: Full-height 2x2 SVG Charts & Distributions
+        charts_page = QWidget(self.sar_section_tabs)
+        cp_lay = QVBoxLayout(charts_page)
+        cp_lay.setContentsMargins(6, 6, 6, 6)
+        cp_lay.setSpacing(6)
+
         bar = QHBoxLayout()
         bar.setSpacing(6)
-        bar.addWidget(QLabel("X:", body))
-        self.x_combo = QComboBox(body)
+        bar.addWidget(QLabel("X:", charts_page))
+        self.x_combo = QComboBox(charts_page)
         self.x_combo.setObjectName("sar_x_combo")
-        self.x_combo.setMaximumWidth(145)
+        self.x_combo.setMaximumWidth(155)
         for key, label in SCATTER_X_AXES:
             self.x_combo.addItem(label, key)
         bar.addWidget(self.x_combo)
 
-        bar.addWidget(QLabel("Y:", body))
-        self.y_combo = QComboBox(body)
+        bar.addWidget(QLabel("Y:", charts_page))
+        self.y_combo = QComboBox(charts_page)
         self.y_combo.setObjectName("sar_y_combo")
-        self.y_combo.setMaximumWidth(155)
+        self.y_combo.setMaximumWidth(165)
         for key, label in SCATTER_Y_AXES:
             self.y_combo.addItem(label, key)
         bar.addWidget(self.y_combo)
 
-        self.eng_x_lbl = QLabel("Eng X:", body)
-        self.eng_x_combo = QComboBox(body)
+        self.eng_x_lbl = QLabel("Eng X:", charts_page)
+        self.eng_x_combo = QComboBox(charts_page)
         self.eng_x_combo.setObjectName("sar_eng_x_combo")
-        self.eng_x_combo.setMaximumWidth(135)
-        self.eng_y_lbl = QLabel("Y:", body)
-        self.eng_y_combo = QComboBox(body)
+        self.eng_x_combo.setMaximumWidth(140)
+        self.eng_y_lbl = QLabel("Y:", charts_page)
+        self.eng_y_combo = QComboBox(charts_page)
         self.eng_y_combo.setObjectName("sar_eng_y_combo")
-        self.eng_y_combo.setMaximumWidth(135)
+        self.eng_y_combo.setMaximumWidth(140)
         bar.addWidget(self.eng_x_lbl)
         bar.addWidget(self.eng_x_combo)
         bar.addWidget(self.eng_y_lbl)
         bar.addWidget(self.eng_y_combo)
         bar.addStretch(1)
+        cp_lay.addLayout(bar)
 
-        self.import_assays_btn = QPushButton("Import Assays…", body)
-        self.import_assays_btn.setObjectName("sar_btn_import_assays")
-        self.import_assays_btn.setProperty("header_btn", "bordered")
-        self.import_assays_btn.setToolTip("Import experimental IC50/Ki/Kd/pActivity table (CSV or TSV)")
-        self.export_svg_btn = QPushButton("Save SVGs...", body)
-        self.export_svg_btn.setObjectName("sar_btn_export_svg")
-        self.export_html_btn = QPushButton("HTML Report...", body)
-        self.export_html_btn.setObjectName("sar_btn_export_html")
-        self.export_html_btn.setProperty("variant", "primary")
-        bar.addWidget(self.import_assays_btn)
-        bar.addWidget(self.export_svg_btn)
-        bar.addWidget(self.export_html_btn)
-        root.addLayout(bar)
-
-        # Primary vertical splitter: Top 2x2 Charts vs Bottom Developability / IFP / ADMET / MedChem SAR
-        self.main_splitter = _make_splitter(Qt.Orientation.Vertical, "sar_main_splitter", body)
-
-        # Top pane — resizable 2x2 SVG chart grid via nested splitters
-        self.charts_v_splitter = _make_splitter(Qt.Orientation.Vertical, "sar_charts_v_splitter", self.main_splitter)
+        self.charts_v_splitter = _make_splitter(Qt.Orientation.Vertical, "sar_charts_v_splitter", charts_page)
         self.charts_top_splitter = _make_splitter(
             Qt.Orientation.Horizontal, "sar_charts_top_splitter", self.charts_v_splitter
         )
         self.charts_bottom_splitter = _make_splitter(
             Qt.Orientation.Horizontal, "sar_charts_bottom_splitter", self.charts_v_splitter
         )
-        self.eff_card = _SvgCard(self.charts_top_splitter)
-        self.corr_card = _SvgCard(self.charts_top_splitter)
-        self.dist_card = _SvgCard(self.charts_bottom_splitter)
-        self.hotspot_card = _SvgCard(self.charts_bottom_splitter)
+        self.eff_card = SvgChartCard(
+            "SAR Efficiency Scatter",
+            default_stem="sar_efficiency_scatter",
+            theme=self._theme,
+            parent=self.charts_top_splitter,
+        )
+        self.eff_card.setObjectName("sar_eff_card")
+        self.corr_card = SvgChartCard(
+            "Engine Comparison / Top Ranked",
+            default_stem="sar_engine_correlation",
+            theme=self._theme,
+            parent=self.charts_top_splitter,
+        )
+        self.corr_card.setObjectName("sar_corr_card")
+        self.dist_card = SvgChartCard(
+            "MedChem Descriptor Distributions",
+            default_stem="sar_descriptor_dist",
+            theme=self._theme,
+            parent=self.charts_bottom_splitter,
+        )
+        self.dist_card.setObjectName("sar_dist_card")
+        self.hotspot_card = SvgChartCard(
+            "Binding-Site Interaction Hotspots",
+            default_stem="sar_interaction_hotspots",
+            theme=self._theme,
+            parent=self.charts_bottom_splitter,
+        )
+        self.hotspot_card.setObjectName("sar_hotspot_card")
         self.charts_top_splitter.addWidget(self.eff_card)
         self.charts_top_splitter.addWidget(self.corr_card)
         self.charts_top_splitter.setStretchFactor(0, 1)
@@ -285,60 +233,12 @@ class SARChartsPanel(QWidget):
         self.charts_v_splitter.addWidget(self.charts_bottom_splitter)
         self.charts_v_splitter.setStretchFactor(0, 1)
         self.charts_v_splitter.setStretchFactor(1, 1)
-        self.main_splitter.addWidget(self.charts_v_splitter)
+        self.charts_v_splitter.setSizes([270, 270])
+        cp_lay.addWidget(self.charts_v_splitter, 1)
+        self.sar_section_tabs.addTab(charts_page, "Charts && Distributions")
 
-        # Bottom pane — Developability strip + resizable (IFP | ADMET) / MedChem SAR Analytics
-        bottom_pane = QWidget(self.main_splitter)
-        bot_lay = QVBoxLayout(bottom_pane)
-        bot_lay.setContentsMargins(0, 0, 0, 0)
-        bot_lay.setSpacing(8)
-
-        dev_card = QFrame(bottom_pane)
-        dev_card.setProperty("surface", "card")
-        dl = QHBoxLayout(dev_card)
-        dl.setContentsMargins(14, 8, 14, 8)
-        dl.setSpacing(14)
-
-        self.dev_heading_lbl = QLabel("MedChem Developability:", dev_card)
-        self.dev_heading_lbl.setProperty("role", "title_md")
-        dl.addWidget(self.dev_heading_lbl)
-
-        def _metric_pair(caption: str) -> QLabel:
-            lbl = QLabel(caption, dev_card)
-            lbl.setProperty("role", "dev_metric_lbl")
-            val = QLabel("—", dev_card)
-            val.setProperty("role", "dev_metric_val")
-            dl.addWidget(lbl)
-            dl.addWidget(val)
-            return val
-
-        self.dev_qed_lbl = _metric_pair("QED:")
-        self.dev_fsp3_lbl = _metric_pair("Fsp³:")
-        self.dev_strain_lbl = _metric_pair("MMFF94s Strain:")
-        dl.addStretch(1)
-        self.dev_alerts_lbl = QLabel("PAINS / Brenk: —", dev_card)
-        self.dev_alerts_lbl.setProperty("pill", "neutral")
-        dl.addWidget(self.dev_alerts_lbl)
-
-        self.dev_admet_pill = QLabel("ADMET: Not Run", dev_card)
-        self.dev_admet_pill.setObjectName("sar_admet_pill")
-        self.dev_admet_pill.setProperty("pill", "neutral")
-        dl.addWidget(self.dev_admet_pill)
-
-        self.run_admet_btn = QPushButton("Run ADMET", dev_card)
-        self.run_admet_btn.setObjectName("sar_btn_run_admet")
-        self.run_admet_btn.setProperty("header_btn", "bordered")
-        self.run_admet_btn.setToolTip(
-            "Run ADMET predictions (ADMET-AI ML if installed, otherwise RDKit Empirical ESOL/BOILED-Egg/Alerts)"
-        )
-        dl.addWidget(self.run_admet_btn)
-        bot_lay.addWidget(dev_card)
-
-        self.lower_splitter = _make_splitter(Qt.Orientation.Vertical, "sar_lower_splitter", bottom_pane)
-        self.ifp_admet_splitter = _make_splitter(Qt.Orientation.Horizontal, "sar_ifp_admet_splitter", self.lower_splitter)
-
-        # Left upper pane — IFP Matrix with live filter & column count control
-        self.ifp_card = QFrame(self.ifp_admet_splitter)
+        # Sub-tab 1: Full-height Residue IFP Matrix
+        self.ifp_card = QFrame(self.sar_section_tabs)
         self.ifp_card.setProperty("surface", "card")
         il = QVBoxLayout(self.ifp_card)
         il.setContentsMargins(12, 10, 12, 10)
@@ -351,11 +251,11 @@ class SARChartsPanel(QWidget):
         self.ifp_filter_edit = QLineEdit(self.ifp_card)
         self.ifp_filter_edit.setObjectName("sar_ifp_filter_edit")
         self.ifp_filter_edit.setPlaceholderText("Filter residue / contact…")
-        self.ifp_filter_edit.setMaximumWidth(170)
+        self.ifp_filter_edit.setMaximumWidth(180)
         self.ifp_max_cols_spin = QSpinBox(self.ifp_card)
         self.ifp_max_cols_spin.setObjectName("sar_ifp_max_cols_spin")
         self.ifp_max_cols_spin.setRange(5, 60)
-        self.ifp_max_cols_spin.setValue(12)
+        self.ifp_max_cols_spin.setValue(14)
         self.ifp_max_cols_spin.setPrefix("Cols: ")
         self.ifp_pill = QLabel("PLIP Bit-Vector", self.ifp_card)
         self.ifp_pill.setProperty("pill", "info")
@@ -377,29 +277,14 @@ class SARChartsPanel(QWidget):
         self.ifp_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.ifp_table.setAlternatingRowColors(True)
         self.ifp_table.verticalHeader().setVisible(False)
-        self.ifp_table.setMinimumHeight(110)
+        self.ifp_table.setMinimumHeight(180)
         il.addWidget(self.ifp_table, 1)
+        self.sar_section_tabs.addTab(self.ifp_card, "Interaction Fingerprint (IFP)")
 
-        self.admet_card = build_admet_card(self, self.ifp_admet_splitter)
-        self.ifp_admet_splitter.addWidget(self.ifp_card)
-        self.ifp_admet_splitter.addWidget(self.admet_card)
-        self.ifp_admet_splitter.setStretchFactor(0, 42)
-        self.ifp_admet_splitter.setStretchFactor(1, 58)
-        self.ifp_admet_splitter.setSizes([380, 520])
-
-        self.sar_analytics_card = build_sar_analytics_card(self, self.lower_splitter)
-        self.lower_splitter.addWidget(self.ifp_admet_splitter)
-        self.lower_splitter.addWidget(self.sar_analytics_card)
-        self.lower_splitter.setStretchFactor(0, 45)
-        self.lower_splitter.setStretchFactor(1, 55)
-        self.lower_splitter.setSizes([200, 240])
-        bot_lay.addWidget(self.lower_splitter, 1)
-
-        self.main_splitter.addWidget(bottom_pane)
-        self.main_splitter.setStretchFactor(0, 45)
-        self.main_splitter.setStretchFactor(1, 55)
-        self.main_splitter.setSizes([340, 440])
-        root.addWidget(self.main_splitter, 1)
+        # Sub-tab 2: Full-height MedChem SAR Analytics (Pareto MPO, Cliffs, R-Groups, Assays)
+        self.sar_analytics_card = build_sar_analytics_card(self, self.sar_section_tabs)
+        self.sar_section_tabs.addTab(self.sar_analytics_card, "MedChem Analytics")
+        root.addWidget(self.sar_section_tabs, 1)
 
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
@@ -413,7 +298,6 @@ class SARChartsPanel(QWidget):
         self.import_assays_btn.clicked.connect(self._browse_assays_file)
         self.export_svg_btn.clicked.connect(self._export_svgs)
         self.export_html_btn.clicked.connect(self.export_html_requested.emit)
-        self.run_admet_btn.clicked.connect(self.run_admet_requested.emit)
         self.ifp_batch_btn.clicked.connect(lambda: self.run_plip_batch_requested.emit(1))
 
         self.eng_x_lbl.hide()
@@ -422,20 +306,16 @@ class SARChartsPanel(QWidget):
         self.eng_y_combo.hide()
         self.apply_theme("light")
 
-    def export_admet_to_path(self, output_path: Path | str) -> Path:
-        """Export the active project's ADMET predictions to CSV or XLSX."""
-        return export_admet_to_path(self, output_path)
-
     def apply_theme(self, theme_name: str) -> None:
         self._theme = normalize_theme(theme_name)
         p = get_palette(self._theme)
         self.export_svg_btn.setIcon(svg_icon("export", color=p["text"], size=14, theme=self._theme))
         self.export_html_btn.setIcon(svg_icon("export", color=p["primary_text"], size=14, theme=self._theme))
+        for card in (self.eff_card, self.corr_card, self.dist_card, self.hotspot_card):
+            card.apply_theme(self._theme)
         apply_analytics_theme(self, p, self._theme)
         self.refresh_charts()
         self._refresh_ifp_table()
-        self._refresh_developability_strip()
-        self._refresh_admet_table()
         self._refresh_sar_analytics()
 
     def set_data(self, project: Project | None, reports: list[PLIPReport]) -> None:
@@ -469,26 +349,14 @@ class SARChartsPanel(QWidget):
         self.eng_y_combo.blockSignals(False)
         self.refresh_charts()
         self._refresh_ifp_table()
-        self._refresh_developability_strip()
-        refresh_admet_table(self, sync_thresholds=True)
         self._refresh_sar_analytics()
 
     def _reload_records_and_charts(self) -> None:
         self._records = extract_sar_records(self._project, self._reports) if self._project is not None else []
         self.refresh_charts()
 
-    def set_admet_running(self, running: bool, message: str = "") -> None:
-        self.run_admet_btn.setEnabled(not running)
-        if running:
-            self.dev_admet_pill.setText(message or "ADMET: Running…")
-            self.dev_admet_pill.setProperty("pill", "info")
-            repolish(self.dev_admet_pill)
-        else:
-            self._refresh_developability_strip()
-
     def set_selected_ligand(self, ligand: LigandItem | None) -> None:
         self._selected_ligand = ligand
-        self._refresh_developability_strip()
 
     def refresh_charts(self) -> None:
         x_key = str(self.x_combo.currentData() or "logp")
@@ -580,65 +448,6 @@ class SARChartsPanel(QWidget):
             if self.ifp_table.columnWidth(col) < 92:
                 self.ifp_table.setColumnWidth(col, 92)
         hdr.setStretchLastSection(True)
-
-    def _refresh_developability_strip(self) -> None:
-        lig = self._selected_ligand
-        if lig is None:
-            self.dev_heading_lbl.setText("MedChem Developability:")
-            self.dev_qed_lbl.setText("—")
-            self.dev_fsp3_lbl.setText("—")
-            self.dev_strain_lbl.setText("—")
-            self.dev_alerts_lbl.setText("PAINS / Brenk: —")
-            self.dev_alerts_lbl.setProperty("pill", "neutral")
-            repolish(self.dev_alerts_lbl)
-            return
-
-        d = lig.descriptors
-        self.dev_heading_lbl.setText(f"MedChem Developability ({lig.name}):")
-        self.dev_qed_lbl.setText(f"{d.qed:.2f}" if d.qed is not None else "—")
-        self.dev_fsp3_lbl.setText(f"{d.fsp3:.2f}" if d.fsp3 is not None else "—")
-
-        best = lig.best_target_pose
-        strain_val = None
-        if best is not None and isinstance(best.audit, dict):
-            cs = best.audit.get("conformational_strain")
-            if isinstance(cs, dict):
-                strain_val = cs.get("strain_kcal")
-        if isinstance(strain_val, (int, float)):
-            self.dev_strain_lbl.setText(f"{strain_val:.1f} kcal/mol")
-            self.dev_strain_lbl.setProperty("role", "dev_metric_warn" if strain_val > 10.0 else "dev_metric_ok")
-        else:
-            self.dev_strain_lbl.setText("—")
-            self.dev_strain_lbl.setProperty("role", "dev_metric_val")
-        repolish(self.dev_strain_lbl)
-
-        n_alerts = len(d.pains_alerts) + len(d.brenk_alerts)
-        if n_alerts == 0:
-            self.dev_alerts_lbl.setText("PAINS / Brenk: 0 Alerts")
-            self.dev_alerts_lbl.setProperty("pill", "ok")
-        else:
-            self.dev_alerts_lbl.setText(f"PAINS: {len(d.pains_alerts)} · Brenk: {len(d.brenk_alerts)}")
-            self.dev_alerts_lbl.setProperty("pill", "warn")
-        repolish(self.dev_alerts_lbl)
-
-        admet = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
-        preds = admet.get("predictions") if isinstance(admet.get("predictions"), dict) else {}
-        if preds:
-            high_n = len(admet.get("high_risk_flags") or [])
-            dom = str((admet.get("applicability") or {}).get("domain_status") or "in_domain")
-            if high_n or dom == "out_of_domain":
-                self.dev_admet_pill.setText(f"ADMET: Review ({dom})")
-                self.dev_admet_pill.setProperty("pill", "warn")
-            else:
-                self.dev_admet_pill.setText(f"ADMET: OK ({dom})")
-                self.dev_admet_pill.setProperty("pill", "ok")
-        else:
-            self.dev_admet_pill.setText("ADMET: Not Run")
-            self.dev_admet_pill.setProperty("pill", "neutral")
-        repolish(self.dev_admet_pill)
-
-    def _refresh_admet_table(self) -> None:
-        refresh_admet_table(self, sync_thresholds=False)
 
     def _browse_assays_file(self) -> None:
         default_dir = str(self._project.work_dir) if self._project is not None else str(Path.home())

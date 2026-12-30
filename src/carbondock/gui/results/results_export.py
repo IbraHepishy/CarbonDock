@@ -85,7 +85,7 @@ class _ExportOptionsDialog(QDialog):
         self.admet_csv_cb.setChecked(has_admet)
         self.admet_csv_cb.setEnabled(has_admet)
         if not has_admet:
-            self.admet_csv_cb.setToolTip("Run ADMET on the SAR & MedChem tab first.")
+            self.admet_csv_cb.setToolTip("Run ADMET on the ADMET & Developability tab first.")
 
         for cb in (self.xlsx_cb, self.html_cb, self.svg_cb, self.cit_cb, self.admet_csv_cb, self.csv_cb):
             lay.addWidget(cb)
@@ -302,7 +302,7 @@ class ResultsExportController:
             if project_has_admet(tab._project):
                 exported.append(str(export_admet_csv(tab._project, out_dir / f"{prefix}_admet.csv")))
             else:
-                notes.append("ADMET CSV skipped — run ADMET on the SAR & MedChem tab first.")
+                notes.append("ADMET CSV skipped — run ADMET on the ADMET & Developability tab first.")
 
         msg = "Exported:\n" + "\n".join(f"- {p}" for p in exported) if exported else "No files were exported."
         if notes:
@@ -343,7 +343,7 @@ class ResultsExportController:
             if has_admet:
                 exported.append(str(export_admet_csv(tab._project, out_dir / f"{prefix}_admet.csv")))
             else:
-                notes.append("ADMET CSV skipped — run ADMET on the SAR & MedChem tab first.")
+                notes.append("ADMET CSV skipped — run ADMET on the ADMET & Developability tab first.")
         if opts["svg"]:
             if reports:
                 svg_path = export_ifp_heatmap_svg(reports, out_dir / f"{prefix}_ifp_heatmap.svg")

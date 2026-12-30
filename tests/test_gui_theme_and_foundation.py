@@ -396,7 +396,7 @@ class TestGuiThemeAndFoundation(unittest.TestCase):
             tab_labels = [rt.inner_tabs.tabText(i) for i in range(rt.inner_tabs.count())]
             self.assertEqual(
                 tab_labels,
-                ["Docking && Poses", "SAR && MedChem", "Exports && Reproducibility"],
+                ["Docking && Poses", "ADMET && Developability", "SAR && MedChem", "Exports && Reproducibility"],
             )
             detail_labels = [rt.detail_tabs.tabText(i) for i in range(rt.detail_tabs.count())]
             self.assertTrue(any("Evidence" in t for t in detail_labels))
@@ -794,6 +794,7 @@ def test_qtbot_pass3e_exit_criteria_zero_inline_qss_object_names_and_1280x720(qt
             win.basic_autopilot,
             win.results_tab,
             win.results_tab.viewer_3d,
+            win.results_tab.admet_panel,
             win.results_tab.sar_panel,
             win.results_tab.exports_panel,
         ):
@@ -1316,7 +1317,8 @@ def test_qtbot_2d_svg_embeds_rdkit_structure_and_results_vertical_splitter(qtbot
         iw.set_interactions(lig, rep)
         svg_txt = iw.export_svg(tmp_path / "inter_vec.svg").read_text(encoding="utf-8")
         assert 'viewBox="0 0 920 560"' in svg_txt
-        assert "<svg x=" in svg_txt  # nested vector RDKit molecule structure
+        assert '<g transform="translate(' in svg_txt  # SVG 1.2 Tiny safe embedded RDKit structure
+        assert svg_txt.count("<svg") == 1
         assert "MET769 (A)" in svg_txt
         assert "LEU694 (A)" in svg_txt
         assert "2.9 Å" in svg_txt
@@ -1346,7 +1348,8 @@ def test_qtbot_2d_svg_embeds_rdkit_structure_and_results_vertical_splitter(qtbot
         )
         pk_svg = pw.export_svg(tmp_path / "pocket_vec.svg").read_text(encoding="utf-8")
         assert 'viewBox="0 0 880 520"' in pk_svg
-        assert "<svg x=" in pk_svg
+        assert '<g transform="translate(' in pk_svg  # SVG 1.2 Tiny safe embedded RDKit structure
+        assert pk_svg.count("<svg") == 1
         assert "Å" not in pk_svg
         assert "<line" not in pk_svg
     finally:
@@ -1361,6 +1364,38 @@ def test_qtbot_2d_svg_embeds_rdkit_structure_and_results_vertical_splitter(qtbot
         assert not rt.detail_splitter.childrenCollapsible()
         assert rt.detail_splitter.parent() is rt.ranking_detail_splitter
         assert rt.plip_table.minimumHeight() >= 120
+    finally:
+        rt.close()
+        rt.deleteLater()
+
+
+def test_preset_chips_and_ranking_header_tooltips(qtbot) -> None:
+    """Verify Autopilot quick_screen chip matches exhaustiveness=4 and ranking headers explain metrics."""
+    from carbondock.core.autopilot import AUTOPILOT_PRESETS
+    from carbondock.core.models import DockingProgram, LigandItem, PoseResult, Project
+    from carbondock.gui.results.results_panel import ResultsTab
+    from carbondock.gui.shell.basic_autopilot_screens import _PRESET_CHIPS, _PRESET_TOOLTIPS
+
+    expected_exh = AUTOPILOT_PRESETS["quick_screen"]["exhaustiveness"]
+    assert f"Exh {expected_exh}" in _PRESET_CHIPS["quick_screen"]
+    for pid in ("quick_screen", "balanced", "protocol_validated"):
+        assert pid in _PRESET_TOOLTIPS and len(_PRESET_TOOLTIPS[pid]) > 30
+
+    rt = ResultsTab()
+    qtbot.addWidget(rt)
+    try:
+        proj = Project(name="TipTest", location=Path("/tmp"), program=DockingProgram.VINA)
+        lig = LigandItem(id="L1", name="Mol1", source_path=Path("/tmp/m.sdf"), format="sdf")
+        lig.target_poses = [PoseResult(pose_id=1, affinity_kcal=-8.2)]
+        proj.add_ligand(lig)
+        rt.set_project(proj)
+        tips = {}
+        for col in range(rt.ranking_table.columnCount()):
+            h = rt.ranking_table.horizontalHeaderItem(col)
+            if h is not None:
+                tips[h.text()] = h.toolTip()
+        for key in ("cLE", "cLLE", "cBEI", "cSEI", "Score Ki*", "Pose Audit"):
+            assert key in tips and len(tips[key]) > 25, f"Missing tooltip for {key}"
     finally:
         rt.close()
         rt.deleteLater()

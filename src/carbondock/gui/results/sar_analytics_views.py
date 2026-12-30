@@ -1,8 +1,7 @@
-"""Resizable, editable ADMET & MedChem SAR card builders and controllers for SARChartsPanel."""
+"""Resizable, editable MedChem SAR card builders and controllers for SARChartsPanel."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
@@ -27,12 +26,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from carbondock.analysis.admet_service import (
-    export_admet_csv,
-    export_admet_xlsx,
-    project_has_admet,
-    recompute_admet_flags,
-)
 from carbondock.analysis.medchem_sar import (
     compute_activity_cliffs,
     compute_pareto_mpo,
@@ -40,7 +33,6 @@ from carbondock.analysis.medchem_sar import (
     export_experimental_assays_csv,
     set_ligand_experimental_assay,
 )
-from carbondock.core.models import LigandItem
 from carbondock.core.project_io import save_project
 from carbondock.gui.theme import get_palette, repolish
 from carbondock.gui.theme.icons import svg_icon
@@ -48,19 +40,6 @@ from carbondock.gui.theme.icons import svg_icon
 if TYPE_CHECKING:
     from carbondock.gui.results.sar_panel import SARChartsPanel
 
-
-_ADMET_HEADERS = [
-    "Ligand",
-    "Domain",
-    "hERG",
-    "AMES",
-    "DILI",
-    "Sol (logS)",
-    "BBB",
-    "CYP3A4",
-    "Flags",
-    "Review Notes",
-]
 
 _ASSAY_HEADERS = [
     "Ligand",
@@ -94,287 +73,8 @@ def _persist_project_safely(panel: SARChartsPanel) -> None:
         panel.log_message.emit("warning", f"Could not save project after edit: {exc}")
 
 
-# ---------------------------------------------------------------------------
-# ADMET Predictions Card (threshold controls + editable Review Notes + export)
-# ---------------------------------------------------------------------------
-
-
-def build_admet_card(panel: SARChartsPanel, parent: QWidget) -> QFrame:
-    """Create the resizable, editable ADMET Predictions card with direct export."""
-    card = QFrame(parent)
-    card.setObjectName("sar_admet_card")
-    card.setProperty("surface", "card")
-    al = QVBoxLayout(card)
-    al.setContentsMargins(12, 10, 12, 10)
-    al.setSpacing(6)
-
-    hdr = QHBoxLayout()
-    hdr.setSpacing(6)
-    panel.admet_title_lbl = QLabel("ADMET Predictions", card)
-    panel.admet_title_lbl.setProperty("role", "card_title")
-    panel.export_admet_btn = QPushButton("Export ADMET…", card)
-    panel.export_admet_btn.setObjectName("sar_btn_export_admet")
-    panel.export_admet_btn.setProperty("header_btn", "bordered")
-    panel.export_admet_btn.setToolTip("Export ADMET predictions, flags, and review notes to CSV or Excel (.xlsx)")
-    panel.admet_basis_pill = QLabel("ADMET-AI (ML Prediction)", card)
-    panel.admet_basis_pill.setProperty("pill", "info")
-    hdr.addWidget(panel.admet_title_lbl, 1)
-    hdr.addWidget(panel.export_admet_btn)
-    hdr.addWidget(panel.admet_basis_pill)
-    al.addLayout(hdr)
-
-    # Editable risk-flagging threshold controls (never alters raw ML / RDKit predictions)
-    tbar = QHBoxLayout()
-    tbar.setSpacing(6)
-    tox_lbl = QLabel("Tox High-Risk ≥", card)
-    tox_lbl.setProperty("role", "muted")
-    panel.admet_tox_spin = QDoubleSpinBox(card)
-    panel.admet_tox_spin.setObjectName("sar_admet_tox_spin")
-    panel.admet_tox_spin.setRange(0.10, 0.95)
-    panel.admet_tox_spin.setSingleStep(0.05)
-    panel.admet_tox_spin.setDecimals(2)
-    panel.admet_tox_spin.setValue(0.70)
-    panel.admet_tox_spin.setMaximumWidth(76)
-    panel.admet_tox_spin.setToolTip("Re-evaluate hERG/AMES/DILI/ClinTox high-risk flags without altering raw predictions")
-
-    sol_lbl = QLabel("Sol Caution ≤", card)
-    sol_lbl.setProperty("role", "muted")
-    panel.admet_sol_spin = QDoubleSpinBox(card)
-    panel.admet_sol_spin.setObjectName("sar_admet_sol_spin")
-    panel.admet_sol_spin.setRange(-9.0, 0.0)
-    panel.admet_sol_spin.setSingleStep(0.5)
-    panel.admet_sol_spin.setDecimals(1)
-    panel.admet_sol_spin.setValue(-5.0)
-    panel.admet_sol_spin.setMaximumWidth(76)
-    panel.admet_sol_spin.setToolTip("Re-evaluate Solubility (logS) caution flag without altering raw predictions")
-
-    panel.admet_reset_thresh_btn = QPushButton("Reset", card)
-    panel.admet_reset_thresh_btn.setObjectName("sar_btn_admet_reset_thresh")
-    panel.admet_reset_thresh_btn.setProperty("header_btn", "bordered")
-    panel.admet_reset_thresh_btn.setToolTip("Restore default ADMET flagging thresholds (0.70 / -5.0)")
-
-    edit_hint = QLabel("Double-click Review Notes to edit", card)
-    edit_hint.setProperty("role", "muted")
-
-    tbar.addWidget(tox_lbl)
-    tbar.addWidget(panel.admet_tox_spin)
-    tbar.addWidget(sol_lbl)
-    tbar.addWidget(panel.admet_sol_spin)
-    tbar.addWidget(panel.admet_reset_thresh_btn)
-    tbar.addStretch(1)
-    tbar.addWidget(edit_hint)
-    al.addLayout(tbar)
-
-    panel.admet_table = QTableWidget(0, len(_ADMET_HEADERS), card)
-    panel.admet_table.setObjectName("sar_admet_table")
-    panel.admet_table.setHorizontalHeaderLabels(_ADMET_HEADERS)
-    panel.admet_table.setEditTriggers(
-        QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed
-    )
-    _configure_interactive_table(panel.admet_table)
-    al.addWidget(panel.admet_table, 1)
-    card.hide()
-
-    panel.export_admet_btn.clicked.connect(lambda: export_admet_dialog(panel))
-    panel.admet_tox_spin.valueChanged.connect(lambda _v: on_admet_thresholds_changed(panel))
-    panel.admet_sol_spin.valueChanged.connect(lambda _v: on_admet_thresholds_changed(panel))
-    panel.admet_reset_thresh_btn.clicked.connect(lambda: reset_admet_thresholds(panel))
-    panel.admet_table.itemChanged.connect(lambda item: on_admet_item_changed(panel, item))
-    return card
-
-
 def apply_analytics_theme(panel: SARChartsPanel, p: dict[str, str], theme: str) -> None:
-    panel.export_admet_btn.setIcon(svg_icon("export", color=p["text"], size=14, theme=theme))
     panel.assays_export_btn.setIcon(svg_icon("export", color=p["text"], size=14, theme=theme))
-
-
-def _sync_threshold_spinboxes_from_project(panel: SARChartsPanel, rows: list[tuple[LigandItem, dict[str, Any]]]) -> None:
-    custom: dict[str, Any] = {}
-    for _lig, prof in rows:
-        if isinstance(prof.get("custom_thresholds"), dict):
-            custom = prof["custom_thresholds"]
-            break
-    hr = float(custom.get("high_risk", 0.70)) if custom else 0.70
-    sol = float(custom.get("low_solubility", -5.0)) if custom else -5.0
-    panel.admet_tox_spin.blockSignals(True)
-    panel.admet_sol_spin.blockSignals(True)
-    panel.admet_tox_spin.setValue(hr)
-    panel.admet_sol_spin.setValue(sol)
-    panel.admet_tox_spin.blockSignals(False)
-    panel.admet_sol_spin.blockSignals(False)
-
-
-def refresh_admet_table(panel: SARChartsPanel, *, sync_thresholds: bool = False) -> None:
-    if panel._project is None:
-        panel.admet_table.setRowCount(0)
-        panel.export_admet_btn.setEnabled(False)
-        panel.admet_card.hide()
-        return
-
-    rows: list[tuple[LigandItem, dict[str, Any]]] = []
-    for lig in panel._project.ligands:
-        prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
-        if isinstance(prof.get("predictions"), dict) and prof["predictions"]:
-            rows.append((lig, prof))
-    if not rows:
-        panel.admet_table.setRowCount(0)
-        panel.export_admet_btn.setEnabled(False)
-        panel.admet_card.hide()
-        return
-
-    if sync_thresholds:
-        _sync_threshold_spinboxes_from_project(panel, rows)
-
-    bases = {str(prof.get("basis") or "ml_prediction") for _lig, prof in rows}
-    if bases == {"rdkit_empirical"}:
-        panel.admet_title_lbl.setText("ADMET Predictions (RDKit Empirical)")
-        panel.admet_basis_pill.setText("RDKit Empirical (Rule-Based)")
-    elif "rdkit_empirical" in bases:
-        panel.admet_title_lbl.setText("ADMET Predictions (Mixed)")
-        panel.admet_basis_pill.setText("Mixed (ML + RDKit Empirical)")
-    else:
-        panel.admet_title_lbl.setText("ADMET-AI Predictions")
-        panel.admet_basis_pill.setText("ADMET-AI (ML Prediction)")
-
-    panel.export_admet_btn.setEnabled(True)
-    panel.admet_card.show()
-    p = get_palette(panel._theme)
-    panel._populating_admet = True
-    try:
-        panel.admet_table.setRowCount(len(rows))
-        for r_idx, (lig, prof) in enumerate(rows):
-            preds = prof["predictions"]
-            dom = str((prof.get("applicability") or {}).get("domain_status") or "-")
-            flags = [*list(prof.get("high_risk_flags") or []), *list(prof.get("caution_flags") or [])]
-            notes = str(prof.get("user_notes") or "")
-
-            def _fmt_ep(key: str, _p: dict[str, Any] = preds) -> str:
-                val = _p.get(key)
-                return f"{float(val):.2f}" if isinstance(val, (int, float)) else "-"
-
-            vals = [
-                lig.name or lig.id,
-                dom,
-                _fmt_ep("hERG"),
-                _fmt_ep("AMES"),
-                _fmt_ep("DILI"),
-                _fmt_ep("Solubility_AqSolDB"),
-                _fmt_ep("BBB_Martins"),
-                _fmt_ep("CYP3A4_Veith"),
-                "; ".join(str(f) for f in flags) if flags else "None",
-                notes,
-            ]
-            for c_idx, txt in enumerate(vals):
-                item = QTableWidgetItem(txt)
-                if c_idx == 0:
-                    item.setData(Qt.ItemDataRole.UserRole, lig.id)
-                if c_idx < 9:
-                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                else:
-                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
-                item.setTextAlignment(
-                    (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-                    if c_idx in (0, 8, 9)
-                    else Qt.AlignmentFlag.AlignCenter
-                )
-                if c_idx == 1 and dom == "out_of_domain":
-                    item.setForeground(QColor(p["warning"]))
-                if c_idx == 8 and prof.get("high_risk_flags"):
-                    item.setForeground(QColor(p["danger"]))
-                item.setToolTip(txt or ("Double-click to add review notes" if c_idx == 9 else ""))
-                panel.admet_table.setItem(r_idx, c_idx, item)
-    finally:
-        panel._populating_admet = False
-
-    hdr = panel.admet_table.horizontalHeader()
-    for col, width in enumerate((125, 92, 62, 62, 62, 82, 62, 70, 175, 160)):
-        hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        panel.admet_table.setColumnWidth(col, width)
-    hdr.setStretchLastSection(True)
-
-
-def on_admet_thresholds_changed(panel: SARChartsPanel) -> None:
-    if panel._project is None or panel._populating_admet:
-        return
-    hr = float(panel.admet_tox_spin.value())
-    sol = float(panel.admet_sol_spin.value())
-    changed = False
-    for lig in panel._project.ligands:
-        prof = lig.admet_profile if isinstance(lig.admet_profile, dict) else {}
-        if isinstance(prof.get("predictions"), dict) and prof["predictions"]:
-            recompute_admet_flags(prof, high_risk_cutoff=hr, low_sol_cutoff=sol)
-            changed = True
-    if not changed:
-        return
-    _persist_project_safely(panel)
-    refresh_admet_table(panel, sync_thresholds=False)
-    panel._refresh_developability_strip()
-    panel.project_data_changed.emit()
-
-
-def reset_admet_thresholds(panel: SARChartsPanel) -> None:
-    panel.admet_tox_spin.blockSignals(True)
-    panel.admet_sol_spin.blockSignals(True)
-    panel.admet_tox_spin.setValue(0.70)
-    panel.admet_sol_spin.setValue(-5.0)
-    panel.admet_tox_spin.blockSignals(False)
-    panel.admet_sol_spin.blockSignals(False)
-    on_admet_thresholds_changed(panel)
-
-
-def on_admet_item_changed(panel: SARChartsPanel, item: QTableWidgetItem) -> None:
-    if panel._populating_admet or panel._project is None:
-        return
-    if item.column() != 9:
-        return
-    id_cell = panel.admet_table.item(item.row(), 0)
-    lig_id = str(id_cell.data(Qt.ItemDataRole.UserRole) or "") if id_cell is not None else ""
-    lig = panel._project.get_ligand(lig_id)
-    if lig is None or not isinstance(lig.admet_profile, dict):
-        return
-    text = item.text().strip()
-    if text:
-        lig.admet_profile["user_notes"] = text
-    else:
-        lig.admet_profile.pop("user_notes", None)
-    item.setToolTip(text or "Double-click to add review notes")
-    _persist_project_safely(panel)
-    panel.project_data_changed.emit()
-
-
-def export_admet_to_path(panel: SARChartsPanel, output_path: Path | str) -> Path:
-    """Export the active project's ADMET table to CSV or XLSX based on file extension."""
-    if panel._project is None or not project_has_admet(panel._project):
-        raise ValueError("No ADMET predictions available to export.")
-    out = Path(output_path)
-    if out.suffix.lower() == ".xlsx":
-        return export_admet_xlsx(panel._project, out)
-    return export_admet_csv(panel._project, out)
-
-
-def export_admet_dialog(panel: SARChartsPanel) -> None:
-    if panel._project is None or not project_has_admet(panel._project):
-        QMessageBox.information(panel, "No ADMET Predictions", "Run ADMET predictions first before exporting.")
-        return
-    default_path = str(panel._project.results_dir / f"{panel._project.name}_admet.csv")
-    chosen, selected_filter = QFileDialog.getSaveFileName(
-        panel,
-        "Export ADMET Predictions",
-        default_path,
-        "CSV Table (*.csv);;Excel Workbook (*.xlsx)",
-    )
-    if not chosen:
-        return
-    out = Path(chosen)
-    if not out.suffix:
-        out = out.with_suffix(".xlsx" if "xlsx" in selected_filter.lower() else ".csv")
-    try:
-        written = export_admet_to_path(panel, out)
-    except Exception as exc:  # noqa: BLE001
-        QMessageBox.warning(panel, "ADMET Export Failed", str(exc))
-        return
-    panel.log_message.emit("success", f"Exported ADMET predictions: {written}")
-    QMessageBox.information(panel, "ADMET Exported", f"Saved ADMET predictions to:\n{written}")
 
 
 # ---------------------------------------------------------------------------
@@ -541,12 +241,13 @@ def build_sar_analytics_card(panel: SARChartsPanel, parent: QWidget) -> QFrame:
         assays_tab,
     )
     panel.assays_note_lbl.setProperty("role", "muted")
+    panel.assays_note_lbl.setWordWrap(True)
     a_bar.addWidget(panel.assays_import_btn)
     a_bar.addWidget(panel.assays_clear_btn)
     a_bar.addWidget(panel.assays_export_btn)
-    a_bar.addSpacing(6)
-    a_bar.addWidget(panel.assays_note_lbl, 1)
+    a_bar.addStretch(1)
     a_lay.addLayout(a_bar)
+    a_lay.addWidget(panel.assays_note_lbl)
 
     panel.assays_table = QTableWidget(0, len(_ASSAY_HEADERS), assays_tab)
     panel.assays_table.setObjectName("sar_assays_table")

@@ -9,6 +9,8 @@ on:
 permissions:
   contents: write
   actions: write
+  id-token: write
+  attestations: write
 
 jobs:
   test:
@@ -188,6 +190,19 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > /tmp/SHA256SUMS.txt
+          mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest installer build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release-assets/*"
 
       - name: Publish installers to GitHub Release
         uses: softprops/action-gh-release@v2

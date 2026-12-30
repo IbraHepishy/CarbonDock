@@ -40,7 +40,12 @@ from carbondock.gui.shell.basic_autopilot_screens import (
     build_setup_screen,
 )
 from carbondock.gui.theme.icons import svg_icon, svg_pixmap
-from carbondock.gui.viewers.molecule_2d_preview import _load_rdkit_mol, _render_mol_png
+from carbondock.gui.viewers.molecule_2d_preview import (
+    _ClickableImageLabel,
+    _LigandImageDialog,
+    _load_rdkit_mol,
+    _render_mol_png,
+)
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 if TYPE_CHECKING:
@@ -121,7 +126,7 @@ class BasicAutopilotWidget(QWidget):
         import_smiles_btn: QPushButton
         ligand_list: QListWidget
         lig_preview_card: QFrame
-        basic_mol_preview_lbl: QLabel
+        basic_mol_preview_lbl: _ClickableImageLabel
         basic_mol_props_lbl: QLabel
         preset_btns: dict[str, QPushButton]
         preset_title_lbls: dict[str, QLabel]
@@ -185,6 +190,9 @@ class BasicAutopilotWidget(QWidget):
         self._cached_het_ligands: list[HetResidueInfo] = []
         self._pocket_user_mode: str | None = None
         self._last_plan: AutopilotPlan | None = None
+        self._preview_ligand = None
+        self._preview_mol = None
+        self._preview_meta = ""
         self._running = False
         self._elapsed_secs = 0
         self._elapsed_timer = QTimer(self)
@@ -544,12 +552,41 @@ class BasicAutopilotWidget(QWidget):
             return
         self._update_ligand_2d_preview(self._project.ligands[row])
 
+    def create_ligand_viewer_dialog(self) -> _LigandImageDialog | None:
+        if self._preview_mol is None or self._preview_ligand is None:
+            return None
+        return _LigandImageDialog(
+            self._preview_mol,
+            f"{self._preview_ligand.id} — {self._preview_ligand.name}",
+            self._preview_meta,
+            dark=(self._theme == "dark"),
+            parent=self,
+        )
+
+    def open_ligand_2d_viewer(self) -> None:
+        dlg = self.create_ligand_viewer_dialog()
+        if dlg is not None:
+            dlg.exec()
+
     def _update_ligand_2d_preview(self, lig) -> None:
+        self._preview_ligand = lig
+        self._preview_mol = None
+        self._preview_meta = ""
         if lig is None:
             self.basic_mol_preview_lbl.clear()
+            self.basic_mol_preview_lbl.setCursor(Qt.CursorShape.ArrowCursor)
             self.basic_mol_preview_lbl.setText("2D Preview")
             self.basic_mol_props_lbl.setText("No ligand")
             return
+        d = lig.descriptors
+        parts = []
+        if d.mw:
+            parts.append(f"MW {d.mw:.0f}")
+        if d.logp is not None:
+            parts.append(f"logP {d.logp:.1f}")
+        if d.qed is not None:
+            parts.append(f"QED {d.qed:.2f}")
+        meta_txt = " · ".join(parts) if parts else lig.name[:18]
         mol = _load_rdkit_mol(lig)
         if mol is not None:
             png = _render_mol_png(mol, 190, 128, dark=(self._theme == "dark"), transparent=True)
@@ -560,22 +597,19 @@ class BasicAutopilotWidget(QWidget):
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
+                self._preview_mol = mol
+                self._preview_meta = meta_txt
                 self.basic_mol_preview_lbl.setPixmap(pm)
+                self.basic_mol_preview_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
                 self.basic_mol_preview_lbl.clear()
+                self.basic_mol_preview_lbl.setCursor(Qt.CursorShape.ArrowCursor)
                 self.basic_mol_preview_lbl.setText(lig.name[:16])
         else:
             self.basic_mol_preview_lbl.clear()
+            self.basic_mol_preview_lbl.setCursor(Qt.CursorShape.ArrowCursor)
             self.basic_mol_preview_lbl.setText(lig.name[:16])
-        d = lig.descriptors
-        parts = []
-        if d.mw:
-            parts.append(f"MW {d.mw:.0f}")
-        if d.logp is not None:
-            parts.append(f"logP {d.logp:.1f}")
-        if d.qed is not None:
-            parts.append(f"QED {d.qed:.2f}")
-        self.basic_mol_props_lbl.setText(" · ".join(parts) if parts else lig.name[:18])
+        self.basic_mol_props_lbl.setText(meta_txt)
 
     def _tick_elapsed(self) -> None:
         self._elapsed_secs += 1

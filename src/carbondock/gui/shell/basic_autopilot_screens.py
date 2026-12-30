@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from carbondock.core.autopilot import AUTOPILOT_PRESETS
 from carbondock.gui.shell.busy_indicator import MolecularSpinnerWidget
 from carbondock.gui.theme.chemistry_backdrop import ChemistryBackdropWidget
+from carbondock.gui.viewers.molecule_2d_preview import _ClickableImageLabel
 
 if TYPE_CHECKING:
     from carbondock.gui.shell.basic_autopilot import BasicAutopilotWidget
@@ -46,9 +47,27 @@ _PRESET_ICONS: dict[str, str] = {
 }
 
 _PRESET_CHIPS: dict[str, str] = {
-    "quick_screen": "Vina · Exh 8 · Fast",
+    "quick_screen": "Vina · Exh 4 · Fast",
     "balanced": "Consensus · PLIP",
     "protocol_validated": "Redock ≤ 2.0 Å",
+}
+
+_PRESET_TOOLTIPS: dict[str, str] = {
+    "quick_screen": (
+        "Quick Screen: single-engine AutoDock Vina, exhaustiveness = 4, 5 poses, "
+        "seed = 42, pH 7.4, pose caching on, PLIP skipped. "
+        "Best for fast triage before deeper re-docking."
+    ),
+    "balanced": (
+        "Balanced: uses multi-engine consensus when 2+ engines are installed, "
+        "exhaustiveness = 8, 9 poses, seed = 42, pH 7.4, pose caching on, "
+        "5-layer Pose Audit, and PLIP profiling for the top 3 poses."
+    ),
+    "protocol_validated": (
+        "Protocol-Validated: multi-engine docking at exhaustiveness = 12, 9 poses, "
+        "seed = 42, pH 7.4, 5-layer Pose Audit, and PLIP on top 3 poses. "
+        "Unlocks only after co-crystal redocking passes the Redock Gate (RMSD ≤ 2.0 Å)."
+    ),
 }
 
 
@@ -302,11 +321,12 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
     lp_lay = QVBoxLayout(widget.lig_preview_card)
     lp_lay.setContentsMargins(6, 6, 6, 6)
     lp_lay.setSpacing(4)
-    widget.basic_mol_preview_lbl = QLabel("2D Preview", widget.lig_preview_card)
+    widget.basic_mol_preview_lbl = _ClickableImageLabel("2D Preview", widget.lig_preview_card)
     widget.basic_mol_preview_lbl.setObjectName("basic_mol_preview_lbl")
     widget.basic_mol_preview_lbl.setProperty("role", "step_sub")
     widget.basic_mol_preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
     widget.basic_mol_preview_lbl.setMinimumHeight(76)
+    widget.basic_mol_preview_lbl.setToolTip("Click to open full-size 2D viewer (zoom & save)")
     widget.basic_mol_props_lbl = QLabel("No ligand", widget.lig_preview_card)
     widget.basic_mol_props_lbl.setObjectName("basic_mol_props_lbl")
     widget.basic_mol_props_lbl.setProperty("mono", True)
@@ -371,6 +391,9 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
     widget.cocrystal_lbl = QLabel("Co-Crystal:", widget.pocket_hetero_panel)
     widget.cocrystal_combo = QComboBox(widget.pocket_hetero_panel)
     widget.cocrystal_combo.setObjectName("basic_cocrystal_combo")
+    widget.cocrystal_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    widget.cocrystal_combo.setMinimumContentsLength(22)
+    widget.cocrystal_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
     widget.add_cocrystal_btn = QPushButton("Add Co-Crystal to Ligands", widget.pocket_hetero_panel)
     widget.add_cocrystal_btn.setObjectName("basic_btn_add_cocrystal")
     widget.add_cocrystal_btn.setToolTip(
@@ -503,6 +526,7 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
         meta = AUTOPILOT_PRESETS[pid]
         btn = _PresetCardButton(preset_card)
         btn.setObjectName(f"basic_preset_{pid}")
+        btn.setToolTip(str(_PRESET_TOOLTIPS.get(pid) or meta.get("subtitle") or ""))
         bl = QVBoxLayout(btn)
         bl.setContentsMargins(12, 10, 12, 10)
         bl.setSpacing(5)
@@ -547,6 +571,7 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
     summary_card = QFrame(body)
     summary_card.setObjectName("basic_plan_group")
     summary_card.setProperty("surface", "card")
+    summary_card.setMinimumWidth(340)
     sl = QVBoxLayout(summary_card)
     sl.setContentsMargins(18, 16, 18, 16)
     sl.setSpacing(8)
@@ -633,6 +658,7 @@ def build_setup_screen(widget: BasicAutopilotWidget) -> QWidget:
     widget.import_smiles_btn.clicked.connect(widget._emit_smiles_import)
     widget.clear_lig_btn.clicked.connect(widget.ligands_cleared.emit)
     widget.ligand_list.currentRowChanged.connect(widget._on_ligand_row_changed)
+    widget.basic_mol_preview_lbl.clicked.connect(widget.open_ligand_2d_viewer)
     widget.go_run_btn.clicked.connect(widget._start_run_from_setup)
 
     scroll.setWidget(body)

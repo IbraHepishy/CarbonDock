@@ -175,6 +175,18 @@ def _bool(el: ET.Element | None, tag: str, default: bool = False) -> bool:
     return default
 
 
+def _parse_xyz(el: ET.Element | None, tag: str) -> tuple[float, float, float] | None:
+    if el is None:
+        return None
+    node = el.find(tag)
+    if node is None:
+        return None
+    xs, ys, zs = _opt_flt(node, "x"), _opt_flt(node, "y"), _opt_flt(node, "z")
+    if xs is None or ys is None or zs is None:
+        return None
+    return (xs, ys, zs)
+
+
 def parse_plip_xml(
     xml_path: Path | str,
     ligand_id: str = "",
@@ -209,6 +221,16 @@ def parse_plip_xml(
         if inter_el is not None:
             for hb in inter_el.findall("./hydrogen_bonds/hydrogen_bond"):
                 sidechain = _bool(hb, "sidechain", default=True)
+                protisdon = _bool(hb, "protisdon")
+                hb_extra: dict[str, Any] = {
+                    "sidechain": sidechain,
+                    "protisdon": protisdon,
+                    "lig_atom_type": _txt(hb, "acceptortype") if protisdon else _txt(hb, "donortype"),
+                    "lig_role": "acceptor" if protisdon else "donor",
+                }
+                lig_coo = _parse_xyz(hb, "ligcoo")
+                if lig_coo is not None:
+                    hb_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="hbond",
@@ -218,13 +240,21 @@ def parse_plip_xml(
                         distance=_flt(hb, "dist_d-a") or _flt(hb, "dist_h-a"),
                         angle=_opt_flt(hb, "don_angle"),
                         detail="Sidechain" if sidechain else "Backbone",
-                        extra={"sidechain": sidechain, "protisdon": _bool(hb, "protisdon")},
+                        extra=hb_extra,
                     )
                 )
 
             for hy in inter_el.findall("./hydrophobic_interactions/hydrophobic_interaction"):
                 lig_idx = _txt(hy, "ligcarbonidx")
                 prot_idx = _txt(hy, "protcarbonidx")
+                hy_extra: dict[str, Any] = {
+                    "ligcarbonidx": lig_idx,
+                    "protcarbonidx": prot_idx,
+                    "lig_atom_type": "C",
+                }
+                lig_coo = _parse_xyz(hy, "ligcoo")
+                if lig_coo is not None:
+                    hy_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="hydrophobic",
@@ -233,13 +263,23 @@ def parse_plip_xml(
                         res_chain=_txt(hy, "reschain"),
                         distance=_flt(hy, "dist"),
                         detail=f"Lig:{lig_idx} - Prot:{prot_idx}",
-                        extra={"ligcarbonidx": lig_idx, "protcarbonidx": prot_idx},
+                        extra=hy_extra,
                     )
                 )
 
             for wb in inter_el.findall("./water_bridges/water_bridge"):
                 dist_aw = _flt(wb, "dist_a-w")
                 dist_dw = _flt(wb, "dist_d-w")
+                protisdon = _bool(wb, "protisdon")
+                wb_extra: dict[str, Any] = {
+                    "dist_d_w": dist_dw,
+                    "dist_a_w": dist_aw,
+                    "protisdon": protisdon,
+                    "lig_atom_type": _txt(wb, "acceptortype") if protisdon else _txt(wb, "donortype"),
+                }
+                lig_coo = _parse_xyz(wb, "ligcoo")
+                if lig_coo is not None:
+                    wb_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="water_bridge",
@@ -249,13 +289,21 @@ def parse_plip_xml(
                         distance=dist_dw or dist_aw,
                         angle=_opt_flt(wb, "don_angle"),
                         detail=f"d_dw={dist_dw:.2f}, d_aw={dist_aw:.2f}",
-                        extra={"dist_d_w": dist_dw, "dist_a_w": dist_aw},
+                        extra=wb_extra,
                     )
                 )
 
             for sb in inter_el.findall("./salt_bridges/salt_bridge"):
                 protispos = _bool(sb, "protispos")
                 lig_group = _txt(sb, "lig_group")
+                sb_extra: dict[str, Any] = {
+                    "protispos": protispos,
+                    "lig_group": lig_group,
+                    "lig_atom_type": lig_group or ("Anion" if protispos else "Cation"),
+                }
+                lig_coo = _parse_xyz(sb, "ligcoo")
+                if lig_coo is not None:
+                    sb_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="salt_bridge",
@@ -264,13 +312,21 @@ def parse_plip_xml(
                         res_chain=_txt(sb, "reschain"),
                         distance=_flt(sb, "dist"),
                         detail=f"{'Positive' if protispos else 'Negative'} ({lig_group})",
-                        extra={"protispos": protispos, "lig_group": lig_group},
+                        extra=sb_extra,
                     )
                 )
 
             for ps in inter_el.findall("./pi_stacks/pi_stack"):
                 offset = _opt_flt(ps, "offset")
                 stack_type = _txt(ps, "type")
+                ps_extra: dict[str, Any] = {
+                    "offset": offset,
+                    "type": stack_type,
+                    "lig_atom_type": "Ring",
+                }
+                lig_coo = _parse_xyz(ps, "ligcoo")
+                if lig_coo is not None:
+                    ps_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="pi_stack",
@@ -280,13 +336,21 @@ def parse_plip_xml(
                         distance=_flt(ps, "centdist"),
                         angle=_opt_flt(ps, "angle"),
                         detail=f"{stack_type} offset={offset}" if offset is not None else stack_type,
-                        extra={"offset": offset, "type": stack_type},
+                        extra=ps_extra,
                     )
                 )
 
             for pc in inter_el.findall("./pi_cation_interactions/pi_cation_interaction"):
                 offset = _opt_flt(pc, "offset")
                 protcharged = _bool(pc, "protcharged")
+                pc_extra: dict[str, Any] = {
+                    "offset": offset,
+                    "protcharged": protcharged,
+                    "lig_atom_type": "Ring" if protcharged else "Cation",
+                }
+                lig_coo = _parse_xyz(pc, "ligcoo")
+                if lig_coo is not None:
+                    pc_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="pi_cation",
@@ -295,12 +359,19 @@ def parse_plip_xml(
                         res_chain=_txt(pc, "reschain"),
                         distance=_flt(pc, "dist"),
                         detail=f"{'Protein' if protcharged else 'Ligand'} charged",
-                        extra={"offset": offset, "protcharged": protcharged},
+                        extra=pc_extra,
                     )
                 )
 
             for hal in inter_el.findall("./halogen_bonds/halogen_bond"):
                 acc_angle = _opt_flt(hal, "acc_angle")
+                hal_extra: dict[str, Any] = {
+                    "acc_angle": acc_angle,
+                    "lig_atom_type": _txt(hal, "donortype") or "Hal",
+                }
+                lig_coo = _parse_xyz(hal, "ligcoo")
+                if lig_coo is not None:
+                    hal_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="halogen",
@@ -310,13 +381,21 @@ def parse_plip_xml(
                         distance=_flt(hal, "dist"),
                         angle=_opt_flt(hal, "don_angle"),
                         detail=f"acc_angle={acc_angle}" if acc_angle is not None else "",
-                        extra={"acc_angle": acc_angle},
+                        extra=hal_extra,
                     )
                 )
 
             for mc in inter_el.findall("./metal_complexes/metal_complex"):
                 metal_type = _txt(mc, "metal_type")
                 geom = _txt(mc, "geometry")
+                mc_extra: dict[str, Any] = {
+                    "metal_type": metal_type,
+                    "geometry": geom,
+                    "lig_atom_type": _txt(mc, "target_type") or "Coord",
+                }
+                lig_coo = _parse_xyz(mc, "ligcoo")
+                if lig_coo is not None:
+                    mc_extra["lig_coord"] = lig_coo
                 interactions.append(
                     InteractionRecord(
                         kind="metal",
@@ -325,7 +404,7 @@ def parse_plip_xml(
                         res_chain=_txt(mc, "reschain"),
                         distance=_flt(mc, "dist"),
                         detail=f"{metal_type} ({geom})".strip(),
-                        extra={"metal_type": metal_type, "geometry": geom},
+                        extra=mc_extra,
                     )
                 )
 

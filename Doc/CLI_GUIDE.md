@@ -1,6 +1,6 @@
 # CarbonDock CLI User Guide (`carbondock-cli`)
 
-Complete command-line manual for headless batch docking, automation, HPC execution, structure preparation, pocket detection, pose auditing, reporting, benchmarking, and maintainer commands (`v1.3.0`).
+Complete command-line manual for headless batch docking, automation, HPC execution, structure preparation, pocket detection, pose auditing, reporting, benchmarking, and maintainer commands (`v1.4.0`). See [`METHODOLOGY_AND_RULES.md`](METHODOLOGY_AND_RULES.md) for equations and validation thresholds, and [`BUILD_INSTALLER.md`](BUILD_INSTALLER.md) for building native installers from source.
 
 ## Contents
 1. [Setup, Entry Points & Logging](#1-setup-entry-points--logging)

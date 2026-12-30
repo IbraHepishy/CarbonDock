@@ -1,6 +1,6 @@
 # CarbonDock Desktop GUI User Guide
 
-A comprehensive, step-by-step manual for using the **CarbonDock** desktop application (`v1.3.0`) across **Start Lobby**, **Basic (Autopilot)**, and **Advanced (8-Step Workbench)**.
+A comprehensive, step-by-step manual for using the **CarbonDock** desktop application (`v1.4.0`) across **Start Lobby**, **Basic (Autopilot)**, and **Advanced (8-Step Workbench)**. See [`METHODOLOGY_AND_RULES.md`](METHODOLOGY_AND_RULES.md) for preset parameters, validation thresholds, and metric formulas, and [`BUILD_INSTALLER.md`](BUILD_INSTALLER.md) to build installers from source.
 
 ## Contents
 1. [Installing & Launching](#1-installing--launching)
@@ -71,10 +71,11 @@ A visual **3-stage pipeline readiness banner** sits at the top, followed by a 7:
   - **Co-Crystal Pocket Default:** When a co-crystallized ligand is present, CarbonDock centers the search box on it and fetches RCSB CCD chemical names asynchronously (with a live lookup indicator — no UI freeze). On apo targets without HET ligands, it falls back to **Auto-Pocket** detection.
   - **Optional Co-Crystal Redocking:** Choose explicitly whether to add the co-crystallized ligand to the ligand list for redocking validation (CarbonDock does **not** silently add it).
 - **Card 2 — Ligands:** Drag/drop or browse ligand files (`.sdf`, `.mol`, `.mol2`, `.smi`, `.csv`/`.tsv`, `.pdb`, `.pdbqt`) or use **Paste SMILES**. A **live RDKit 2D thumbnail preview** renders the active structure alongside `MW`, `logP`, and `QED`.
-- **Card 3 — Protocol Preset:** Choose one of three framed-icon preset cards:
-  - **`Quick Screen`:** Fast exploratory screening with lower exhaustiveness.
-  - **`Balanced`:** Default reproducible setup (`exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, pH `7.4`).
-  - **`Protocol-Validated`:** Locks in the **Redock Gate** (`≤ 2.0 Å` co-crystal verification) alongside stricter QC checks.
+- **Card 3 — Binding Pocket:** When a co-crystallized ligand is present, CarbonDock centers the search box on it and fetches RCSB CCD chemical names asynchronously (no UI freeze). You can also switch to **Auto-Pocket Detection**, **Center on Residues**, or **Custom Box**, and explicitly choose whether to add the co-crystal ligand for Redock Gate validation.
+- **Card 4 — Docking Preset:** Choose one of three framed-icon preset cards (hover any card for exact parameters):
+  - **`Quick Screen`:** Single-engine Vina (`exhaustiveness = 4`, `5` poses, `seed = 42`, PLIP off) for fast triage.
+  - **`Balanced`:** Default reproducible setup (`exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, pH `7.4`, consensus when ≥ 2 engines installed, PLIP top `3`).
+  - **`Protocol-Validated`:** Multi-engine (`exhaustiveness = 12`) unlocked only after co-crystal redocking passes the **Redock Gate** (`RMSD ≤ 2.0 Å`).
 - **Right Column — Readiness Pills & Auditable Run Summary:** Shows receptor/ligand/pocket readiness status badges (`readiness_ok` when ready) and a human-readable **Run Summary** listing the exact parameters Autopilot will apply. Click **Run Autopilot** when ready.
 
 ### Screen 2 — Run Autopilot
@@ -83,9 +84,9 @@ Balanced 2-column execution screen:
 - **Right:** Read-only **Run Summary** card mirroring your Screen 1 receptor, ligand count, preset, and protocol plan (contains no duplicate action buttons).
 
 ### Screen 3 — Results & Evidence
-Displays the exact same Step 8 **Results Analysis** widget used in Advanced mode (`Docking & Poses`, `SAR & MedChem`, `Exports & Reproducibility`).
-- **Toggleable 3D Viewer:** Starts collapsed in Basic mode to keep tables roomy; click **Show 3D View** to inspect poses in `3Dmol.js`, or click **Open 3D in Browser** to launch a full-viewport interactive tab served over local loopback `127.0.0.1`.
-- Click **`Advanced`** in the header anytime to inspect raw Step 1–7 settings, pocket grids, or custom parameters.
+Displays the exact same Step 8 **Results Analysis** widget used in Advanced mode (`Docking & Poses`, `ADMET & Developability`, `SAR & MedChem`, `Exports & Reproducibility`).
+- **Toggleable 3D & 2D Views:** Starts collapsed in Basic mode to keep tables roomy; click **Show 3D View** for `3Dmol.js` or **2D View** for the organic interaction diagram (with vector SVG export).
+- Click **`Advanced`** in the header anytime to switch to the corresponding Workbench step without losing your place or data.
 
 ---
 
@@ -136,9 +137,9 @@ Context adapts automatically per step:
 
 ### Environment Manager (3 Tabs)
 Open from the header **Environment** button or click **`Install Now...`** inside any missing-dependency popup:
-1. **`Conda / Binaries`:** `vina`, `smina`, `gnina`, `autodock4`, `autogrid4`, `fpocket`, `obabel`, `pdb2pqr`, `pymol`, `AD4Zn.dat`.
+1. **`Conda / Binaries`:** `vina`, `smina`, `gnina`, `autodock4`, `autogrid4`, `fpocket`, `obabel`, `pdb2pqr`, `pymol`, `AD4Zn.dat`. On **Windows**, CarbonDock supports a 1-click private **`CarbonDock-GNINA` WSL2 runtime** (`wsl://` bridge) and isolated `micromamba` `smina_env` / `pymol_env` environments.
 2. **`Python (pip)`:** `PySide6`, `Bio`, `rdkit`, `gemmi`, `meeko`, `openbabel`, `plip`, `pyKVFinder`, `dimorphite-dl`, `scipy`, `pandas`, `lxml`, `xlsxwriter`, `numpy`.
-3. **`Plugins`:** Standalone **`p2rank`** (ML pocket predictor, requires Java 11+), optional **`pdbfixer`** (`pdbfixer + openmm` from `conda-forge`), **`posebusters`**, **`spyrmsd`**, **`prolif`**, and isolated **`admet-ai`**.
+3. **`Plugins`:** Standalone **`p2rank`** (ML pocket predictor, requires Java 11+), optional **`pdbfixer`** (`pdbfixer + openmm` from `conda-forge`), **`posebusters`**, **`spyrmsd`**, **`prolif`**, and isolated **`admet-ai`** (falls back gracefully to RDKit-computed ADMET descriptors when not installed).
 
 Features: **Browse...** custom binary paths, **Install... / Reinstall** with resumable download progress & cancel, **Scan Folder for Tools...** (recursive discovery), and clickable paper citations.
 
@@ -200,18 +201,21 @@ Choose one box mode:
 - Controls: parallel workers, skip failed ligands, auto-run PLIP (Top N poses), **Start Docking**, **Cancel**, and **Re-run Failed**.
 - Post-docking automatically performs **bond-order-preserving pose reconstruction** (`.sdf` + `CONECT` `.pdb`), redocking RMSD calculation, consensus ranking (for 2+ engines), and the **5-Layer Pose Audit**.
 
-### Step 8 — Results Analysis (3 Pages)
+### Step 8 — Results Analysis (4 Pages)
 1. **`Docking & Poses`:**
    - Single or consensus ranking table (switch between **ECR**, **Mean Rank**, and **Z-Score** live without re-docking).
    - Pose chip selector bar, GNINA columns (`GNINA Affinity`, `CNN Score`, `CNN Affinity`, `CNN_VS`, `GNINA Intramol`), `Est. Ki`, computational efficiency indices (`cLE`, `cLLE`, `cBEI`, `cSEI`), `QED`, `Ref RMSD (Å)`, and **Pose Audit** badge.
    - Collapsible bottom detail drawer with **PLIP / Batch PLIP** table (H-bonds, hydrophobic, $\pi$–$\pi$, cation–$\pi$, salt bridges, halogen bonds, metal complexes, water bridges) and **6-Dimension Evidence Profile**.
    - **PyMOL Menu:** Open Pose in PyMOL, **Align Ref**, and **Overlay Engines** (visible in consensus mode).
    - **Honest Labels:** Cross-engine `RMSD ≤ 2.0 Å` is reported as **High Pose Agreement** (never "High Confidence"). Cross-target gaps are computational score differences, not experimental $\Delta\Delta G$.
-2. **`SAR & MedChem`:**
-   - 2×2 HiDPI SVG charts (efficiency scatter, engine correlation, descriptor distributions, interaction hotspots).
-   - Scrollable **Residue Interaction Fingerprint (IFP) Matrix**.
-   - **MedChem Developability** summary strip (`QED`, `Fsp³`, `MMFF94s Strain`, `PAINS / Brenk`).
-3. **`Exports & Reproducibility`:**
+2. **`ADMET & Developability`:**
+   - Top 2-row **MedChem Developability** card (`QED`, `Fsp³`, `MMFF94s Strain`, `PAINS / Brenk`, **`Run ADMET`**, **`Save SVGs…`**, **`Export ADMET…`**) and campaign KPI strip (`Profiled`, `BBB+ (Yolk)`, `HIA+ (White)`, `High-Risk`, `OOD`, predictor basis).
+   - Spacious top sub-tabs: **`ADMET Endpoints (12)`** (category filter for Absorption/Distribution/Metabolism/Toxicity, editable flagging thresholds, double-click **Review Notes**, CSV/XLSX export) and **`Physicochemical & Drug-Likeness Rules`** (MW, cLogP, TPSA, HBD/HBA, RotB, Fsp³, QED, ESOL logS, BOILED-Egg zone, Lipinski, Veber, Ghose, Egan, Pfizer 3/75, GSK 4/400, Abbott F, Alerts).
+   - Generously sized, resizable **`BOILED-Egg` Permeability Map** (Daina & Zoete 2016) and **6-Axis Oral Bioavailability Radar** positioned **below** the tables (live-synced to the selected ligand, SVG exportable; scroll or click any chart / expand icon to open the full-size viewer).
+   - Every chart and 2D diagram across CarbonDock (BOILED-Egg, Oral Radar, all 4 SAR charts, 2D Interactions, 2D Pocket, 2D Ligand Preview, and Basic Autopilot's 2D thumbnail) opens in the unified **Image Viewer** with vector SVG zoom (`+` / `−` / wheel / `Fit` / `100%`), drag-to-pan, clipboard copy, system viewer launch, and high-res **PNG / SVG** export.
+3. **`SAR & MedChem`:**
+   - Reorganized into 3 full-height sub-tabs: **`Charts & Distributions`** (2×2 resizable HiDPI SVG plots), **`Interaction Fingerprint (IFP)`** (full-height filterable residue matrix), and **`MedChem Analytics`** (**Pareto MPO**, **Activity Cliffs & MMPs**, **R-Group Series**, **Experimental Assays**).
+4. **`Exports & Reproducibility`:**
    - Selectable artifacts via checkboxes / **Export Series...**:
      - **4-sheet Excel Workbook (`.xlsx`)** *(default: on when `XlsxWriter` installed)*: `Docking Results`, `Ligand Properties`, `Interaction Fingerprint`, `Detailed Interactions`.
      - **Interactive HTML Report (`.html`)** *(default: on)*.

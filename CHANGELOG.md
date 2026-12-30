@@ -1,73 +1,103 @@
 # Changelog
 
 All notable changes to **CarbonDock** are documented in this file.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [v1.3.0] — 2026-12-26
+## [v1.4.0] — Unreleased
 
-### Added (Precision Dual-UI Workbench, Organic 2D/3D Inspectors & Animations)
-- **Design System Foundation:** Pine-Emerald Light (`#167E73`) & Dark (`#26B8A8`) design tokens in `gui/theme.py`, bundled **IBM Plex Sans & Mono** TTF fonts, dynamic `ThemedIconEngine` in `gui/icons.py`, `SelectionStore` signal bus in `gui/selection_store.py`, and headless structured terminal diagnostics in `core/logging_setup.py` (`CARBONDOCK_LOG_LEVEL`).
-- **Equal-Height Start Lobby & Shell:** Compact `42px` `TopHeaderBar` with expandable `Tools (ready/total)` popover & fixed rounded `Basic | Advanced` mode switch (`28px` / `22px`), `ChemistryBackdropWidget` lattice watermark, framed `Basic | Advanced` mode icon badges, aligned equal-height `Open/Create + Capabilities` and searchable **Recent Projects** cards (`CarbonDock_Projects` default Open directory), separate dismissible bottom `4UWH` guided example strip, and bounded per-app filterable dark console `ActivityLogBar` drawer.
-- **46px Icon-Enhanced Responsive Stepper Rail:** Domain SVG icons per stage transitioning to green checkmarks / warning / error badges, bottom emerald active indicator bar, chevron dividers, and automatic compact labels below `1360px` to prevent screen overflow across `1280×720` and `1440×900` displays.
-- **Enriched Basic Autopilot (`gui/basic_autopilot.py`):** Subtle `ChemistryBackdropWidget`, top 3-stage visual pipeline readiness banner, receptor metadata chips, embedded **live RDKit 2D ligand preview thumbnail** with `MW / logP / QED`, framed SVG preset icons & parameter chips, 3-pill readiness checklist, and a balanced 7:5 **Screen 2** Pairing Running Autopilot Pipeline (stage icons, active highlight, live elapsed timer) with a mirrored read-only **Run Summary** card (without redundant `Run Docking` button).
-- **Redistributable Context-Aware 3D+2D Inspector (`gui/right_inspector.py`):** Non-collapsed default `3Dmol.js` viewport (`≥ 210px` top / `≥ 170px` bottom), independent 3D/2D close buttons + auto-hiding restore strip, and 4 dock modes (`Right`, `Left`, `Bottom` horizontal `3D | 2D`, `Float` window) persisted in `config.ui.inspector_dock`.
-- **Organic 2D Diagrams & Pocket 3D Co-Crystal Fix:**
-  - `InteractionDiagram2DWidget`: Floating transparent RDKit Kekulé ligand (no square frame), LigPlot-style spoked hydrophobic eyelash arcs, smooth quadratic Bezier curves anchored outside full-capsule residue pills (`rx = 15`), and floating distance halos.
-  - `PocketDiagram2DWidget`: Real 2D RDKit ligand structure (no ligand-name square; empty dotted ring for apo) surrounded by **residue-only** pocket/box capsule pills (`Chain` + role class — zero distance/interaction clutter) powered by `extract_pocket_residues(..., strict_box=True)`.
-  - `viewer_3d.py` & `right_inspector.py`: Auto-extracts active/first co-crystal HETATM ligand when `reference_ligand` is unset, fixes 3Dmol.js pocket selection/zoom via valid `predicate` functions, frames the orange co-crystal inside the cyan search box, and serves standalone **Open 3D in Browser** scenes via a lazy loopback `127.0.0.1` HTTP server (fixes blank tabs in Flatpak/Snap browsers such as Brave).
-- **Redesigned Step 8 Results & Non-Blocking Loading:** Sub-page tabs first (`Docking & Poses`, `SAR & MedChem` with IFP matrix & developability strip, `Exports & Reproducibility` with live Methods + BibTeX), compact consensus bar with `PyMOL` dropdown (`Overlay All Engines` menu action — fixes shifted button) & `Details` drawer toggle, bidirectionally synced **Pose Selector Chip Bar**, lightweight 30 FPS `MolecularSpinnerWidget` + centered `LoadingOverlayWidget` with **Stop Animation** control and header toggle, lazy `_dirty_steps` hydration, off-thread consensus RMSD pre-warming, and async Step 1 Open / Step 6 Detect Pockets.
-- **UI Consistency & QA Suite:** Zero inline `.setStyleSheet()` calls across all `src/carbondock/gui/` modules (outside `theme.py`), full `objectName` coverage, zero visible `"offline"`/`"Pre-MD"`/`"High Confidence"` UI copy, clamped `availableGeometry()` window sizing, 16 expressive domain test modules (`162` tests) with `pytest-qt`, `ruff`, `pyright`, on-demand `pytest-cov`, and hardened release workflow (publishes release cleanly when all OS test jobs pass even if a hosted runner experiences a transient cancellation).
+### Added
+- **Comprehensive `ADMET & Developability` Tab & Reorganized `SAR & MedChem`:** Isolated ADMET into its own Step 8 tab directly after `Docking & Poses` with tables placed spaciously on top (**all 12 ADMET endpoints** with category filter, editable thresholds/notes, CSV/XLSX export + **Physicochemical & Drug-Likeness Rules** covering Lipinski, Veber, Ghose, Egan, Pfizer 3/75, GSK 4/400, Abbott F, ESOL), campaign KPI pills (`Profiled`, `BBB+`, `HIA+`, `High-Risk`, `OOD`), and a Daina & Zoete (2016) **BOILED-Egg** permeability map + 6-axis **Oral Bioavailability Radar** below. Reorganized `SAR & MedChem` into 3 full-height sub-tabs (`Charts & Distributions`, `Interaction Fingerprint (IFP)`, `MedChem Analytics`).
+- **Unified Zoomable & Saveable Image Viewer Across All Charts & 2D Diagrams:** Added shared `ImageViewerDialog` and clickable `SvgChartCard` (`src/carbondock/gui/viewers/image_viewer_dialog.py`) wired across BOILED-Egg, Oral Bioavailability Radar, all 4 SAR charts, 2D Interactions, 2D Pocket, 2D Ligand Preview, and Basic Autopilot's 2D thumbnail with vector SVG zoom (`+`/`−`/wheel/`Fit`/`100%`), drag-to-pan, clipboard copy, system viewer launch, and high-res PNG/SVG export. Fixed SVG 1.2 Tiny nested `<svg>` tags in 2D interaction and pocket exports using `<g transform="translate(...)">`.
+- **Worked `4ASD` VEGFR-2 Example & Live Screenshots:** Added [`examples/4asd_vegfr2_example/`](examples/4asd_vegfr2_example/README.md) (offline `4asd.pdb`, 6 approved VEGFR-2 inhibitors, `workflow.json`, `summary.csv`, `interaction_2d.svg`) and 4 real GUI screenshots under `Doc/images/` showing Sorafenib (`BAX`) redocking at `0.51 Å` RMSD.
+- **Methodology, Rules & Installer Trust Docs:** Added [`Doc/METHODOLOGY_AND_RULES.md`](Doc/METHODOLOGY_AND_RULES.md) (exact Autopilot presets, 5-layer Pose Audit thresholds, plain-English formulas for `cLE`/`cLLE`/`cBEI`/`cSEI`/`ECR`/`QED`/`PAINS`/`Brenk`, citations, and limitations) and [`Doc/BUILD_INSTALLER.md`](Doc/BUILD_INSTALLER.md).
+- **Release Provenance:** Added `SHA256SUMS.txt` generation and `actions/attest-build-provenance@v2` to `.github/workflows/release-installers.yml`.
+- **Autopilot Pocket Step, Updater & UX Upgrades:** Added Basic mini-step 3 Binding Pocket selector, Basic `2D View` button, HiDPI/draggable 2D pocket diagrams, vector RDKit 2D SVG exports, GitHub update checker, first-start library check dialog, `.cdock` file association, Windows Start Menu/desktop shortcuts and icons, and relative Basic ↔ Advanced mode switching.
+- **Slimmer Packaging & Windows WSL2 GNINA Bridge:** Tier 2 slim `construct.yaml` (`micromamba` + `prune_prefix.py` + PyPI `PySide6-WebEngine`), isolated `conda-forge` `smina_env`/`pymol_env`, CI native `AutoDock4`/`AutoGrid4` builds, and 1-click private `CarbonDock-GNINA` WSL2 runtime (`wsl://` bridge).
+- **Metric & Preset Tooltips:** Added plain-English hover tooltips with formulas and citations on Autopilot preset cards and Step 8 ranking table headers.
+
+### Changed
+- **Documentation Overhaul:** Rewrote `README.md` with live screenshots, real `4ASD` results, source-first installation, and honest scope/limitations; rewrote `Doc/Tutorials/README.md` to match the current Basic Autopilot and 8-Step Workbench UI; synced `Doc/GUI_GUIDE.md`, `Doc/CLI_GUIDE.md`, and `Doc/README.md` to `v1.4.0`.
+- **GUI Modularization:** Reorganized `src/carbondock/gui/` into 7 domain subpackages (`theme/`, `controllers/`, `shell/`, `steps/`, `results/`, `viewers/`, `dialogs/`), migrated RDKit fingerprints to cached `MorganGenerator`, and switched CI test jobs to `mamba-org/setup-micromamba@v2`.
+
+### Fixed
+- **Embedded 3Dmol.js & Brave WebGL Resilience:** Fixed `0×0` hidden startup initialization bug where `3Dmol.js` v3.0.0 skipped `initGL()` and permanently latched the Canvas 2D fallback; bypassed `OffscreenCanvas` WebGL2 crashes in Brave with relaxed `getContext` fallback and non-overlapping 3D interaction labels.
+- **Basic Autopilot Overflow & Preset Chip:** Fixed `cocrystal_combo` horizontal overflow when PDB ligands have long IUPAC CCD names (preventing the right Run Summary card from clipping) and corrected the `Quick Screen` chip label from `Exh 8` to `Exh 4`.
+- **ProLIF, IFP Matrix & Citations:** Fixed ProLIF explicit hydrogen valence crash, ensured Residue IFP covers the entire docked series, fixed live citations preview, and added lazy tool probing on startup.
+
+---
+
+## [v1.3.0] — 2026-12-27
+
+### Added
+- **Design System Foundation:** Pine-Emerald Light (`#167E73`) & Dark (`#26B8A8`) design tokens, bundled **IBM Plex Sans & Mono** TTF fonts, dynamic `ThemedIconEngine`, `SelectionStore` signal bus, and structured terminal diagnostics (`CARBONDOCK_LOG_LEVEL`).
+- **Refined Start Lobby & Shell:** Compact `42px` `TopHeaderBar` with expandable `Tools (ready/total)` popover and rounded `Basic | Advanced` switch, `ChemistryBackdropWidget`, aligned equal-height `Open/Create` and searchable **Recent Projects** cards, dismissible `4UWH` guided example strip, and bounded per-app filterable dark console `ActivityLogBar`.
+- **Responsive `46px` Icon `StepperRail`:** Domain SVG icons per stage with completion/warning/error badges and automatic compact labels below `1360px` to eliminate overflow at `1280×720`.
+- **Redistributable 3D+2D Inspector:** Non-collapsed default `3Dmol.js` viewport, independent 3D/2D close & restore strip, and 4 persisted dock modes (`Right`, `Left`, `Bottom`, `Float`).
+- **Organic 2D Diagrams & Pocket Fixes:** Floating transparent RDKit Kekulé centers, LigPlot-style hydrophobic eyelash arcs, residue-only `PocketDiagram2DWidget`, auto-extracted co-crystal ligand display in `3Dmol.js`, and temporary loopback `127.0.0.1` server for **Open 3D in Browser**.
+- **Redesigned Step 8 & Loading Overlay:** Sub-page tabs (`Docking & Poses`, `SAR & MedChem`, `Exports & Reproducibility`), pose selector chip bar, `MolecularSpinnerWidget` + `LoadingOverlayWidget` with **Stop Animation** control, lazy `_dirty_steps` hydration, and off-thread consensus RMSD pre-warming.
+- **Quality Tooling:** Zero inline `.setStyleSheet()` across GUI modules outside `theme.py`, full `objectName` coverage, 16 domain test modules (`162` tests) with `pytest-qt`, `ruff`, `pyright`, and on-demand `pytest-cov`.
+
+### Changed
+- **Modular `MainWindow` Split:** Extracted `ProjectController`, `ExecutionController`, `InspectorController`, and `VisualizationController` from `MainWindow`.
+- **README Redesign & Release Hardening:** Added hero header and stack badges to `README.md` and hardened macOS `release-installers.yml` publishing.
+
+### Fixed
+- Resolved `QStackedWidget` min-width overflow at `1280×720`, Windows `StepperRail` compact mode test, and Pyright RDKit/`xlsxwriter`/Biopython typing issues.
+
+---
 
 ## [v1.2.0] — 2026-12-26
 
 ### Added
-- **Start Lobby & Basic (Autopilot) Dual-UI (`gui/start_lobby.py`, `gui/basic_autopilot.py`):** Clean startup landing page to pick project folder and `Basic | Advanced` mode (remembered via `UIConfig.ui_mode`), 3-screen Autopilot workflow (`Setup & Preset` → `Live Run` → `Results & Evidence`), persistent header mode switch, and shared single `ResultsTab` instance.
-- **Co-Crystal Default Pocket & Chemical Name Lookup (`chemistry/pdb_fetch.py`, `core/autopilot.py`, `gui/steps/step6_pocket.py`):** Defaults binding pocket selection to the co-crystallized ligand (resolving readable names from local PDB `HETNAM`/`HETSYN` and optional background RCSB CCD REST lookup when online), falling back automatically to Auto-Pocket (`pyKVFinder` + `fpocket` consensus / built-in) on apo targets.
-- **Declarative `PARAMETER_REGISTRY` & Autopilot Decision Engine (`core/params.py`, `core/autopilot.py`):** Single source of truth driving Basic presets (`quick_screen`, `balanced`, Redock-Gate-locked `protocol_validated`), Advanced Workbench, and provenance logs.
-- **Offline Bundled `3Dmol.js` v3.0.0 Viewer (`gui/viewer_3d.py`, `data/3Dmol-min.js`):** Always visible in Step 8 Advanced Mode, toggleable (starts hidden) in Basic Autopilot Screen 3; loads via `QUrl.fromLocalFile` `baseUrl` with ABI-safe WebEngine probe and `Open 3D in Browser` fallback; `qt6-webengine` bundled by default in Conda/constructor specs.
-- **6-Dimension Compound Evidence Profile & Optional `ProLIF` Backend (`analysis/evidence.py`, `gui/evidence_panel.py`, `analysis/prolif_service.py`).**
+- **Start Lobby & Basic (Autopilot) Dual-UI:** Startup landing page with `Basic | Advanced` mode toggle, 3-screen Autopilot flow (`Setup & Preset` → `Live Run` → `Results & Evidence`), persistent header mode switch, and shared `ResultsTab`.
+- **Co-Crystal Default Pocket & CCD Lookup:** Defaults binding pocket to the co-crystallized ligand with local `HETNAM`/`HETSYN` and async RCSB CCD chemical name lookup, falling back to Auto-Pocket on apo targets.
+- **Declarative `PARAMETER_REGISTRY` & Autopilot Engine:** Single source of truth driving Basic presets (`quick_screen`, `balanced`, Redock-Gate-locked `protocol_validated`), Advanced Workbench, and provenance logs.
+- **Bundled `3Dmol.js` v3.0.0 Viewer:** Local `baseUrl` loading with ABI-safe WebEngine probe and browser fallback; `qt6-webengine` included in Conda/constructor specs.
+- **6-Dimension Evidence Profile & Optional `ProLIF` Backend:** Integrated multi-dimensional compound evidence panel and optional `ProLIF` interaction profiling.
 
-### Improved (Stability, Performance & Architecture)
-- **Unified Headless Pipeline (`core/pipeline.py`):** Shared orchestration layer driving Basic Autopilot, Advanced Workbench (Steps 5 & 7), `carbondock-cli run` (now with SHA-256 `use_cache` and 5-layer Pose Audit enabled by default), and `benchmarks/run_redock_benchmark.py` (now supporting all 5 engines).
-- **Stability, Cancellation & Caching:** Main-thread widget snapshotting before background docking tasks, POSIX process-group cancellation with AutoDock4 sequential/parallel cancel checks, `StructureInfo.from_cache()` LRU cache, 5 SQLite `.cdock` indexes, and `filters.py` debug logging.
-- **Cohesive Modular Splits:** Extracted `gui/about_dialog.py`, `gui/environment_dialog.py`, `chemistry/ligand_ingest.py`, `chemistry/pocket_backends.py`, and `chemistry/structure_io.py` with 100% backward-compatible re-exports (`144` passing `pytest` tests).
+### Changed
+- **Unified Headless Pipeline:** Consolidated Basic Autopilot, Advanced Steps 5 & 7, `carbondock-cli run`, and `benchmarks/run_redock_benchmark.py` onto `core/pipeline.py` (with SHA-256 caching and Pose Audit on by default).
+- **Modular Splits:** Extracted `about_dialog.py`, `environment_dialog.py`, `ligand_ingest.py`, `pocket_backends.py`, and `structure_io.py` with backward-compatible re-exports (`144` tests).
+
+### Fixed
+- Hardened worker thread snapshotting, POSIX process-group cancellation with AD4 cancel checks, `StructureInfo.from_cache()` LRU caching, 5 SQLite `.cdock` indexes, and `filters.py` debug logging.
+- Fixed macOS/Windows CI flakiness by parsing prepared PDB residues via `StructureInfo` instead of raw substring checks.
+
+---
 
 ## [v1.1.0] — 2026-12-25
 
-### What's New
+### Added
+- **Bond-Order-Preserving Pose Reconstruction:** Maps docked PDBQT coordinates back onto authoritative prepared SDF templates and writes `CONECT`-annotated `.pdb` files for downstream RDKit, PLIP, ProLIF, and RMSD analysis.
+- **Transactional `.cdock` SQLite Store & 8-Level Identity:** Persists `compound_id` → `original_smiles` → `standardized_smiles` → `inchikey` → `state_id` → `conformer_id` → `atom_map_id` → `pose_id`, pose audits, and provenance events.
+- **Content-Addressed SHA-256 Docking Cache:** Reuses unchanged docking results safely from `.cdock` when receptor, ligand, box, engine, and parameters match.
+- **5-Layer Pose Audit & Redock Gate (`≤ 2.0 Å`):** Chemical identity (bond orders + InChIKey), structural compatibility (box containment & clashes), optional `PoseBusters`, heavy-atom-tethered `MMFF94s` strain, and binding-mode evidence.
+- **Optional `spyrmsd`, `PDBFixer`, `P2Rank` & `Dimorphite-DL`:** Symmetry-corrected RMSD, opt-in `_repaired.pdb` receptor repair, standalone ML pocket plugin, and default pH 7.4 protonation.
+- **Gemmi mmCIF, AlphaFold DB v6 & Pocket-Proximity Health:** Local `.cif`/`.mmcif` loading, AlphaFold fetching with pLDDT warnings, and binding-site-distance health classification (`≤ 8 Å` repair recommended vs. `> 15 Å` safe to ignore).
+- **Consensus Pocket Detection & 3-Tab Environment Manager:** `pyKVFinder` + `fpocket` consensus mode, resumable tool downloads, and `Install Now...` popups.
+- **4-Sheet `.xlsx` Export & `.carbondock.zip` Repro Bundles:** Formatted Excel workbook (optional CSV), SHA-256-verifiable reproducibility bundles, auto-generated Methods text, BibTeX citations, `benchmarks/run_redock_benchmark.py`, `Doc/GUI_GUIDE.md`, and `Doc/CLI_GUIDE.md`.
 
-#### Trustworthy Chemistry, Pose Audit & Reproducibility
-- **Bond-Order-Preserving Pose Reconstruction:** Reconstructs docked poses across the PDBQT docking boundary into full-valence `.sdf` and `CONECT`-annotated `.pdb` files using Meeko metadata / template graph isomorphism.
-- **Transactional `.cdock` SQLite 3 Storage & 8-Level Identity Lineage:** Persists `compound_id`, `original_smiles`, `standardized_smiles`, `inchikey`, `state_id`, `conformer_id`, `atom_map_id`, and `pose_id` alongside pose audits and provenance events.
-- **Content-Addressed SHA-256 Docking Cache:** Reuses unchanged docking results safely from `.cdock` when receptor, ligand, box, engine, and parameters match (verifying pose files still exist on disk).
-- **5-Layer Pose Audit & Redock Gate (`≤ 2.0 Å`):**
-  1. Chemical Identity (bond orders + InChIKey connectivity match against prepared SDF, refreshing stale raw-PDB InChIKeys)
-  2. Structural Compatibility (search-box containment & receptor steric clashes)
-  3. Physical Plausibility (optional `PoseBusters` plugin)
-  4. Conformational Strain (heavy-atom-tethered `MMFF94s` local relaxation vs. unconstrained energy)
-  5. Binding-Mode Evidence (Redock Gate, PLIP contact recovery %, cross-engine RMSD)
-- **Honest Scientific Labels:** Relabeled cross-engine pose agreement (`≤ 2.0 Å`) as **High Pose Agreement** (not experimental confidence) and distinguished computational score gaps from experimental $\Delta\Delta G$.
-- **Optional `spyrmsd` Symmetry-Corrected RMSD:** Uses `spyrmsd` when installed with RDKit / element-grouped fallback.
-- **AD4 Parallel Batch Execution:** Bounded multi-ligand parallelism after shared AutoGrid4 map generation.
-- **Reproducibility Bundles (`.carbondock.zip`):** Export and SHA-256 verify projects, manifests, versions, BibTeX citations, and auto-generated Methods text via GUI (**Repro Bundle...**) or CLI (`carbondock-cli bundle` / `reproduce --verify-only`).
-- **Redocking Benchmark Runner:** Added `benchmarks/run_redock_benchmark.py`.
+### Changed
+- Relabeled cross-engine `RMSD ≤ 2.0 Å` honestly as **High Pose Agreement** (not experimental confidence) and separated computational score gaps from experimental $\Delta\Delta G$.
+- Added bounded multi-ligand parallel execution for AutoDock4 after shared AutoGrid4 map generation.
 
-#### Structure Prep, Consensus Pockets & Plugin Manager
-- **Gemmi mmCIF Support & AlphaFold DB v6 Fetch:** Load local `.cif`/`.mmcif` structures and fetch latest AlphaFold models by UniProt ID with pLDDT confidence warnings.
-- **Pocket-Proximity Receptor Health Classifier:** Detects missing backbone/side-chain heavy atoms and chain breaks relative to the binding site (`≤ 8 Å` **Repair Recommended** vs. `> 15 Å` **Safe to Ignore** for rigid docking).
-- **Opt-In `PDBFixer` Receptor Repair:** Controlled repair writing `_repaired.pdb` copies (never silently mutates the original), installable via **Environment → Plugins** or **"Install Now..."** popup.
-- **`Dimorphite-DL` pH Protonation:** Default `protonation.program = "auto"` uses `Dimorphite-DL` when installed (with Open Babel fallback), plus detailed protein/ligand preparation backend logs.
-- **Consensus Pocket Detection & Standalone `P2Rank` Plugin:** `auto` uses **Consensus (`pyKVFinder` + `fpocket`)** when both are installed; `P2Rank` is a standalone optional plugin (requires Java 11+).
-- **3-Tab Environment Manager & 1-Click Installer:** Organized into **Conda / Binaries**, **Python (pip)**, and **Plugins**, with resumable verified downloads, live progress dialog, and **"Install Now..."** buttons in missing-dependency popups.
-- **7-Category Settings with Optimal Defaults:** Left-sidebar Settings dialog (`exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, `AMBER`, pH `7.4`, `ECR`).
+### Fixed
+- Windows `Library\bin\obabel.exe` lookup priority, POSIX path normalization, deterministic SQLite connection closing, Windows `WinError 32` detached PyMOL lock, macOS `pyKVFinder` subprocess isolation, RDKit `rdEnumerateStereoisomers` deprecation, and `dimorphite-dl` offline constructor wheel bundling.
 
-#### Exports, Documentation & Cross-Platform CI
-- **4-Sheet Formatted Excel Workbook (`.xlsx`) & Export Options Dialog:** Separates **Docking Results**, **Ligand Properties**, **Interaction Fingerprint**, and **Detailed Interactions** with frozen headers, auto-fitted widths, and `Yes`/`No` booleans. Plain-text CSV is now optional (unchecked by default) for R/Python/DataWarrior/KNIME.
-- **Comprehensive Documentation:** Added [Doc/GUI_GUIDE.md](Doc/GUI_GUIDE.md), [Doc/CLI_GUIDE.md](Doc/CLI_GUIDE.md), and updated [Doc/README.md](Doc/README.md) & [README.md](README.md).
-- **Cross-Platform Fixes:** Windows `Library\bin\obabel.exe` lookup priority, POSIX path normalization, deterministic SQLite connection closing, Windows PyMOL detached stub handling, `.resolve()` path checks for macOS `/private/var` & Windows `RUNNER~1`, RDKit `rdEnumerateStereoisomers` deprecation fix, `dimorphite-dl` added to offline constructor wheels, `pytest` configuration (`118` tests), and PEP 639 SPDX license metadata.
+---
 
-## [v1.0.0] — Initial Public Release
+## [v1.0.0] — 2026-12-25
 
-- Unified 8-step guided PySide6 GUI with Light/Dark themes and minimized bottom activity log bar.
-- Five docking engines (**AutoDock Vina**, **AutoDock4**, **AutoDock4Zn**, **Smina**, **GNINA**) with multi-engine consensus docking (**ECR**, **Mean Rank**, **Z-Score**).
-- Chain/cofactor/metal/water receptor curation, embedded **Paste SMILES** drawer, MedChem descriptors (`QED`, `Fsp3`, `PAINS`, `Brenk`, Tanimoto), and Kekulé 2D structure preview.
-- Native in-process **PLIP** interaction profiling, SVG IFP heatmaps, SAR SVG charts, offline HTML reports, PyMOL visualization, headless `carbondock-cli` workflows, and native Conda `constructor` installers.
+### Added
+- **Initial Public Release:** 8-step guided PySide6 desktop GUI (Light/Dark themes) and headless `carbondock-cli` with parity workflows.
+- **Multi-Engine Consensus Docking:** AutoDock Vina, AutoDock4, AutoDock4Zn, Smina, and GNINA with **ECR**, **Mean Rank**, and **Z-Score** consensus ranking.
+- **Receptor & Ligand Curation:** Chain/cofactor/metal/water curation, embedded **Paste SMILES** drawer, MedChem descriptors (`QED`, `Fsp³`, `PAINS`, `Brenk`, Tanimoto), and Kekulé 2D previews.
+- **Analysis & Reporting:** In-process **PLIP** interaction profiling, SVG IFP heatmaps, SAR SVG charts, offline HTML reports, PyMOL visualization bridge, and Conda `constructor` native installers.
+
+---
+
+[v1.4.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.3.0...HEAD
+[v1.3.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.2.0...v1.3.0
+[v1.2.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.1.0...v1.2.0
+[v1.1.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.0.0...v1.1.0
+[v1.0.0]: https://github.com/IbraHepishy/CarbonDock/releases/tag/v1.0.0

@@ -23,6 +23,62 @@ from carbondock.core.models import (
 from carbondock.gui.shell.table_utils import SortableTableWidgetItem, ki_to_molar
 from carbondock.gui.theme import INTERACTION_COLORS, get_palette, repolish
 
+
+_HEADER_TOOLTIPS: dict[str, str] = {
+    "ECR Score": (
+        "Exponential Consensus Rank (Palacio-Rodríguez et al. 2019): "
+        "rank-based aggregation Σ (1/σ)·exp(-rank/σ) across all engines. Higher is better."
+    ),
+    "Mean Rank": "Average 1-based rank across all completed docking engines. Lower is better.",
+    "Z-Score": "Mean standardized score across all completed docking engines. Higher is better.",
+    "Pose RMSD (Å)": (
+        "Mean pairwise heavy-atom RMSD between each engine's top pose. "
+        "≤ 2.0 Å is labeled High Pose Agreement (agreement ≠ experimental affinity)."
+    ),
+    "Best Affinity (kcal/mol)": (
+        "Best empirical docking score for the target receptor. "
+        "More negative values indicate stronger predicted binding (computational estimate)."
+    ),
+    "Score Ki*": (
+        "Computational Ki estimated from ΔG_dock = R·T·ln(Ki) at 298.15 K. "
+        "Docking-score-derived only — NOT an experimental Ki measurement."
+    ),
+    "cLE": (
+        "Computational Ligand Efficiency: -ΔG_dock / heavy atoms (kcal/mol/HA). "
+        "Adapted from Hopkins et al. (2004); docking-derived, not experimental."
+    ),
+    "cLLE": (
+        "Computational Lipophilic Ligand Efficiency (LipE): pKi_dock - cLogP. "
+        "Adapted from Leeson & Springthorpe (2007); docking-derived, not experimental."
+    ),
+    "cBEI": (
+        "Computational Binding Efficiency Index: pKi_dock / (MW / 1000). "
+        "Adapted from Abad-Zapatero & Metz (2005); docking-derived, not experimental."
+    ),
+    "cSEI": (
+        "Computational Surface Efficiency Index: pKi_dock / (TPSA / 100). "
+        "Adapted from Abad-Zapatero & Metz (2005); docking-derived, not experimental."
+    ),
+    "QED": (
+        "Quantitative Estimate of Drug-likeness (Bickerton et al. 2012), 0 to 1. "
+        "Higher values reflect closer alignment to oral drug-like property distributions."
+    ),
+    "Ref RMSD (A)": (
+        "Symmetry-corrected heavy-atom RMSD vs. co-crystal reference ligand. "
+        "Redock Gate pass threshold: ≤ 2.0 Å."
+    ),
+    "H-Bonds": "Count of hydrogen-bond interactions detected by PLIP (Salentin et al. 2015).",
+    "Total PLIP": "Total non-covalent protein–ligand contacts detected by PLIP (Salentin et al. 2015).",
+    "ΔScore (Off-Tgt)": (
+        "Computational docking score gap between target and off-target receptors. "
+        "Not an experimental ΔΔG or selectivity ratio."
+    ),
+    "Pose Audit": (
+        "5-layer pose QA: (1) Chemical Identity, (2) Structural Fit, (3) PoseBusters, "
+        "(4) MMFF94s Strain, (5) Binding-Mode Evidence. Hover each row's badge for details."
+    ),
+}
+
 if TYPE_CHECKING:
     from carbondock.gui.results.results_panel import ResultsTab
 
@@ -174,6 +230,12 @@ def populate_ranking_table(
     try:
         tab.ranking_table.setColumnCount(len(headers))
         tab.ranking_table.setHorizontalHeaderLabels(headers)
+        for col, hdr in enumerate(headers):
+            tip = _HEADER_TOOLTIPS.get(hdr)
+            if tip:
+                h_item = tab.ranking_table.horizontalHeaderItem(col)
+                if h_item is not None:
+                    h_item.setToolTip(tip)
         r_header = tab.ranking_table.horizontalHeader()
         for col in range(len(headers)):
             r_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
@@ -367,6 +429,7 @@ def populate_ranking_table(
         tab.ranking_table.selectRow(target_row)
         tab._on_ligand_selected()
     all_reports = tab._collect_all_interaction_reports()
+    tab.admet_panel.set_project(tab._project)
     tab.sar_panel.set_data(tab._project, all_reports)
     tab.exports_panel.set_project(tab._project, tab._config, reports=all_reports)
 

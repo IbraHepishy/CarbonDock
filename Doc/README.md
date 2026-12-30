@@ -1,6 +1,6 @@
 # CarbonDock User Manual
 
-**CarbonDock (`v1.3.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ / PySide6 local-first Medicinal Chemistry Docking & Analysis Workbench distributed under the GNU GPLv3 ([LICENSE.txt](../LICENSE.txt)).
+**CarbonDock (`v1.4.0`)** is a cross-platform (**Windows, Linux, and macOS**) Python 3.10+ / PySide6 local-first Medicinal Chemistry Docking & Analysis Workbench distributed under the GNU GPLv3 ([LICENSE.txt](../LICENSE.txt)).
 
 ---
 
@@ -19,7 +19,7 @@
 4. **Focused-Target Receptor Curation & Pocket-Proximity Health**: Load local `.pdb`/`.ent`/`.cif`/`.mmcif`/`.pdbqt` via **`Gemmi`**, or fetch by 4-character **RCSB PDB ID** / **UniProt ID (AlphaFold DB v6 with pLDDT warnings)**. Filter chains, curate cofactors/metals (editable charges)/waters, classify missing atoms/chain breaks by distance to the binding site (`≤ 8 Å` repair recommended vs. `> 15 Å` safe to ignore), and run opt-in **PDBFixer** repair.
 5. **Paste SMILES, MedChem Descriptors & `Dimorphite-DL`**: Multi-format ingestion + embedded **Paste SMILES** drawer (live RDKit validation, canonical deduplication, optional stereoisomer enumeration), protein-as-ligand rejection guardrail, `Dimorphite-DL` pH protonation (`auto` default), `QED`/`Fsp³`/`PAINS`/`Brenk`/chiral warnings/Tanimoto similarity, and Kekulé 2D structure previews.
 6. **Consensus Pocket Detection, Standalone P2Rank & Co-Crystal Redocking**: **`auto`** runs **Consensus (`pyKVFinder` + `fpocket`)** when both are installed (falling back to single or built-in detector). Standalone **`P2Rank`** ML pocket predictor plugin (Java 11+) is installable from **Environment → Plugins**.
-7. **Native In-Process PLIP, 3-Page Results & Organized Exports**: Single-pose and **Batch PLIP (Top N Poses)** with organic 2D interaction diagrams, **SAR & MedChem** charts + IFP matrix, **4-sheet formatted `.xlsx` workbook** (`Docking Results`, `Ligand Properties`, `Interaction Fingerprint`, `Detailed Interactions`), interactive **HTML report**, **SVG IFP heatmap**, paper-only `citations.txt`, and optional **`.csv`** tables.
+7. **Native In-Process PLIP, 4-Page Results & Organized Exports**: Single-pose and **Batch PLIP (Top N Poses)** with organic 2D interaction diagrams, dedicated **ADMET & Developability** panel (`admet-ai` or RDKit empirical fallback with editable notes/thresholds & export), decluttered **SAR & MedChem** charts + full-width IFP matrix, **4-sheet formatted `.xlsx` workbook** (`Docking Results`, `Ligand Properties`, `Interaction Fingerprint`, `Detailed Interactions`), interactive **HTML report**, **SVG IFP heatmap**, paper-only `citations.txt`, and optional **`.csv`** tables.
 8. **Cross-Platform Installer, Environment Tabs & CLI**: 3-tab **Environment Manager** (`Conda / Binaries`, `Python (pip)`, `Plugins`) with 1-click installer & `"Install Now..."` popups, 7-category **Global Default Settings**, 16 `carbondock-cli` subcommands, native Conda `constructor` installers (`.exe`/`.pkg`/`.sh`), and cross-platform GitHub Actions CI.
 
 ---

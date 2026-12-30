@@ -315,6 +315,144 @@ def render_ligand_svg_fragment(
         return ""
 
 
+def _prepare_2d_mol(mol: Any) -> Any:
+    """Prepare a deterministic heavy-atom 2D depiction keeping heavy-atom indices 0..N-1 aligned."""
+    if Chem is None or rdDepictor is None or rdMolDraw2D is None:
+        return None
+    mol_2d = Chem.RemoveHs(Chem.Mol(mol))
+    try:
+        Chem.SanitizeMol(mol_2d)
+    except Exception:  # noqa: BLE001
+        pass
+    mol_2d.RemoveAllConformers()
+    rdDepictor.Compute2DCoords(mol_2d)
+    try:
+        mol_2d = rdMolDraw2D.PrepareMolForDrawing(mol_2d, kekulize=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return mol_2d
+
+
+def _strip_svg_wrapper(raw_svg: str) -> str:
+    raw_svg = re.sub(r"<\?xml[^>]*\?>", "", raw_svg).strip()
+    raw_svg = re.sub(r"^<svg[^>]*>", "", raw_svg, count=1).strip()
+    raw_svg = re.sub(r"</svg>\s*$", "", raw_svg, count=1).strip()
+    raw_svg = re.sub(r"<rect[^>]*style=['\"][^'\"]*opacity:1\.0[^'\"]*['\"][^>]*/>\s*", "", raw_svg, count=1)
+    raw_svg = re.sub(
+        r"<line\s+[^>]*x1=['\"]([^'\"]+)['\"]\s+y1=['\"]([^'\"]+)['\"]\s+x2=['\"]([^'\"]+)['\"]\s+y2=['\"]([^'\"]+)['\"]([^>]*)/>",
+        r'<path d="M \1 \2 L \3 \4"\5/>',
+        raw_svg,
+    )
+    return raw_svg
+
+
+def render_hidpi_ligand_with_coords(
+    mol: Any,
+    target_w: int,
+    target_h: int,
+    *,
+    dark: bool,
+    transparent: bool = True,
+    dpr: int = 2,
+    atom_indices: bool = False,
+) -> tuple[QPixmap, dict[int, tuple[float, float]], Any]:
+    """Render a crisp supersampled HiDPI QPixmap plus normalized [0..1] heavy-atom 2D coordinates."""
+    if not _HAS_RDKIT_DRAW or mol is None or rdMolDraw2D is None or rdDepictor is None or Chem is None:
+        return QPixmap(), {}, None
+    try:
+        mol_2d = _prepare_2d_mol(mol)
+        if mol_2d is None or mol_2d.GetNumAtoms() == 0:
+            return QPixmap(), {}, None
+        px_w = max(80, int(round(target_w * dpr)))
+        px_h = max(60, int(round(target_h * dpr)))
+        drawer = rdMolDraw2D.MolDraw2DCairo(px_w, px_h)
+        opts = drawer.drawOptions()
+        opts.padding = 0.08
+        if hasattr(opts, "kekulize"):
+            opts.kekulize = True
+        if hasattr(opts, "addStereoAnnotation"):
+            opts.addStereoAnnotation = True
+        if hasattr(opts, "addAtomIndices"):
+            opts.addAtomIndices = bool(atom_indices)
+        if hasattr(opts, "minFontSize"):
+            opts.minFontSize = 14
+        if dark:
+            rdMolDraw2D.SetDarkMode(opts)
+            if hasattr(opts, "updateAtomPalette"):
+                opts.updateAtomPalette(_DARK_ATOM_PALETTE)
+            if hasattr(opts, "setSymbolColour"):
+                opts.setSymbolColour((0.945, 0.961, 0.976, 1.0))
+            if hasattr(opts, "bondLineWidth"):
+                opts.bondLineWidth = 2.4
+            opts.setBackgroundColour((0.0, 0.0, 0.0, 0.0) if transparent else (0.059, 0.090, 0.165, 1.0))
+        else:
+            opts.setBackgroundColour((0.0, 0.0, 0.0, 0.0) if transparent else (1.0, 1.0, 1.0, 1.0))
+            if hasattr(opts, "bondLineWidth"):
+                opts.bondLineWidth = 2.2
+        if transparent and hasattr(opts, "clearBackground"):
+            opts.clearBackground = False
+        drawer.DrawMolecule(mol_2d)
+        drawer.FinishDrawing()
+        coords_norm: dict[int, tuple[float, float]] = {}
+        for idx in range(mol_2d.GetNumAtoms()):
+            pt = drawer.GetDrawCoords(idx)
+            coords_norm[idx] = (float(pt.x) / px_w, float(pt.y) / px_h)
+        png_bytes = bytes(drawer.GetDrawingText())
+        img = QImage.fromData(png_bytes)
+        pm = QPixmap.fromImage(img)
+        if not pm.isNull():
+            pm.setDevicePixelRatio(float(dpr))
+        return pm, coords_norm, mol_2d
+    except Exception:  # noqa: BLE001
+        return QPixmap(), {}, None
+
+
+def render_ligand_svg_with_coords(
+    mol: Any,
+    width: int,
+    height: int,
+    *,
+    dark: bool = False,
+) -> tuple[str, dict[int, tuple[float, float]], Any]:
+    """Render a transparent RDKit SVG inner fragment plus exact pixel heavy-atom 2D coordinates."""
+    if not _HAS_RDKIT_DRAW or mol is None or rdMolDraw2D is None or rdDepictor is None or Chem is None:
+        return "", {}, None
+    try:
+        mol_2d = _prepare_2d_mol(mol)
+        if mol_2d is None or mol_2d.GetNumAtoms() == 0:
+            return "", {}, None
+        w = max(80, int(width))
+        h = max(60, int(height))
+        drawer = rdMolDraw2D.MolDraw2DSVG(w, h)
+        opts = drawer.drawOptions()
+        opts.padding = 0.08
+        if hasattr(opts, "kekulize"):
+            opts.kekulize = True
+        if hasattr(opts, "addStereoAnnotation"):
+            opts.addStereoAnnotation = True
+        if hasattr(opts, "minFontSize"):
+            opts.minFontSize = 12
+        if hasattr(opts, "bondLineWidth"):
+            opts.bondLineWidth = 2.2
+        if dark:
+            rdMolDraw2D.SetDarkMode(opts)
+            if hasattr(opts, "updateAtomPalette"):
+                opts.updateAtomPalette(_DARK_ATOM_PALETTE)
+            if hasattr(opts, "setSymbolColour"):
+                opts.setSymbolColour((0.945, 0.961, 0.976, 1.0))
+        if hasattr(opts, "clearBackground"):
+            opts.clearBackground = False
+        drawer.DrawMolecule(mol_2d)
+        drawer.FinishDrawing()
+        coords_px: dict[int, tuple[float, float]] = {}
+        for idx in range(mol_2d.GetNumAtoms()):
+            pt = drawer.GetDrawCoords(idx)
+            coords_px[idx] = (float(pt.x), float(pt.y))
+        return _strip_svg_wrapper(drawer.GetDrawingText()), coords_px, mol_2d
+    except Exception:  # noqa: BLE001
+        return "", {}, None
+
+
 def export_canvas_png(widget: QWidget, path: Path | str, *, scale: float = 2.0) -> Path:
     """Render any QWidget canvas at high resolution (default 2x) to a PNG file."""
     out = Path(path)

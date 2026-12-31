@@ -57,21 +57,21 @@ CarbonDock searches `CARBONDOCK_BIN_DIR`, bundled `bin/<win|linux|macos>/`, Cond
 
 *\*CI-built `autodock4`/`autogrid4` and the `macos-15` installer job use `continue-on-error: true` in `.github/workflows/release-installers.yml`. "Core stack" = Python 3.11, PySide6 (+ WebEngine), RDKit, Gemmi, Open Babel, Meeko, Dimorphite-DL, PDB2PQR, pyKVFinder, and PLIP.*
 
-| Component | Role | Installation |
-| :--- | :--- | :--- |
-| **`vina` / Python `vina`** | AutoDock Vina 1.2.x | Bundled / `conda-forge` (Unix) / 1-click installer |
-| **`smina`** | Smina docking & custom scoring | Isolated `micromamba` `smina_env` / standalone binary |
-| **`gnina`** | GNINA CNN-scored docking | Native Linux binary / 1-click private `CarbonDock-GNINA` WSL2 runtime (Windows) |
-| **`autodock4` / `autogrid4`** | AutoDock4 & AutoDock4Zn (parallel LGA) | CI native builds / Bioconda (`autodock` + `autogrid`) / 1-click installer |
-| **`fpocket`** | Cavity detector (Consensus partner) | `conda-forge` (Unix) / Windows WSL2 bridge / 1-click installer |
-| **`p2rank`** | Standalone ML pocket predictor plugin | 1-click installer in **Environment → Plugins** (Java 11+) |
-| **`pdbfixer`** | Opt-in selective receptor repair | 1-click installer (`conda-forge`: `pdbfixer + openmm`) |
-| **`posebusters` / `spyrmsd`** | Optional pose QC & symmetry RMSD | 1-click installer in **Environment → Plugins** |
-| **`prolif`** | Optional orthogonal interaction profiler | 1-click installer in **Environment → Plugins** |
-| **`admet-ai`** | Isolated optional ADMET plugin | 1-click isolated venv installer (RDKit fallback built in) |
-| **`obabel` / `pdb2pqr`** | Conversion & PROPKA protonation | Bundled in `environment.yml` |
-| **`pymol`** | Optional external 3D session viewer | Isolated `micromamba` `pymol_env` / system install |
-| **`AD4Zn.dat`** | Canonical AutoDock4Zn parameters | Bundled inside `src/carbondock/data/AD4Zn.dat` |
+| Component | Tier | Role | Installation |
+| :--- | :---: | :--- | :--- |
+| **`vina` / Python `vina`** | Core | AutoDock Vina 1.2.x | Bundled / `conda-forge` (Unix) / 1-click installer |
+| **`obabel` / `pdb2pqr`** | Core | Conversion & PROPKA protonation | Bundled in `environment.yml` |
+| **`smina`** | Recommended | Smina docking & custom scoring | Isolated `micromamba` `smina_env` / standalone binary |
+| **`gnina`** | Recommended | GNINA CNN-scored docking | Native Linux binary / 1-click private `CarbonDock-GNINA` WSL2 runtime (Windows) |
+| **`autodock4` / `autogrid4`** | Recommended | AutoDock4 & AutoDock4Zn (parallel LGA) | CI native builds / Bioconda (`autodock` + `autogrid`) / 1-click installer |
+| **`fpocket`** | Recommended | Cavity detector (Consensus partner) | `conda-forge` (Unix) / Windows WSL2 bridge / 1-click installer |
+| **`pdbfixer`** | Recommended | Selective receptor repair (with OpenMM) | 1-click installer (`conda-forge`: `pdbfixer + openmm`) |
+| **`posebusters` / `spyrmsd`** | Recommended | Pose QC & symmetry-corrected RMSD | 1-click installer in **Environment → Plugins** |
+| **`p2rank`** | Optional | Standalone ML pocket predictor plugin | 1-click installer in **Environment → Plugins** (Java 11+) |
+| **`prolif`** | Optional | Secondary interaction profiler | 1-click installer in **Environment → Plugins** |
+| **`admet-ai`** | Optional | Isolated ML ADMET plugin | 1-click isolated venv installer (RDKit fallback built in) |
+| **`pymol`** | Optional | External 3D session viewer | Isolated `micromamba` `pymol_env` / system install |
+| **`AD4Zn.dat`** | Core | Canonical AutoDock4Zn parameters | Bundled inside `src/carbondock/data/AD4Zn.dat` |
 
 ---
 

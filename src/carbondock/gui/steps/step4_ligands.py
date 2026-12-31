@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QInputDialog,
     QLabel,
     QMessageBox,
@@ -48,6 +47,7 @@ from carbondock.core.models import BoxMode, DockingMode, LigandItem, LigandStatu
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.viewers.molecule_2d_preview import LigandPreviewWidget
 from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
+from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
 from carbondock.gui.steps.medchem_filter_dialog import _MedChemFilterDialog
 from carbondock.gui.shell.table_utils import SortableTableWidgetItem
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
@@ -190,18 +190,7 @@ class LigandsStepWidget(QWidget):
         self.ligand_table.setHorizontalHeaderLabels(
             ["Use", "ID", "Name", "Fmt", "HA", "MW", "LogP", "QED", "Fsp3", "Alerts", "Chiral ?", "Tc (Ref)", "Status"]
         )
-        hdr_v = self.ligand_table.horizontalHeader()
-        for col in range(13):
-            hdr_v.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        self.ligand_table.setColumnWidth(0, 42)
-        self.ligand_table.setColumnWidth(1, 76)
-        self.ligand_table.setColumnWidth(2, 145)
-        self.ligand_table.setColumnWidth(3, 52)
-        for col in (4, 5, 6, 7, 8, 10, 11):
-            self.ligand_table.setColumnWidth(col, 66)
-        self.ligand_table.setColumnWidth(9, 86)
-        self.ligand_table.setColumnWidth(12, 86)
-        hdr_v.setStretchLastSection(True)
+        install_adaptive_table_columns(self.ligand_table, padding=12)
         self.ligand_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.ligand_table.setAlternatingRowColors(True)
         self.ligand_table.verticalHeader().setVisible(False)
@@ -613,6 +602,7 @@ class LigandsStepWidget(QWidget):
         finally:
             self.ligand_table.setSortingEnabled(was_sorting)
             self.ligand_table.blockSignals(False)
+        fit_adaptive_table_columns(self.ligand_table, padding=12)
         if not ligands:
             self.preview_widget.clear()
 

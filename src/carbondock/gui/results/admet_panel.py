@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -41,8 +40,10 @@ from carbondock.analysis.admet_service import (
     project_has_admet,
     recompute_admet_flags,
 )
+from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import LigandItem, Project
 from carbondock.core.project_io import save_project
+from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.viewers.image_viewer_dialog import SvgChartCard
@@ -123,6 +124,7 @@ class ADMETPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("admet_panel")
         self._project: Project | None = None
+        self._config: CarbonDockConfig | None = None
         self._selected_ligand: LigandItem | None = None
         self._theme = "light"
         self._populating_admet = False
@@ -334,6 +336,7 @@ class ADMETPanel(QWidget):
         self.admet_table.setAlternatingRowColors(True)
         self.admet_table.verticalHeader().setVisible(False)
         self.admet_table.setMinimumHeight(215)
+        install_adaptive_table_columns(self.admet_table, padding=14)
         al.addWidget(self.admet_table, 1)
 
         # Sub-tab 2: Physicochemical & Drug-Likeness Rules
@@ -360,6 +363,7 @@ class ADMETPanel(QWidget):
         self.params_table.setAlternatingRowColors(True)
         self.params_table.verticalHeader().setVisible(False)
         self.params_table.setMinimumHeight(215)
+        install_adaptive_table_columns(self.params_table, padding=14)
         pl.addWidget(self.params_table, 1)
 
         self.admet_sub_tabs.addTab(self.admet_card, "ADMET Endpoints (12)")
@@ -424,6 +428,10 @@ class ADMETPanel(QWidget):
         self._refresh_developability_strip()
         self._refresh_admet_table(sync_thresholds=False)
         self._refresh_params_table()
+
+    def set_config(self, config: CarbonDockConfig) -> None:
+        self._config = config
+        self._refresh_admet_table(sync_thresholds=True)
 
     def set_project(self, project: Project | None) -> None:
         self._project = project
@@ -508,13 +516,15 @@ class ADMETPanel(QWidget):
             self.log_message.emit("warning", f"Could not save project after ADMET edit: {exc}")
 
     def _sync_threshold_spinboxes(self, rows: list[tuple[LigandItem, dict[str, Any]]]) -> None:
+        default_hr = float(self._config.admet.high_risk_cutoff) if self._config is not None else 0.70
+        default_sol = float(self._config.admet.low_solubility_cutoff) if self._config is not None else -5.0
         custom: dict[str, Any] = {}
         for _lig, prof in rows:
             if isinstance(prof.get("custom_thresholds"), dict):
                 custom = prof["custom_thresholds"]
                 break
-        hr = float(custom.get("high_risk", 0.70)) if custom else 0.70
-        sol = float(custom.get("low_solubility", -5.0)) if custom else -5.0
+        hr = float(custom.get("high_risk", default_hr)) if custom else default_hr
+        sol = float(custom.get("low_solubility", default_sol)) if custom else default_sol
         self.admet_tox_spin.blockSignals(True)
         self.admet_sol_spin.blockSignals(True)
         self.admet_tox_spin.setValue(hr)
@@ -618,6 +628,9 @@ class ADMETPanel(QWidget):
                 if hi is not None and h_txt in _EP_TOOLTIPS:
                     hi.setToolTip(_EP_TOOLTIPS[h_txt])
 
+            if sync_thresholds:
+                self._sync_threshold_spinboxes(rows)
+
             if not rows:
                 self.admet_table.setRowCount(0)
                 self.export_admet_btn.setEnabled(False)
@@ -627,9 +640,6 @@ class ADMETPanel(QWidget):
                 self.admet_title_lbl.setText("ADMET Predictions")
                 repolish(self.admet_basis_pill)
                 return
-
-            if sync_thresholds:
-                self._sync_threshold_spinboxes(rows)
 
             bases = {str(prof.get("basis") or "ml_prediction") for _lig, prof in rows}
             if bases == {"rdkit_empirical"}:
@@ -683,20 +693,11 @@ class ADMETPanel(QWidget):
         finally:
             self._populating_admet = False
 
-        hdr = self.admet_table.horizontalHeader()
-        for col in range(len(headers)):
-            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-            if col == 0:
-                self.admet_table.setColumnWidth(col, 125)
-            elif col == 1:
-                self.admet_table.setColumnWidth(col, 88)
-            elif col == len(headers) - 2:
-                self.admet_table.setColumnWidth(col, 190)
-            elif col == len(headers) - 1:
-                self.admet_table.setColumnWidth(col, 165)
-            else:
-                self.admet_table.setColumnWidth(col, 80)
-        hdr.setStretchLastSection(True)
+        fit_adaptive_table_columns(
+            self.admet_table,
+            padding=14,
+            min_widths={len(headers) - 1: 120},
+        )
 
     def _refresh_params_table(self) -> None:
         ligs = self._project.ligands if self._project is not None else []
@@ -754,11 +755,7 @@ class ADMETPanel(QWidget):
                 elif c_idx == 18 and prof["alerts_count"] > 0:
                     item.setForeground(QColor(p["warning"]))
                 self.params_table.setItem(r_idx, c_idx, item)
-        hdr = self.params_table.horizontalHeader()
-        for col in range(len(_PARAMS_HEADERS)):
-            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-            self.params_table.setColumnWidth(col, 120 if col == 0 else (92 if col in (10, 18) else 66))
-        hdr.setStretchLastSection(True)
+        fit_adaptive_table_columns(self.params_table, padding=14)
 
     def _on_thresholds_changed(self) -> None:
         if self._project is None or self._populating_admet:
@@ -779,10 +776,12 @@ class ADMETPanel(QWidget):
         self.project_data_changed.emit()
 
     def _reset_thresholds(self) -> None:
+        default_hr = float(self._config.admet.high_risk_cutoff) if self._config is not None else 0.70
+        default_sol = float(self._config.admet.low_solubility_cutoff) if self._config is not None else -5.0
         self.admet_tox_spin.blockSignals(True)
         self.admet_sol_spin.blockSignals(True)
-        self.admet_tox_spin.setValue(0.70)
-        self.admet_sol_spin.setValue(-5.0)
+        self.admet_tox_spin.setValue(default_hr)
+        self.admet_sol_spin.setValue(default_sol)
         self.admet_tox_spin.blockSignals(False)
         self.admet_sol_spin.blockSignals(False)
         self._on_thresholds_changed()

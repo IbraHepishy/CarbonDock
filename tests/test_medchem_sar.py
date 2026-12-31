@@ -333,3 +333,45 @@ def test_sar_svg_charts_have_legends_guidance_and_valid_xml(tmp_path: Path) -> N
     assert "Top 3" in svgs["bar"] and "Erlotinib_Renamed" in svgs["bar"]
     assert "Green zone = favorable" in svgs["dist"]
     assert "H-Bond" in svgs["hot"] and "conserved binding-site anchor" in svgs["hot"]
+
+
+@pytest.mark.unit
+def test_admet_config_roundtrip_and_predict_settings(tmp_path: Path) -> None:
+    """Verify ADMETConfig JSON round-trip and predict_admet_for_project honors backend, cache & cutoffs."""
+    from carbondock.analysis.admet_service import predict_admet_for_project
+    from carbondock.core.config import ADMETConfig, CarbonDockConfig
+    from carbondock.core.models import LigandItem, Project
+    from carbondock.core.project_io import create_project_dirs
+
+    cfg = CarbonDockConfig(
+        admet=ADMETConfig(
+            backend="rdkit",
+            use_cache=False,
+            timeout_s=120,
+            high_risk_cutoff=0.40,
+            low_solubility_cutoff=-2.0,
+        )
+    )
+    loaded = CarbonDockConfig.from_dict(cfg.to_dict())
+    assert loaded.admet == cfg.admet
+
+    proj = Project(name="ADMETSettingsTest", location=tmp_path)
+    create_project_dirs(proj)
+    lig = LigandItem(
+        id="lig_1",
+        name="Aspirin",
+        source_path=tmp_path / "l1.sdf",
+        format="sdf",
+        smiles="CC(=O)Oc1ccccc1C(=O)O",
+    )
+    proj.add_ligand(lig)
+
+    results = predict_admet_for_project(proj, config=loaded, save=False)
+    assert "lig_1" in results
+    prof = results["lig_1"]
+    assert prof["basis"] == "rdkit_empirical"
+    assert prof.get("custom_thresholds") == {
+        "high_risk": 0.4,
+        "caution": 0.2,
+        "low_solubility": -2.0,
+    }

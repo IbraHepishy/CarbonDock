@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -44,6 +43,7 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingBox, DockingMode, Project, Receptor
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
+from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
 from carbondock.gui.steps.receptor_repair_dialog import ReceptorRepairDialog
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 from carbondock.gui.controllers.workers import FunctionWorker
@@ -197,7 +197,7 @@ class ReceptorStepWidget(QWidget):
         self.cofactor_table = QTableWidget(0, 4, cof_box)
         self.cofactor_table.setObjectName("step3_table_cofactors")
         self.cofactor_table.setHorizontalHeaderLabels(["Keep", "Chain", "Residue", "Atoms"])
-        self.cofactor_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        install_adaptive_table_columns(self.cofactor_table, padding=14)
         self.cofactor_table.verticalHeader().setVisible(False)
         self.cofactor_table.setMinimumHeight(130)
         cof_lay.addWidget(self.cofactor_table)
@@ -208,7 +208,7 @@ class ReceptorStepWidget(QWidget):
         self.metal_table = QTableWidget(0, 4, met_box)
         self.metal_table.setObjectName("step3_table_metals")
         self.metal_table.setHorizontalHeaderLabels(["Keep", "Chain", "Ion", "Charge"])
-        self.metal_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        install_adaptive_table_columns(self.metal_table, padding=14)
         self.metal_table.verticalHeader().setVisible(False)
         self.metal_table.setMinimumHeight(130)
         met_lay.addWidget(self.metal_table)
@@ -221,7 +221,7 @@ class ReceptorStepWidget(QWidget):
         self.ligand_het_table = QTableWidget(0, 4, cc_box)
         self.ligand_het_table.setObjectName("step3_table_ligands")
         self.ligand_het_table.setHorizontalHeaderLabels(["Chain", "Residue", "Heavy Atoms", "Action"])
-        self.ligand_het_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        install_adaptive_table_columns(self.ligand_het_table, padding=14)
         self.ligand_het_table.verticalHeader().setVisible(False)
         self.ligand_het_table.setMinimumHeight(120)
         cc_lay.addWidget(self.ligand_het_table)
@@ -647,6 +647,9 @@ class ReceptorStepWidget(QWidget):
             self._ligand_buttons.append((btn, item))
             self.ligand_het_table.setCellWidget(r, 3, btn)
         self.refresh_reference_buttons()
+        fit_adaptive_table_columns(self.cofactor_table, padding=14)
+        fit_adaptive_table_columns(self.metal_table, padding=14)
+        fit_adaptive_table_columns(self.ligand_het_table, padding=14)
 
         self.chains_summary_lbl.setText(
             f"Active chains: {', '.join(chains) if chains else 'All'} | "

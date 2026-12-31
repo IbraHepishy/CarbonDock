@@ -147,6 +147,23 @@ class PLIPConfig:
 
 
 @dataclass
+class ProLIFConfig:
+    interaction_preset: str = "default"  # "default" | "extended" | "all"
+    vicinity_cutoff: float = 6.0
+    count: bool = False
+    implicit_hydrogens: bool = False
+
+
+@dataclass
+class ADMETConfig:
+    backend: str = "auto"  # "auto" | "admet-ai" | "rdkit"
+    use_cache: bool = True
+    timeout_s: int = 300
+    high_risk_cutoff: float = 0.70
+    low_solubility_cutoff: float = -5.0
+
+
+@dataclass
 class BatchConfig:
     max_parallel_ligands: int = 1
     box_sizing: str = "largest_ligand"
@@ -188,6 +205,8 @@ class CarbonDockConfig:
     consensus: ConsensusConfig = field(default_factory=ConsensusConfig)
     protonation: ProtonationConfig = field(default_factory=ProtonationConfig)
     plip: PLIPConfig = field(default_factory=PLIPConfig)
+    prolif: ProLIFConfig = field(default_factory=ProLIFConfig)
+    admet: ADMETConfig = field(default_factory=ADMETConfig)
     batch: BatchConfig = field(default_factory=BatchConfig)
     log: LogConfig = field(default_factory=LogConfig)
     ui: UIConfig = field(default_factory=UIConfig)
@@ -240,6 +259,8 @@ class CarbonDockConfig:
             consensus=ConsensusConfig(**_filter_dataclass_kwargs(ConsensusConfig, data.get("consensus"))),
             protonation=ProtonationConfig(**_filter_dataclass_kwargs(ProtonationConfig, data.get("protonation"))),
             plip=PLIPConfig(**_filter_dataclass_kwargs(PLIPConfig, data.get("plip"))),
+            prolif=ProLIFConfig(**_filter_dataclass_kwargs(ProLIFConfig, data.get("prolif"))),
+            admet=ADMETConfig(**_filter_dataclass_kwargs(ADMETConfig, data.get("admet"))),
             batch=BatchConfig(**_filter_dataclass_kwargs(BatchConfig, data.get("batch"))),
             log=LogConfig(**_filter_dataclass_kwargs(LogConfig, data.get("log"))),
             ui=UIConfig(

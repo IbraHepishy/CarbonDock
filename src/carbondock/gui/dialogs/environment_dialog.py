@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -32,26 +31,32 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.installer import build_install_plan, get_plugins_install_dir, install_component
 from carbondock.core.paths import ToolRegistry, check_python_dependencies, has_python_vina
 from carbondock.core.wsl_bridge import is_wsl_uri, uninstall_wsl_gnina_runtime
+from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 from carbondock.gui.controllers.workers import FunctionWorker
 
-_OPTIONAL_TOOLS = frozenset({
+_RECOMMENDED_TOOLS = frozenset({
     "smina",
     "gnina",
+    "autodock4",
+    "autogrid4",
     "fpocket",
-    "p2rank",
-    "pymol",
-    "Bio",
-    "pandas",
-    "pdbfixer",
-    "prolif",
     "posebusters",
     "spyrmsd",
+    "pdbfixer",
     "dimorphite-dl",
-    "admet-ai",
     "gemmi",
     "PySide6-WebEngine",
+    "Bio",
+    "pandas",
+})
+
+_OPTIONAL_TOOLS = frozenset({
+    "p2rank",
+    "pymol",
+    "prolif",
+    "admet-ai",
 })
 
 
@@ -234,12 +239,7 @@ class _EnvironmentTab(QWidget):
     def _make_table(self) -> QTableWidget:
         tbl = QTableWidget(0, 5, self)
         tbl.setHorizontalHeaderLabels(["Category", "Component", "Status / Path", "Citation", "Action"])
-        header = tbl.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        install_adaptive_table_columns(tbl, padding=14)
         tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         tbl.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         tbl.setAlternatingRowColors(True)
@@ -439,7 +439,7 @@ class _EnvironmentTab(QWidget):
                 if col == 2:
                     if available:
                         cell.setForeground(QColor(p["success"]))
-                    elif comp in _OPTIONAL_TOOLS:
+                    elif comp in _OPTIONAL_TOOLS or comp in _RECOMMENDED_TOOLS:
                         cell.setForeground(QColor(p["warning"]))
                     else:
                         cell.setForeground(QColor(p["danger"]))
@@ -479,6 +479,7 @@ class _EnvironmentTab(QWidget):
                 empty_cell = QTableWidgetItem("")
                 empty_cell.setFlags(empty_cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 tbl.setItem(idx, 4, empty_cell)
+        fit_adaptive_table_columns(tbl, padding=14)
 
     def refresh(self) -> None:
         import importlib.metadata
@@ -505,10 +506,14 @@ class _EnvironmentTab(QWidget):
             else:
                 status = "NOT FOUND"
                 available = False
-            row = ("Plugin Binary" if name in {"p2rank", "pymol"} else "Binary / Data", name, status, True, available)
             if name in {"p2rank", "pymol"}:
+                row = ("Optional Plugin", name, status, True, available)
                 plugin_rows.append(row)
+            elif name in {"smina", "gnina", "autodock4", "autogrid4", "fpocket"}:
+                row = ("Docking / Pocket Engine", name, status, True, available)
+                conda_rows.append(row)
             else:
+                row = ("Binary / Data", name, status, True, available)
                 conda_rows.append(row)
 
         for pkg, ver in py_deps.items():
@@ -524,9 +529,10 @@ class _EnvironmentTab(QWidget):
                     dl_ver = "installed"
         except (ImportError, ModuleNotFoundError, ValueError):
             dl_ver = None
-        pip_rows.append(("Python Package", "dimorphite-dl", dl_ver if dl_ver else "optional — missing", False, dl_ver is not None))
+        pip_rows.append(("Python Package", "dimorphite-dl", dl_ver if dl_ver else "recommended — missing", False, dl_ver is not None))
 
-        # Optional plugins
+        # Recommended tools & optional plugins
+        recommended_plugin_keys = {"pdbfixer", "PySide6-WebEngine", "posebusters", "spyrmsd"}
         for plugin_key, mod_probe in (
             ("pdbfixer", "pdbfixer"),
             ("prolif", "prolif"),
@@ -535,8 +541,9 @@ class _EnvironmentTab(QWidget):
             ("spyrmsd", "spyrmsd"),
             ("admet-ai", None),
         ):
+            is_rec = plugin_key in recommended_plugin_keys
             available = False
-            status = "optional — not installed"
+            status = "recommended — not installed" if is_rec else "optional — not installed"
             if plugin_key == "PySide6-WebEngine":
                 from carbondock.gui.viewers.viewer_3d import _load_qwebengineview_cls
 
@@ -544,7 +551,7 @@ class _EnvironmentTab(QWidget):
                     available = True
                     status = "installed"
                 else:
-                    status = "optional — unavailable (use Open 3D in Browser or Install...)"
+                    status = "recommended — unavailable (use Open 3D in Browser or Install...)"
             elif mod_probe is not None:
                 try:
                     spec = importlib.util.find_spec(mod_probe)
@@ -579,7 +586,9 @@ class _EnvironmentTab(QWidget):
                 if configured and Path(configured).is_file():
                     available = True
                     status = str(configured)
-            plugin_rows.append(("Optional Plugin", plugin_key, status, plugin_key == "admet-ai", available))
+            plugin_rows.append(
+                ("Recommended Tool" if is_rec else "Optional Plugin", plugin_key, status, plugin_key == "admet-ai", available)
+            )
 
         seen_cit_keys: set[str] = set()
         self._available_citations = []

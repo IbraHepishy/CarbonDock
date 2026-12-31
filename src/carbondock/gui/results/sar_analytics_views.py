@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -34,6 +33,7 @@ from carbondock.analysis.medchem_sar import (
     set_ligand_experimental_assay,
 )
 from carbondock.core.project_io import save_project
+from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
 from carbondock.gui.theme import get_palette, repolish
 from carbondock.gui.theme.icons import svg_icon
 
@@ -60,8 +60,7 @@ def _configure_interactive_table(table: QTableWidget) -> None:
     table.setAlternatingRowColors(True)
     table.verticalHeader().setVisible(False)
     table.setMinimumHeight(110)
-    hdr = table.horizontalHeader()
-    hdr.setStretchLastSection(True)
+    install_adaptive_table_columns(table, padding=14)
 
 
 def _persist_project_safely(panel: SARChartsPanel) -> None:
@@ -323,11 +322,7 @@ def refresh_pareto_table(panel: SARChartsPanel) -> None:
                 else Qt.AlignmentFlag.AlignCenter
             )
             panel.pareto_table.setItem(r_idx, c_idx, item)
-    hdr = panel.pareto_table.horizontalHeader()
-    for col, width in enumerate((62, 180, 105, 118, 68, 72, 100)):
-        hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        panel.pareto_table.setColumnWidth(col, width)
-    hdr.setStretchLastSection(True)
+    fit_adaptive_table_columns(panel.pareto_table, padding=14)
 
 
 def refresh_cliffs_table(panel: SARChartsPanel) -> None:
@@ -366,11 +361,7 @@ def refresh_cliffs_table(panel: SARChartsPanel) -> None:
             if c_idx == 4 and pair["is_cliff"]:
                 item.setForeground(QColor(p["warning"]))
             panel.cliffs_table.setItem(r_idx, c_idx, item)
-    hdr = panel.cliffs_table.horizontalHeader()
-    for col, width in enumerate((210, 78, 82, 72, 62, 66, 105)):
-        hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        panel.cliffs_table.setColumnWidth(col, width)
-    hdr.setStretchLastSection(True)
+    fit_adaptive_table_columns(panel.cliffs_table, padding=14)
 
 
 def refresh_rgroup_table(panel: SARChartsPanel) -> None:
@@ -409,11 +400,7 @@ def refresh_rgroup_table(panel: SARChartsPanel) -> None:
             item = QTableWidgetItem(txt)
             item.setToolTip(txt)
             panel.rgroup_table.setItem(r_idx, c_idx, item)
-    hdr = panel.rgroup_table.horizontalHeader()
-    panel.rgroup_table.resizeColumnsToContents()
-    for col in range(len(headers)):
-        hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-    hdr.setStretchLastSection(True)
+    fit_adaptive_table_columns(panel.rgroup_table, padding=14)
 
 
 def refresh_assays_table(panel: SARChartsPanel) -> None:
@@ -466,11 +453,7 @@ def refresh_assays_table(panel: SARChartsPanel) -> None:
     finally:
         panel._populating_assays = False
 
-    hdr = panel.assays_table.horizontalHeader()
-    for col, width in enumerate((140, 82, 64, 86, 66, 98, 68, 68, 150)):
-        hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        panel.assays_table.setColumnWidth(col, width)
-    hdr.setStretchLastSection(True)
+    fit_adaptive_table_columns(panel.assays_table, padding=14)
 
 
 def _cell_text(table: QTableWidget, row: int, col: int) -> str:

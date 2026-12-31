@@ -135,6 +135,9 @@ class ResultsTab(QWidget):
         plip_xml_cb: QCheckBox
         plip_pse_cb: QCheckBox
         rmsd_cutoff_spin: QDoubleSpinBox
+        prolif_preset_combo: QComboBox
+        prolif_vicinity_spin: QDoubleSpinBox
+        admet_backend_combo: QComboBox
 
     def __init__(self, parent: QWidget | None = None, config: CarbonDockConfig | None = None) -> None:
         super().__init__(parent)
@@ -164,6 +167,12 @@ class ResultsTab(QWidget):
         self.plip_pse_cb.setChecked(cfg.plip.generate_pse)
         self.plip_batch_spin.setValue(max(1, cfg.plip.top_n_poses))
         self.rmsd_cutoff_spin.setValue(cfg.consensus.pose_rmsd_cutoff)
+        idx_pp = self.prolif_preset_combo.findData(cfg.prolif.interaction_preset)
+        self.prolif_preset_combo.setCurrentIndex(idx_pp if idx_pp >= 0 else 0)
+        self.prolif_vicinity_spin.setValue(float(cfg.prolif.vicinity_cutoff))
+        idx_ab = self.admet_backend_combo.findData(cfg.admet.backend)
+        self.admet_backend_combo.setCurrentIndex(idx_ab if idx_ab >= 0 else 0)
+        self.admet_panel.set_config(cfg)
         idx = self.consensus_method_combo.findData(cfg.consensus.method)
         if idx >= 0:
             self.consensus_method_combo.blockSignals(True)

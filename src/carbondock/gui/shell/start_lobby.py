@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -34,6 +33,7 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingMode, Project
 from carbondock.core.project_io import create_project_dirs, load_project, resolve_project_path, save_project
 from carbondock.gui.shell.busy_indicator import MolecularSpinnerWidget, are_animations_enabled
+from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
 from carbondock.gui.theme.chemistry_backdrop import ChemistryBackdropWidget
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
@@ -413,11 +413,8 @@ class StartLobbyWidget(QWidget):
         self.recent_table.setAlternatingRowColors(True)
         self.recent_table.setMinimumHeight(180)
         hh = self.recent_table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        install_adaptive_table_columns(self.recent_table, padding=16)
         oc_lay.addWidget(self.recent_table, 1)
 
         self.empty_recent_lbl = QLabel(
@@ -686,6 +683,7 @@ class StartLobbyWidget(QWidget):
 
         self.recent_count_lbl.setText(str(visible))
         self.empty_recent_lbl.setVisible(visible == 0)
+        fit_adaptive_table_columns(self.recent_table, padding=16)
         if visible > 0 and self.recent_table.currentRow() < 0:
             self.recent_table.selectRow(0)
         self._update_launch_cta()

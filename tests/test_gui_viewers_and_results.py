@@ -287,10 +287,9 @@ def test_qtbot_right_inspector_docks_loading_and_1280x720_invariants(qtbot, tmp_
         win.results_tab.toggle_details_btn.setChecked(True)
         assert not win.results_tab.detail_splitter.isHidden()
 
-        win.right_inspector.btn_tab_6d_ev.click()
-        assert win.right_inspector.results_2d_inner.currentIndex() == 1
-        win.right_inspector.btn_tab_2d_inter.click()
-        assert win.right_inspector.results_2d_inner.currentIndex() == 0
+        assert not hasattr(win.right_inspector, "btn_tab_6d_ev")
+        assert win.results_tab.detail_tabs.count() == 2
+        assert win.results_tab.poses_box.parentWidget() is win.results_tab.detail_splitter
         win.right_inspector.show_results_context(proj, lig, lig.target_poses[0], rep)
         inter_svg = win.right_inspector.interaction_diagram.export_svg(tmp_path / "inter.svg").read_text(encoding="utf-8")
         assert "<svg" in inter_svg and "MET769" in inter_svg
@@ -804,3 +803,43 @@ def test_qtbot_sar_panel_assays_editing_and_live_controls(qtbot, tmp_path: Path)
     finally:
         tab.close()
         tab.deleteLater()
+
+
+@pytest.mark.gui
+def test_qtbot_settings_admet_page_and_results_backend_sync(qtbot) -> None:
+    """Verify Global Settings ADMET page and ResultsTab Step 8 ADMET backend combo stay synced."""
+    from carbondock.gui.dialogs.settings_panel import SettingsTab
+    from carbondock.gui.results.results_panel import ResultsTab
+
+    cfg = CarbonDockConfig()
+    settings = SettingsTab(config=cfg)
+    qtbot.addWidget(settings)
+    res_tab = ResultsTab(config=cfg)
+    qtbot.addWidget(res_tab)
+    try:
+        labels = [settings.category_list.item(i).text() for i in range(settings.category_list.count())]
+        assert "ADMET" in labels
+        settings.category_list.setCurrentRow(labels.index("ADMET"))
+        assert settings.admet_backend.objectName() == "settings_admet_backend"
+        settings.admet_backend.setCurrentIndex(settings.admet_backend.findData("rdkit"))
+        settings.admet_use_cache.setChecked(False)
+        settings.admet_timeout.setValue(180)
+        settings.admet_high_risk.setValue(0.55)
+        settings.admet_low_sol.setValue(-4.0)
+
+        updated = settings.current_config()
+        assert updated.admet.backend == "rdkit"
+        assert updated.admet.use_cache is False
+        assert updated.admet.timeout_s == 180
+        assert updated.admet.high_risk_cutoff == pytest.approx(0.55)
+        assert updated.admet.low_solubility_cutoff == pytest.approx(-4.0)
+
+        res_tab.apply_config(updated)
+        assert res_tab.admet_backend_combo.currentData() == "rdkit"
+        assert res_tab.admet_panel.admet_tox_spin.value() == pytest.approx(0.55)
+        assert res_tab.admet_panel.admet_sol_spin.value() == pytest.approx(-4.0)
+    finally:
+        settings.close()
+        settings.deleteLater()
+        res_tab.close()
+        res_tab.deleteLater()

@@ -547,13 +547,13 @@ class TestGuiWorkbench(unittest.TestCase):
             finally:
                 step2.close()
 
-        # Settings sidebar has 7 categories synced with QStackedWidget & optimized defaults
+        # Settings sidebar has 8 categories synced with QStackedWidget & optimized defaults
         default_cfg = CarbonDockConfig()
         st = SettingsTab(config=default_cfg)
         try:
-            self.assertEqual(st.category_list.count(), 7)
-            self.assertEqual(st.pages_stack.count(), 7)
-            for idx in range(7):
+            self.assertEqual(st.category_list.count(), 8)
+            self.assertEqual(st.pages_stack.count(), 8)
+            for idx in range(8):
                 st.category_list.setCurrentRow(idx)
                 self.assertEqual(st.pages_stack.currentIndex(), idx)
             self.assertEqual(st.vina_exh.value(), 8)
@@ -835,24 +835,30 @@ if __name__ == "__main__":
 
 
 def test_qtbot_startup_environment_dialog(qtbot) -> None:
-    """Verify first-run StartupEnvironmentDialog lists required/optional tools and persists dismissal."""
+    """Verify 4-tab StartupEnvironmentDialog tiers required, recommended, optional, and all tools."""
     from carbondock.gui.dialogs.startup_check_dialog import StartupEnvironmentDialog, inspect_startup_components
 
-    cfg = CarbonDockConfig()
-    tools = ToolRegistry()
+    cfg, tools = CarbonDockConfig(), ToolRegistry()
     data = inspect_startup_components(cfg, tools)
-    assert len(data["required"]) >= 5 and len(data["optional"]) >= 5
-
+    assert len(data["required"]) >= 9 and len(data["recommended"]) >= 6 and len(data["optional"]) >= 4
+    assert len(data["all"]) == len(data["required"]) + len(data["recommended"]) + len(data["optional"])
+    rec_keys = {item["key"] for item in data["recommended"]}
+    opt_keys = {item["key"] for item in data["optional"]}
+    assert {"gnina", "smina", "autodock4", "autogrid4", "posebusters", "spyrmsd", "pdbfixer", "fpocket"}.issubset(rec_keys)
+    assert rec_keys.isdisjoint(opt_keys) and {"prolif", "admet-ai", "p2rank", "pymol"}.issubset(opt_keys)
     dlg = StartupEnvironmentDialog(cfg, tools)
     qtbot.addWidget(dlg)
     try:
-        assert dlg.required_table.rowCount() == len(data["required"])
-        assert dlg.optional_table.rowCount() == len(data["optional"])
+        assert dlg.tabs.count() == 4 and dlg.required_table.rowCount() == len(data["required"])
+        assert dlg.recommended_table.rowCount() == len(data["recommended"])
+        assert dlg.optional_table.rowCount() == len(data["optional"]) and dlg.all_table.rowCount() == len(data["all"])
+        dlg.search_edit.setText("gnina")
+        assert sum(not dlg.all_table.isRowHidden(r) for r in range(dlg.all_table.rowCount())) == 1
+        dlg.search_edit.clear()
         dlg.show_again_cb.setChecked(False)
         with patch.object(cfg, "save") as mock_save:
             dlg.accept()
-        assert cfg.ui.first_run_check_done is True
-        mock_save.assert_called_once()
+        assert cfg.ui.first_run_check_done is True and mock_save.call_count == 1
     finally:
         dlg.close()
         dlg.deleteLater()

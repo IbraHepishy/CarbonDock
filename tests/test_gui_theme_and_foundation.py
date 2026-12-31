@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
@@ -545,3 +546,44 @@ def test_qtbot_step4_rename_ligand_and_step3_no_double_repaired_suffix(qtbot, tm
     recs = extract_sar_records(proj)
     svg = render_engine_correlation_svg(recs)
     assert "Sorafenib" in svg and "raw_file_001" not in svg
+
+
+@pytest.mark.gui
+def test_qtbot_adaptive_table_columns_content_fit_and_equal_expand(qtbot) -> None:
+    """Verify columns keep content widths when narrow and expand equally when viewport is wider."""
+    from PySide6.QtWidgets import QPushButton, QTableWidget, QTableWidgetItem
+    from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
+
+    tbl = QTableWidget(2, 4)
+    tbl.setHorizontalHeaderLabels(["A", "Longer Header", "HiddenCol", "Action"])
+    tbl.setItem(0, 0, QTableWidgetItem("short"))
+    tbl.setItem(0, 1, QTableWidgetItem("somewhat longer cell text"))
+    tbl.setItem(0, 2, QTableWidgetItem("hidden value"))
+    btn = QPushButton("Install Component…", tbl)
+    tbl.setCellWidget(0, 3, btn)
+    tbl.setColumnHidden(2, True)
+    install_adaptive_table_columns(tbl, padding=14)
+    qtbot.addWidget(tbl)
+
+    # 1. Narrow viewport: columns stay at exact content widths without crushing
+    tbl.resize(200, 160)
+    tbl.show()
+    qtbot.wait(20)
+    base_widths = fit_adaptive_table_columns(tbl, padding=14)
+    visible = [0, 1, 3]
+    content_total = sum(base_widths[c] for c in visible)
+    assert tbl.viewport().width() < content_total
+    for c in visible:
+        assert tbl.columnWidth(c) == base_widths[c]
+    # Embedded button sizeHint must fit without clipping
+    assert tbl.columnWidth(3) >= max(btn.sizeHint().width(), btn.minimumSizeHint().width())
+
+    # 2. Wide viewport: extra space distributed equally across visible columns only
+    target_w = content_total + 150
+    tbl.resize(target_w + 40, 160)
+    qtbot.wait(30)
+    avail = tbl.viewport().width()
+    assert avail > content_total
+    deltas = [tbl.columnWidth(c) - base_widths[c] for c in visible]
+    assert sum(tbl.columnWidth(c) for c in visible) == avail
+    assert max(deltas) - min(deltas) <= 1

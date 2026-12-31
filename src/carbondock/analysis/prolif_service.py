@@ -224,6 +224,10 @@ def analyze_pose_prolif(
     ligand_name: str = "",
     receptor_name: str = "",
     pose_id: int = 1,
+    interaction_preset: str = "default",
+    vicinity_cutoff: float = 6.0,
+    count: bool = False,
+    implicit_hydrogens: bool = False,
 ) -> PLIPReport:
     """Compute standardized protein-ligand interactions using optional ProLIF + MDAnalysis.
 
@@ -263,7 +267,24 @@ def analyze_pose_prolif(
     rd_mol = _repair_mol_for_prolif(rd_mol, Chem)
     lig_mol = plf.Molecule.from_rdkit(rd_mol)
 
-    fp = plf.Fingerprint()
+    preset = str(interaction_preset or "default").strip().lower()
+    resolved_interactions: Any = None
+    if preset == "all":
+        resolved_interactions = "all"
+    elif preset == "extended":
+        avail = set(plf.Fingerprint.list_available()) if hasattr(plf.Fingerprint, "list_available") else set()
+        base_set = [
+            "Hydrophobic", "HBDonor", "HBAcceptor", "PiStacking",
+            "Anionic", "Cationic", "CationPi", "PiCation", "VdWContact",
+            "XBAcceptor", "XBDonor", "MetalAcceptor", "MetalDonor",
+        ]
+        resolved_interactions = [k for k in base_set if not avail or k in avail]
+    fp = plf.Fingerprint(
+        interactions=resolved_interactions,
+        count=bool(count),
+        vicinity_cutoff=float(vicinity_cutoff),
+        implicit_hydrogens=bool(implicit_hydrogens),
+    )
     fp.run_from_iterable([lig_mol], prot)
     df = fp.to_dataframe()
     records: list[dict[str, Any]] = []

@@ -125,7 +125,7 @@ Context adapts automatically per step:
 | **Step 3 — Receptor** | 3D protein structure only | 1-letter **Sequence Viewer** with pocket highlights & missing-residue gaps |
 | **Steps 4–5 — Ligands / Prep** | 3D ligand conformer | **2D Kekulé depiction** (duplicate inline previews hide while inspector is open) |
 | **Step 6 — Pocket & Box** | 3D protein + auto-extracted orange co-crystal ligand + cyan wireframe search box | **Residue-only 2D Pocket Diagram** (real 2D ligand center, `Chain` + role class pills, **no** distance lines/Å clutter, SVG exportable) |
-| **Step 8 — Results** | Always-visible 3D pose with labeled PLIP/ProLIF interactions | Organic **2D Interaction Diagram** (transparent Kekulé center, LigPlot hydrophobic eyelash arcs, capsule pills) + **6-Dimension Evidence Profile** toggle |
+| **Step 8 — Results** | Always-visible 3D pose with labeled PLIP/ProLIF interactions | Organic **2D Interaction Diagram** (transparent Kekulé center, LigPlot hydrophobic eyelash arcs, capsule pills) |
 
 > **Open 3D in Browser:** Renders the active scene inside a full-viewport (`100vw × 100vh`) HTML page served temporarily via loopback `127.0.0.1` so Chromium/Brave browsers render WebGL reliably without `file://` restrictions.
 
@@ -143,16 +143,23 @@ Context adapts automatically per step:
 
 ## 5. Environment Manager, Plugins & Settings
 
+### First-Start Setup & Tool Readiness Guide (4 Tabs)
+On first launch (or anytime from **Settings → Run Startup Library Check…** / header info menu), CarbonDock opens a 4-tab Setup Guide categorizing every dependency by tier:
+1. **`Core Required`:** `AutoDock Vina`, `RDKit`, `Open Babel`, `Meeko`, `PDB2PQR / PROPKA`, `PLIP`, `Gemmi`, `Dimorphite-DL`, `pyKVFinder`, `PySide6 WebEngine`, `XlsxWriter`.
+2. **`Recommended Engines & Validation`:** `GNINA`, `Smina`, `AutoDock4`, `AutoGrid4`, `PoseBusters`, `spyrmsd`, `PDBFixer`, and `fpocket`.
+3. **`Optional Extras`:** `ProLIF`, `ADMET-AI` (RDKit empirical fallback built in), `P2Rank` (Java 11+), and `PyMOL`.
+4. **`All Tools`:** Searchable unified table showing every component with tier, purpose, status, and 1-click install action.
+
 ### Environment Manager (3 Tabs)
 Open from the header **Environment** button or click **`Install Now...`** inside any missing-dependency popup:
-1. **`Conda / Binaries`:** `vina`, `smina`, `gnina`, `autodock4`, `autogrid4`, `fpocket`, `obabel`, `pdb2pqr`, `pymol`, `AD4Zn.dat`. On **Windows**, CarbonDock supports a 1-click private **`CarbonDock-GNINA` WSL2 runtime** (`wsl://` bridge) and isolated `micromamba` `smina_env` / `pymol_env` environments.
+1. **`Conda / Binaries`:** `vina`, `smina`, `gnina`, `autodock4`, `autogrid4`, `fpocket`, `obabel`, `pdb2pqr`, `AD4Zn.dat`. On **Windows**, CarbonDock supports a 1-click private **`CarbonDock-GNINA` WSL2 runtime** (`wsl://` bridge) and isolated `micromamba` `smina_env` / `pymol_env` environments.
 2. **`Python (pip)`:** `PySide6`, `Bio`, `rdkit`, `gemmi`, `meeko`, `openbabel`, `plip`, `pyKVFinder`, `dimorphite-dl`, `scipy`, `pandas`, `lxml`, `xlsxwriter`, `numpy`.
-3. **`Plugins`:** Standalone **`p2rank`** (ML pocket predictor, requires Java 11+), optional **`pdbfixer`** (`pdbfixer + openmm` from `conda-forge`), **`posebusters`**, **`spyrmsd`**, **`prolif`**, and isolated **`admet-ai`** (falls back gracefully to RDKit-computed ADMET descriptors when not installed).
+3. **`Plugins`:** Recommended tools (`pdbfixer` with `openmm`, `posebusters`, `spyrmsd`, `PySide6-WebEngine`) and optional plugins (`p2rank` requiring Java 11+, `prolif`, isolated `admet-ai` with RDKit fallback, and `pymol`).
 
 Features: **Browse...** custom binary paths, **Install... / Reinstall** with resumable download progress & cancel, **Scan Folder for Tools...** (recursive discovery), and clickable paper citations.
 
 ### Global Defaults vs. Per-Project `Step Settings`
-- **Global Default Settings** (header **Settings**, 7 sidebar categories) writes `~/.config/carbondock/config.json` and applies to **new** projects only.
+- **Global Default Settings** (header **Settings**, 8 sidebar categories including **Interactions** for PLIP + ProLIF and **ADMET** for backend/cache/timeout/threshold defaults) writes `~/.config/carbondock/config.json` and applies to **new** projects only.
 - **Collapsible `Step Settings`** on each Advanced step displays the parameters active for the **current** project (stored inside `project.carbondock.json` and `<project>.cdock`) so changing defaults never silently mutates existing projects. Click **`Save as Default`** to promote a step's settings to `config.json`.
 - **Key Out-of-the-Box Defaults:** `exhaustiveness = 8`, `num_poses = 9`, `seed = 42` across Vina/Smina/GNINA/AD4 (`AD4 ga_run = 20`, CPU threads capped at `min(8, host CPUs)`), `protonation.program = "auto"` (`Dimorphite-DL` if installed, else Open Babel), `PDB2PQR forcefield = AMBER`, `pH = 7.4`, `consensus.method = "ecr"`, `pose_rmsd_cutoff = 2.0 Å`.
 
@@ -214,7 +221,7 @@ Choose one box mode:
 1. **`Docking & Poses`:**
    - Single or consensus ranking table (switch between **ECR**, **Mean Rank**, and **Z-Score** live without re-docking).
    - Pose chip selector bar, GNINA columns (`GNINA Affinity`, `CNN Score`, `CNN Affinity`, `CNN_VS`, `GNINA Intramol`), `Est. Ki`, computational efficiency indices (`cLE`, `cLLE`, `cBEI`, `cSEI`), `QED`, `Ref RMSD (Å)`, and **Pose Audit** badge.
-   - Collapsible bottom detail drawer with **PLIP / Batch PLIP** table (H-bonds, hydrophobic, $\pi$–$\pi$, cation–$\pi$, salt bridges, halogen bonds, metal complexes, water bridges) and **6-Dimension Evidence Profile**.
+   - Collapsible bottom detail drawer placing **`Poses`** beside **`Interactions` (`PLIP` / `ProLIF` / `Consensus`)** and **`6-Dim Evidence`**, with adaptive content-fit table columns that widen equally on wider windows.
    - **PyMOL Menu:** Open Pose in PyMOL, **Align Ref**, and **Overlay Engines** (visible in consensus mode).
    - **Honest Labels:** Cross-engine `RMSD ≤ 2.0 Å` is reported as **High Pose Agreement** (never "High Confidence"). Cross-target gaps are computational score differences, not experimental $\Delta\Delta G$.
 2. **`ADMET & Developability`:**

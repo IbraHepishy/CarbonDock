@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QPlainTextEdit,
     QProgressBar,
@@ -35,7 +34,11 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import LigandStatus, Project
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
-from carbondock.gui.shell.table_utils import SortableTableWidgetItem
+from carbondock.gui.shell.table_utils import (
+    SortableTableWidgetItem,
+    fit_adaptive_table_columns,
+    install_adaptive_table_columns,
+)
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 
@@ -145,10 +148,7 @@ class PrepQCStepWidget(QWidget):
         self.qc_table.setHorizontalHeaderLabels(
             ["ID", "Name", "Status", "HA", "Rg (Å)", "QED", "Alerts", "Chiral ?", "Message / Output"]
         )
-        hdr_v = self.qc_table.horizontalHeader()
-        for col in range(8):
-            hdr_v.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        hdr_v.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        install_adaptive_table_columns(self.qc_table, padding=14)
         self.qc_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.qc_table.setAlternatingRowColors(True)
         self.qc_table.verticalHeader().setVisible(False)
@@ -184,10 +184,7 @@ class PrepQCStepWidget(QWidget):
         self.titration_table.setHorizontalHeaderLabels(
             ["Residue", "Chain", "State", "pKa", "Model pKa", "ΔpKa", "Note"]
         )
-        t_hdr = self.titration_table.horizontalHeader()
-        for col in range(6):
-            t_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        t_hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        install_adaptive_table_columns(self.titration_table, padding=14)
         self.titration_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.titration_table.setAlternatingRowColors(True)
         self.titration_table.verticalHeader().setVisible(False)
@@ -383,6 +380,7 @@ class PrepQCStepWidget(QWidget):
                     self.qc_table.setItem(row, col, item)
         finally:
             self.qc_table.setSortingEnabled(was_sort)
+        fit_adaptive_table_columns(self.qc_table, padding=14)
         self._refresh_titration_table()
 
     def _refresh_titration_table(self) -> None:
@@ -471,6 +469,7 @@ class PrepQCStepWidget(QWidget):
                     self.titration_table.setItem(row, col, item)
         finally:
             self.titration_table.setSortingEnabled(was_sort)
+        fit_adaptive_table_columns(self.titration_table, padding=14)
 
     def _open_full_propka_log(self) -> None:
         tlog = (self._project.target.titration_log or {}) if (self._project and self._project.target) else {}

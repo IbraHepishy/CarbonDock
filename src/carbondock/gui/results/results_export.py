@@ -172,9 +172,12 @@ class ResultsExportController:
         tab._config.plip.top_n_poses = tab.plip_batch_spin.value()
         tab._config.consensus.pose_rmsd_cutoff = tab.rmsd_cutoff_spin.value()
         tab._config.consensus.method = str(tab.consensus_method_combo.currentData() or "ecr")
+        tab._config.prolif.interaction_preset = str(tab.prolif_preset_combo.currentData() or "default")
+        tab._config.prolif.vicinity_cutoff = tab.prolif_vicinity_spin.value()
+        tab._config.admet.backend = str(tab.admet_backend_combo.currentData() or "auto")
         tab._config.save()
         tab.config_default_saved.emit(tab._config)
-        tab.log_message.emit("info", "Saved Step 8 results & PLIP defaults to config.json.")
+        tab.log_message.emit("info", "Saved Step 8 results & interaction defaults to config.json.")
 
     def collect_all_plip_reports(self) -> list[PLIPReport]:
         """Collect all PLIP reports from cache or on-disk report.xml files for the active project."""

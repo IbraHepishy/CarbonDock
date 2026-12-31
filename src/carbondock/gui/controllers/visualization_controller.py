@@ -146,6 +146,19 @@ class VisualizationController:
         assert pose_pdb is not None
         mw.results_tab.set_plip_running(True, f"Running ProLIF for {ligand.id} ({ligand.name}) pose {pose.pose_id}...")
 
+        prolif_preset = str(
+            mw.results_tab.prolif_preset_combo.currentData()
+            if hasattr(mw.results_tab, "prolif_preset_combo")
+            else mw.config.prolif.interaction_preset
+        )
+        prolif_vicinity = float(
+            mw.results_tab.prolif_vicinity_spin.value()
+            if hasattr(mw.results_tab, "prolif_vicinity_spin")
+            else mw.config.prolif.vicinity_cutoff
+        )
+        prolif_count = bool(mw.config.prolif.count)
+        prolif_imp_h = bool(mw.config.prolif.implicit_hydrogens)
+
         def _task() -> PLIPReport:
             rep = analyze_pose_prolif(
                 rec_pdb,
@@ -155,6 +168,10 @@ class VisualizationController:
                 ligand_name=ligand.name,
                 receptor_name=rec_name,
                 pose_id=pose.pose_id,
+                interaction_preset=prolif_preset,
+                vicinity_cutoff=prolif_vicinity,
+                count=prolif_count,
+                implicit_hydrogens=prolif_imp_h,
             )
             pose.prolif_summary = rep.total_counts()
             proj.record_tool("prolif")
@@ -189,9 +206,27 @@ class VisualizationController:
         if proj is None or not proj.ligands:
             QMessageBox.warning(mw, "No Ligands", "Load a project with ligands before running ADMET.")
             return
-        use_ml = has_admet_ai(mw.config)
-        backend = "admet-ai" if use_ml else "rdkit"
         cfg = mw.config
+        admet_cfg = cfg.admet
+        requested_backend = str(
+            (
+                mw.results_tab.admet_backend_combo.currentData()
+                if hasattr(mw.results_tab, "admet_backend_combo")
+                else None
+            )
+            or admet_cfg.backend
+            or "auto"
+        ).strip().lower()
+        ml_installed = has_admet_ai(cfg)
+        if requested_backend == "admet-ai" and not ml_installed:
+            QMessageBox.warning(
+                mw,
+                "ADMET-AI Not Installed",
+                "ADMET-AI is selected in Settings → ADMET, but the optional plugin is not installed.\n\n"
+                "Install it via Environment → Plugins or switch the backend to Auto / RDKit Empirical.",
+            )
+            return
+        use_ml = (requested_backend != "rdkit") and ml_installed
         cancel_event = mw._cancel_event
         mw.results_tab.set_admet_running(
             True,
@@ -202,8 +237,11 @@ class VisualizationController:
             return predict_admet_for_project(
                 proj,
                 config=cfg,
-                backend=backend,
-                use_cache=True,
+                backend=requested_backend,
+                use_cache=admet_cfg.use_cache,
+                timeout_sec=float(admet_cfg.timeout_s),
+                high_risk_cutoff=admet_cfg.high_risk_cutoff,
+                low_sol_cutoff=admet_cfg.low_solubility_cutoff,
                 cancel_event=cancel_event,
                 save=True,
             )
@@ -218,6 +256,13 @@ class VisualizationController:
                 mw.activity_log.append_log(
                     "success",
                     f"ADMET-AI (ML) predictions complete for {len(results)}/{len(proj.ligands)} ligand(s).",
+                    source="RDKit / Prep",
+                )
+            elif requested_backend == "rdkit":
+                mw.activity_log.append_log(
+                    "success",
+                    f"Computed RDKit Empirical ADMET (selected in ADMET settings) "
+                    f"(ESOL, BOILED-Egg, Pfizer 3/75, PAINS/Brenk) for {len(results)}/{len(proj.ligands)} ligand(s).",
                     source="RDKit / Prep",
                 )
             else:

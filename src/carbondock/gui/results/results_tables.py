@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QHeaderView, QTableWidget
+from PySide6.QtWidgets import QTableWidget
 
 from carbondock.analysis.consensus import compute_consensus_ranking, compute_efficiency_indices
 from carbondock.analysis.pose_audit import format_audit_tooltip
@@ -20,7 +20,7 @@ from carbondock.core.models import (
     compute_score_gap,
     rank_ligands,
 )
-from carbondock.gui.shell.table_utils import SortableTableWidgetItem, ki_to_molar
+from carbondock.gui.shell.table_utils import SortableTableWidgetItem, fit_adaptive_table_columns, ki_to_molar
 from carbondock.gui.theme import INTERACTION_COLORS, get_palette, repolish
 
 
@@ -89,17 +89,8 @@ def fit_table_columns(
     min_widths: dict[int, int] | None = None,
     skip_cols: set[int] | None = None,
 ) -> None:
-    """Auto-size table columns with consistent horizontal padding and optional minimums."""
-    skip = skip_cols or set()
-    mins = min_widths or {}
-    for col in range(table.columnCount()):
-        if col in skip:
-            continue
-        table.resizeColumnToContents(col)
-        width = table.columnWidth(col) + padding
-        if col in mins:
-            width = max(mins[col], width)
-        table.setColumnWidth(col, width)
+    """Auto-size table columns to fit content, widening visible columns equally if viewport is wider."""
+    fit_adaptive_table_columns(table, padding=padding, min_widths=min_widths, skip_cols=skip_cols)
 
 
 def populate_ranking_table(
@@ -239,9 +230,6 @@ def populate_ranking_table(
                 h_item = tab.ranking_table.horizontalHeaderItem(col)
                 if h_item is not None:
                     h_item.setToolTip(tip)
-        r_header = tab.ranking_table.horizontalHeader()
-        for col in range(len(headers)):
-            r_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
 
         tab.ranking_table.setRowCount(len(ranked))
         for row, lig in enumerate(ranked):
@@ -580,5 +568,4 @@ def populate_interactions_table(tab: ResultsTab) -> None:
         tab.plip_table,
         padding=14,
         min_widths={0: 110, 1: 80, 2: 55, 3: 90, 4: 85},
-        skip_cols={5},
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 from dataclasses import dataclass
 import importlib.util
@@ -363,13 +364,29 @@ def _ligand_smiles(lig: Any) -> str:
     return str(lig.standardized_smiles or lig.smiles or lig.original_smiles or "").strip()
 
 
+def _apply_custom_cutoffs(
+    profile: dict[str, Any],
+    *,
+    high_risk_cutoff: float,
+    low_sol_cutoff: float,
+) -> dict[str, Any]:
+    """Return a copy with recomputed flags when non-default cutoffs are requested."""
+    if abs(high_risk_cutoff - 0.70) <= 1e-6 and abs(low_sol_cutoff - (-5.0)) <= 1e-6:
+        return profile
+    prof_copy = copy.deepcopy(profile)
+    return recompute_admet_flags(prof_copy, high_risk_cutoff=high_risk_cutoff, low_sol_cutoff=low_sol_cutoff)
+
+
 def predict_admet_for_project(
     project: Project,
     *,
     config: CarbonDockConfig | None = None,
     python_exe: Path | str | None = None,
-    backend: str = "auto",
-    use_cache: bool = True,
+    backend: str | None = None,
+    use_cache: bool | None = None,
+    timeout_sec: float | None = None,
+    high_risk_cutoff: float | None = None,
+    low_sol_cutoff: float | None = None,
     cancel_event: threading.Event | None = None,
     save: bool = True,
 ) -> dict[str, dict[str, Any]]:
@@ -379,7 +396,23 @@ def predict_admet_for_project(
         backend: ``"auto"`` (ADMET-AI if installed, else RDKit Empirical),
             ``"admet-ai"`` (require ADMET-AI plugin), or ``"rdkit"`` (always use RDKit Empirical).
     """
-    eff_backend = str(backend or "auto").strip().lower()
+    admet_cfg = config.admet if config is not None else None
+    eff_backend = str(
+        backend if backend is not None else (admet_cfg.backend if admet_cfg is not None else "auto")
+    ).strip().lower()
+    eff_use_cache = bool(
+        use_cache if use_cache is not None else (admet_cfg.use_cache if admet_cfg is not None else True)
+    )
+    eff_timeout = float(
+        timeout_sec if timeout_sec is not None else (admet_cfg.timeout_s if admet_cfg is not None else 300.0)
+    )
+    eff_hr = float(
+        high_risk_cutoff if high_risk_cutoff is not None else (admet_cfg.high_risk_cutoff if admet_cfg is not None else 0.70)
+    )
+    eff_sol = float(
+        low_sol_cutoff if low_sol_cutoff is not None else (admet_cfg.low_solubility_cutoff if admet_cfg is not None else -5.0)
+    )
+
     if eff_backend not in {"auto", "admet-ai", "rdkit"}:
         raise ValueError(f"Unsupported ADMET backend: {backend!r} (expected 'auto', 'admet-ai', or 'rdkit')")
 
@@ -397,7 +430,7 @@ def predict_admet_for_project(
     else:
         use_ml = False
 
-    cache = ADMETCache(project.db_path) if use_cache else None
+    cache = ADMETCache(project.db_path) if eff_use_cache else None
     results: dict[str, dict[str, Any]] = {}
 
     if not use_ml:
@@ -411,17 +444,19 @@ def predict_admet_for_project(
             if cache is not None:
                 cached = cache.get(cache_key)
                 if cached is not None and cached.get("predictions"):
-                    lig.admet_profile = cached
-                    results[lig.id] = cached
+                    profile = _apply_custom_cutoffs(cached, high_risk_cutoff=eff_hr, low_sol_cutoff=eff_sol)
+                    lig.admet_profile = profile
+                    results[lig.id] = profile
                     continue
             try:
-                profile = predict_admet_rdkit(smi)
+                raw_profile = predict_admet_rdkit(smi)
             except Exception:  # noqa: BLE001
                 continue
+            if cache is not None:
+                cache.put(cache_key, raw_profile)
+            profile = _apply_custom_cutoffs(raw_profile, high_risk_cutoff=eff_hr, low_sol_cutoff=eff_sol)
             lig.admet_profile = profile
             results[lig.id] = profile
-            if cache is not None:
-                cache.put(cache_key, profile)
         if save:
             save_project(project)
         return results
@@ -435,8 +470,9 @@ def predict_admet_for_project(
         if cache is not None:
             cached = cache.get(compute_admet_cache_key(smi))
             if cached is not None and cached.get("predictions") and cached.get("basis") != "rdkit_empirical":
-                lig.admet_profile = cached
-                results[lig.id] = cached
+                profile = _apply_custom_cutoffs(cached, high_risk_cutoff=eff_hr, low_sol_cutoff=eff_sol)
+                lig.admet_profile = profile
+                results[lig.id] = profile
                 continue
         to_compute[lig.id] = smi
 
@@ -444,6 +480,7 @@ def predict_admet_for_project(
         raw_preds, plugin_ver = run_admet_ipc(
             to_compute,
             python_exe=py_exe,
+            timeout_sec=eff_timeout,
             cancel_event=cancel_event,
         )
         for lig in project.ligands:
@@ -453,13 +490,14 @@ def predict_admet_for_project(
             pred_map = raw_preds.get(lig.id)
             if not isinstance(pred_map, dict) or not pred_map:
                 continue
-            profile = summarize_admet_profile(smi, pred_map, plugin_version=plugin_ver)
+            raw_profile = summarize_admet_profile(smi, pred_map, plugin_version=plugin_ver)
+            if cache is not None:
+                cache.put(compute_admet_cache_key(smi), raw_profile)
+                if plugin_ver:
+                    cache.put(compute_admet_cache_key(smi, plugin_ver), raw_profile)
+            profile = _apply_custom_cutoffs(raw_profile, high_risk_cutoff=eff_hr, low_sol_cutoff=eff_sol)
             lig.admet_profile = profile
             results[lig.id] = profile
-            if cache is not None:
-                cache.put(compute_admet_cache_key(smi), profile)
-                if plugin_ver:
-                    cache.put(compute_admet_cache_key(smi, plugin_ver), profile)
 
     if results:
         project.record_tool("admet_ai")

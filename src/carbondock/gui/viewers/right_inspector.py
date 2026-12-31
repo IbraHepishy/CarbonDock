@@ -7,7 +7,6 @@ from typing import Any
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -19,12 +18,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from carbondock.analysis.evidence import build_compound_evidence
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.chemistry.pockets import PocketInfo
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.models import DockingBox, LigandItem, PoseResult, Project
-from carbondock.gui.results.evidence_panel import EvidenceProfileWidget
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.viewers.interaction_diagram_2d import InteractionDiagram2DWidget
 from carbondock.gui.viewers.molecule_2d_preview import LigandPreviewWidget
@@ -195,7 +192,7 @@ class RightMolecularInspector(QFrame):
         self.pocket_diagram = PocketDiagram2DWidget(self.stack_2d)
         self.stack_2d.addWidget(self.pocket_diagram)
 
-        # Page 4: Results 2D Interactions | 6-Dim Evidence Toggle
+        # Page 4: Results 2D Interactions
         self.results_2d_page = QWidget(self.stack_2d)
         r2_lay = QVBoxLayout(self.results_2d_page)
         r2_lay.setContentsMargins(0, 0, 0, 0)
@@ -207,25 +204,10 @@ class RightMolecularInspector(QFrame):
         rh_lay.setContentsMargins(8, 4, 6, 4)
         rh_lay.setSpacing(4)
 
-        self._res_tab_group = QButtonGroup(self)
-        self._res_tab_group.setExclusive(True)
-        self.btn_tab_2d_inter = QPushButton("2D Interactions", r2_hdr)
-        self.btn_tab_2d_inter.setObjectName("inspector_tab_2d_interactions")
-        self.btn_tab_2d_inter.setProperty("inspector_tab", True)
-        self.btn_tab_2d_inter.setCheckable(True)
-        self.btn_tab_2d_inter.setChecked(True)
-        self.btn_tab_2d_inter.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        self.btn_tab_6d_ev = QPushButton("6-Dim Evidence", r2_hdr)
-        self.btn_tab_6d_ev.setObjectName("inspector_tab_6d_evidence")
-        self.btn_tab_6d_ev.setProperty("inspector_tab", True)
-        self.btn_tab_6d_ev.setCheckable(True)
-        self.btn_tab_6d_ev.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        self._res_tab_group.addButton(self.btn_tab_2d_inter)
-        self._res_tab_group.addButton(self.btn_tab_6d_ev)
-        rh_lay.addWidget(self.btn_tab_2d_inter)
-        rh_lay.addWidget(self.btn_tab_6d_ev)
+        self.results_2d_title_lbl = QLabel("2D Interactions", r2_hdr)
+        self.results_2d_title_lbl.setObjectName("inspector_title_2d_interactions")
+        self.results_2d_title_lbl.setProperty("role", "card_title")
+        rh_lay.addWidget(self.results_2d_title_lbl)
         rh_lay.addStretch(1)
 
         self.evidence_score_lbl = QLabel("", r2_hdr)
@@ -243,12 +225,8 @@ class RightMolecularInspector(QFrame):
         rh_lay.addWidget(self.btn_close_2d)
         r2_lay.addWidget(r2_hdr)
 
-        self.results_2d_inner = QStackedWidget(self.results_2d_page)
-        self.interaction_diagram = InteractionDiagram2DWidget(self.results_2d_inner)
-        self.evidence_panel = EvidenceProfileWidget(self.results_2d_inner)
-        self.results_2d_inner.addWidget(self.interaction_diagram)
-        self.results_2d_inner.addWidget(self.evidence_panel)
-        r2_lay.addWidget(self.results_2d_inner, 1)
+        self.interaction_diagram = InteractionDiagram2DWidget(self.results_2d_page)
+        r2_lay.addWidget(self.interaction_diagram, 1)
         self.stack_2d.addWidget(self.results_2d_page)
 
         # Dedicated small close bar for non-results 2D pages (Steps 3, 4-5, 6)
@@ -270,8 +248,6 @@ class RightMolecularInspector(QFrame):
         root.addWidget(self.vertical_splitter, 1)
 
         # Signals
-        self.btn_tab_2d_inter.clicked.connect(lambda: self.results_2d_inner.setCurrentIndex(0))
-        self.btn_tab_6d_ev.clicked.connect(lambda: self.results_2d_inner.setCurrentIndex(1))
         self.btn_close_3d.clicked.connect(lambda: self.set_subpanel_visible("3d", False))
         self.btn_close_2d.clicked.connect(lambda: self.set_subpanel_visible("2d", False))
         self.btn_close_2d_alt.clicked.connect(lambda: self.set_subpanel_visible("2d", False))
@@ -566,11 +542,8 @@ class RightMolecularInspector(QFrame):
         self.set_step_mode(7)
         self.interaction_diagram.set_interactions(ligand, report, pose_id=(pose.pose_id if pose else None))
         if ligand is None:
-            self.evidence_panel.clear()
             self.evidence_score_lbl.setText("")
             return
-        profile = build_compound_evidence(ligand, pose=pose, plip_report=report, project=project)
-        self.evidence_panel.set_profile(profile)
         self.evidence_score_lbl.setText(f"{ligand.name[:12]}")
         title = f"{ligand.name}" + (f" · Pose #{pose.pose_id}" if pose else "")
         self.title_3d_lbl.setText(f"3Dmol.js · {title}")
@@ -588,4 +561,3 @@ class RightMolecularInspector(QFrame):
         self.ligand_2d_preview.set_theme(self._theme)
         self.pocket_diagram.apply_theme(self._theme)
         self.interaction_diagram.apply_theme(self._theme)
-        self.evidence_panel.apply_theme(self._theme)

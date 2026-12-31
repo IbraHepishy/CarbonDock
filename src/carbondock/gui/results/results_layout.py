@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMenu,
     QPushButton,
@@ -37,6 +36,7 @@ from carbondock.gui.viewers.interaction_diagram_2d import InteractionDiagram2DWi
 from carbondock.gui.viewers.molecule_2d_preview import LigandPreviewWidget
 from carbondock.gui.results.sar_panel import SARChartsPanel
 from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
+from carbondock.gui.shell.table_utils import install_adaptive_table_columns
 from carbondock.gui.viewers.viewer_3d import Embedded3DViewerWidget
 
 if TYPE_CHECKING:
@@ -205,6 +205,7 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.ranking_table.setAlternatingRowColors(True)
     tab.ranking_table.verticalHeader().setVisible(False)
     tab.ranking_table.setSortingEnabled(True)
+    install_adaptive_table_columns(tab.ranking_table, padding=14, min_widths={1: 125})
     tab.preview_widget = LigandPreviewWidget(rank_card, canvas_width=200, canvas_height=140)
     tab.preview_widget.hide()
     rc_lay.addWidget(tab.ranking_table, 1)
@@ -235,11 +236,8 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.detail_splitter.setHandleWidth(6)
     splitter = tab.detail_splitter
 
-    tab.detail_tabs = QTabWidget(splitter)
-    tab.detail_tabs.setObjectName("results_detail_tabs")
-    tab.detail_tabs.setMinimumWidth(240)
-
-    tab.poses_box = QGroupBox("Poses for Selected Ligand", tab.detail_tabs)
+    tab.poses_box = QGroupBox("Poses for Selected Ligand", splitter)
+    tab.poses_box.setMinimumWidth(200)
     poses_layout = QVBoxLayout(tab.poses_box)
 
     pose_top_bar = QHBoxLayout()
@@ -260,16 +258,16 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
             "Score Ki*", "Unit", "cLE", "RMSD l.b.", "Ref RMSD (A)", "PLIP", "Audit",
         ]
     )
-    p_header = tab.poses_table.horizontalHeader()
-    for col in range(13):
-        p_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-    p_header.setStretchLastSection(True)
+    install_adaptive_table_columns(tab.poses_table, padding=12)
     tab.poses_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     tab.poses_table.setAlternatingRowColors(True)
     tab.poses_table.verticalHeader().setVisible(False)
     tab.poses_table.setSortingEnabled(True)
     poses_layout.addWidget(tab.poses_table)
 
+    tab.detail_tabs = QTabWidget(splitter)
+    tab.detail_tabs.setObjectName("results_detail_tabs")
+    tab.detail_tabs.setMinimumWidth(240)
     plip_box = QWidget(tab.detail_tabs)
     plip_layout = QVBoxLayout(plip_box)
     plip_layout.setContentsMargins(6, 4, 6, 4)
@@ -322,13 +320,11 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.plip_table.setHorizontalHeaderLabels(
         ["Type", "Residue", "Chain", "Distance (A)", "Angle (deg)", "Detail"]
     )
-    plip_header = tab.plip_table.horizontalHeader()
-    for col in range(5):
-        plip_header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-    plip_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
-    plip_header.setStretchLastSection(True)
-    for col, width in enumerate((110, 80, 50, 85, 80)):
-        tab.plip_table.setColumnWidth(col, width)
+    install_adaptive_table_columns(
+        tab.plip_table,
+        padding=14,
+        min_widths={0: 110, 1: 80, 2: 55, 3: 90, 4: 85},
+    )
     tab.plip_table.setWordWrap(False)
     tab.plip_table.setTextElideMode(Qt.TextElideMode.ElideRight)
     tab.plip_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -340,16 +336,17 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
 
     tab.evidence_panel = EvidenceProfileWidget(tab.detail_tabs)
     tab.detail_tabs.addTab(plip_box, "Interactions")
-    tab.detail_tabs.addTab(tab.poses_box, "Poses")
     tab.detail_tabs.addTab(tab.evidence_panel, "6-Dim Evidence")
 
+    splitter.addWidget(tab.poses_box)
     splitter.addWidget(tab.detail_tabs)
-    splitter.setStretchFactor(0, 1)
+    splitter.setStretchFactor(0, 4)
+    splitter.setStretchFactor(1, 6)
 
     tab.ranking_detail_splitter.addWidget(top_results_pane)
     tab.ranking_detail_splitter.addWidget(splitter)
-    tab.ranking_detail_splitter.setStretchFactor(0, 50)
-    tab.ranking_detail_splitter.setStretchFactor(1, 50)
+    tab.ranking_detail_splitter.setStretchFactor(0, 45)
+    tab.ranking_detail_splitter.setStretchFactor(1, 55)
     rp_lay.addWidget(tab.ranking_detail_splitter, 1)
 
     # Right Pane (Basic mode): Vertical splitter with toggleable 3Dmol.js (top) + 2D Interactions (bottom)
@@ -394,10 +391,28 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.rmsd_cutoff_spin.setObjectName("results_rmsd_cutoff_spin")
     tab.rmsd_cutoff_spin.setRange(0.5, 5.0)
     tab.rmsd_cutoff_spin.setSingleStep(0.25)
+    tab.prolif_preset_combo = QComboBox(tab.settings_panel.body_widget)
+    tab.prolif_preset_combo.setObjectName("results_prolif_preset_combo")
+    tab.prolif_preset_combo.addItem("Default (9 standard types)", "default")
+    tab.prolif_preset_combo.addItem("Extended (+ Halogen & Metal)", "extended")
+    tab.prolif_preset_combo.addItem("All Available (17 types)", "all")
+    tab.prolif_vicinity_spin = QDoubleSpinBox(tab.settings_panel.body_widget)
+    tab.prolif_vicinity_spin.setObjectName("results_prolif_vicinity_spin")
+    tab.prolif_vicinity_spin.setRange(3.0, 12.0)
+    tab.prolif_vicinity_spin.setSingleStep(0.5)
+    tab.prolif_vicinity_spin.setDecimals(1)
+    tab.admet_backend_combo = QComboBox(tab.settings_panel.body_widget)
+    tab.admet_backend_combo.setObjectName("res_admet_backend_combo")
+    tab.admet_backend_combo.addItem("Auto (ADMET-AI if installed, else RDKit)", "auto")
+    tab.admet_backend_combo.addItem("ADMET-AI (Deep Learning Plugin)", "admet-ai")
+    tab.admet_backend_combo.addItem("RDKit Empirical (ESOL / BOILED-Egg / Alerts)", "rdkit")
     sf.addRow(tab.plip_xlsx_cb)
     sf.addRow(tab.plip_xml_cb)
     sf.addRow(tab.plip_pse_cb)
     sf.addRow("Pose Agreement RMSD Cutoff (Å):", tab.rmsd_cutoff_spin)
+    sf.addRow("ProLIF Interaction Preset:", tab.prolif_preset_combo)
+    sf.addRow("ProLIF Vicinity Cutoff (Å):", tab.prolif_vicinity_spin)
+    sf.addRow("ADMET Backend:", tab.admet_backend_combo)
     tab.settings_panel.body_layout.addLayout(sf)
     root.addWidget(tab.settings_panel)
 

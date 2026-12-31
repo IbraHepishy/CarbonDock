@@ -141,9 +141,12 @@ Full table in [docs/README.md](docs/README.md#3-managing-external-engines--plugi
 - **`environment.yml`:** core stack + PyMOL (no docking binaries).
 - **`pip install -e ".[all]"`:** core stack + Python `vina` on Linux/macOS (no `autodock4`, `fpocket` or PyMOL).
 
-### Additional tools
+### Additional engines and tools
 
-Install `smina`, `gnina` (Linux binary or private WSL2 runtime on Windows; no native macOS binary), `fpocket` (WSL2 on Windows), `p2rank`, `pdbfixer`, `posebusters`, `spyrmsd`, `prolif` or `admet-ai` from the **Environment** manager or with `carbondock-cli install-tool <name>`.
+Install via the first-start Setup Guide, the **Environment** manager, or `carbondock-cli install-tool <name>`:
+
+- **Recommended engines & validation:** `gnina` (Linux binary or private WSL2 runtime on Windows; no native macOS binary), `smina`, `autodock4`, `autogrid4`, `fpocket` (WSL2 on Windows), `posebusters`, `spyrmsd`, `pdbfixer`.
+- **Optional plugins:** `prolif`, `admet-ai` (RDKit fallback built in), `p2rank` (Java 11+), `pymol`.
 
 ## Limitations
 

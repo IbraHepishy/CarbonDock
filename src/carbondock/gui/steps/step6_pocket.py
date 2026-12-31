@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -34,7 +33,11 @@ from carbondock.core.models import BoxMode, DockingBox, DockingMode, Project
 from carbondock.core.paths import ToolRegistry
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
-from carbondock.gui.shell.table_utils import SortableTableWidgetItem
+from carbondock.gui.shell.table_utils import (
+    SortableTableWidgetItem,
+    fit_adaptive_table_columns,
+    install_adaptive_table_columns,
+)
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 
@@ -133,10 +136,7 @@ class PocketBoxStepWidget(QWidget):
         self.pocket_table.setHorizontalHeaderLabels(
             ["Rank", "ID", "Backend", "Agreement", "Volume (Å³)", "Center", "Recommended Box", "Ligand Fit", "Residues"]
         )
-        ph = self.pocket_table.horizontalHeader()
-        for col in range(8):
-            ph.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        ph.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        install_adaptive_table_columns(self.pocket_table, padding=14)
         self.pocket_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.pocket_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.pocket_table.setAlternatingRowColors(True)
@@ -558,6 +558,7 @@ class PocketBoxStepWidget(QWidget):
                 if c == 3 and pk.agreement_total >= 2 and pk.agreement_count >= 2:
                     item.setForeground(QColor(p["success"]))
                 self.pocket_table.setItem(r, c, item)
+        fit_adaptive_table_columns(self.pocket_table, padding=14)
         if self._pockets:
             self.pocket_table.selectRow(0)
             self._apply_pocket(self._pockets[0])

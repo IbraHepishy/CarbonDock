@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -48,6 +47,7 @@ from carbondock.gui.results.sar_analytics_views import (
     refresh_pareto_table,
     refresh_rgroup_table,
 )
+from carbondock.gui.shell.table_utils import fit_adaptive_table_columns, install_adaptive_table_columns
 from carbondock.gui.theme import get_palette, normalize_theme
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.viewers.image_viewer_dialog import SvgChartCard
@@ -409,7 +409,7 @@ class SARChartsPanel(QWidget):
             empty.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setForeground(QColor(p["muted"]))
             self.ifp_table.setItem(0, 0, empty)
-            self.ifp_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            fit_adaptive_table_columns(self.ifp_table, padding=14)
             self.ifp_pill.setText(f"0/{len(docked_ids)} Ligand(s)" if docked_ids else "0 Reports")
             self.ifp_batch_btn.setVisible(bool(docked_ids))
             return
@@ -456,14 +456,8 @@ class SARChartsPanel(QWidget):
                 else:
                     cell.setForeground(QColor(p["muted"]))
                 self.ifp_table.setItem(r_idx, c_idx, cell)
-        hdr = self.ifp_table.horizontalHeader()
-        self.ifp_table.resizeColumnsToContents()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        for col in range(1, len(headers)):
-            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-            if self.ifp_table.columnWidth(col) < 92:
-                self.ifp_table.setColumnWidth(col, 92)
-        hdr.setStretchLastSection(True)
+        install_adaptive_table_columns(self.ifp_table, padding=14)
+        fit_adaptive_table_columns(self.ifp_table, padding=14)
 
     def _browse_assays_file(self) -> None:
         default_dir = str(self._project.work_dir) if self._project is not None else str(Path.home())

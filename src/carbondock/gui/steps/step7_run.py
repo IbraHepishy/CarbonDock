@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QProgressBar,
     QPushButton,
@@ -25,7 +24,11 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingProgram, LigandStatus, Project
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
-from carbondock.gui.shell.table_utils import SortableTableWidgetItem
+from carbondock.gui.shell.table_utils import (
+    SortableTableWidgetItem,
+    fit_adaptive_table_columns,
+    install_adaptive_table_columns,
+)
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 
 
@@ -101,7 +104,7 @@ class RunDockingStepWidget(QWidget):
         self.matrix_table = QTableWidget(0, 5, self)
         self.matrix_table.setObjectName("step7_table_matrix")
         self.matrix_table.setHorizontalHeaderLabels(["Ligand ID", "Name", "AutoDock Vina", "Overall", "Message"])
-        self.matrix_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        install_adaptive_table_columns(self.matrix_table, padding=14)
         self.matrix_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.matrix_table.setAlternatingRowColors(True)
         self.matrix_table.verticalHeader().setVisible(False)
@@ -239,6 +242,7 @@ class RunDockingStepWidget(QWidget):
                     self.matrix_table.setItem(row, col, cell)
         finally:
             self.matrix_table.setSortingEnabled(was_sort)
+        fit_adaptive_table_columns(self.matrix_table, padding=14)
 
     def _save_as_default(self) -> None:
         self._config.batch.max_parallel_ligands = self.parallel_spin.value()

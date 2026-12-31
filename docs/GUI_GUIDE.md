@@ -75,7 +75,7 @@ A visual **3-stage pipeline readiness banner** sits at the top, followed by a 7:
 - **Card 4 — Docking Preset:** Choose one of three framed-icon preset cards (hover any card for exact parameters):
   - **`Quick Screen`:** Single-engine Vina (`exhaustiveness = 4`, `5` poses, `seed = 42`, PLIP off) for fast triage.
   - **`Balanced`:** Default reproducible setup (`exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, pH `7.4`, consensus when ≥ 2 engines installed, PLIP top `3`).
-  - **`Protocol-Validated`:** Multi-engine (`exhaustiveness = 16`) unlocked only after co-crystal redocking passes the **Redock Gate** (`RMSD ≤ 2.0 Å`).
+  - **`Protocol-Validated`:** Multi-engine (`exhaustiveness = 16`, adaptive for flexible ligands, with in-pocket `MMFF94s` `ε = 4r` pose refinement) unlocked only after co-crystal redocking passes the **Redock Gate** (`RMSD ≤ 2.0 Å`).
 - **Right Column — Readiness Pills & Auditable Run Summary:** Shows receptor/ligand/pocket readiness status badges (`readiness_ok` when ready) and a human-readable **Run Summary** listing the exact parameters Autopilot will apply. Click **Run Autopilot** when ready.
 
 ### Screen 2 — Run Autopilot
@@ -159,6 +159,7 @@ Create a new project folder (`project.carbondock.json` + `<project>.cdock` SQLit
 - Pick **1 engine** (Single mode) or **2+ engines** (Consensus mode): **AutoDock Vina**, **Smina** (`vinardo`/`vina`/custom scoring), **GNINA** (CNN scoring; select `cnn_model` such as `default`/`fast`, `cnn_scoring`, and **Force CPU `--no_gpu`**), and **AutoDock4 / AutoDock4Zn** (requires both `autodock4` and `autogrid4`).
 - Edit inline parameters (`exhaustiveness`, `num_poses`, `seed`, `CPU`, scoring function).
 - For 2+ engines, choose the **Consensus Method** (`ECR` default, `Mean Rank`, or `Z-Score`), `ECR sigma`, and the **Pose Agreement RMSD cutoff** (`2.0 Å`).
+- **Optional precision controls** (inside **Step 2 Settings** and **Settings → Consensus & Batch**, all off by default): *Adaptive exhaustiveness* (`> 6` torsions), *In-pocket MMFF94s (`ε = 4r`) pose refinement* (with receptor steric clash guard and configurable tether `0.05–0.50 Å`, preserving native docking scores), and *Pooled GNINA CNN + strain-gated reranking* (auto-disabled when GNINA is missing).
 
 ### Step 3 — Receptor
 - **Load Target (and optional Off-Target):** Browse local `.pdb`/`.ent`/`.cif`/`.mmcif`/`.pdbqt` (`Gemmi`), fetch by **RCSB PDB ID**, or fetch **AlphaFold DB v6** by UniProt ID (flags low-confidence pLDDT regions).

@@ -158,6 +158,33 @@ def generate_methods_paragraph(project: Project, config: CarbonDockConfig | None
             "were imported separately from computational docking scores to calculate experimental efficiency "
             "metrics (eLE, eLLE, eBEI, eSEI) and SAR analytics."
         )
+    prov = project.parameter_provenance if isinstance(project.parameter_provenance, dict) else {}
+    prov_adaptive = bool((prov.get("batch.adaptive_exhaustiveness") or {}).get("value", False))
+    if cfg.batch.adaptive_exhaustiveness or prov_adaptive:
+        parts.append(
+            "Adaptive exhaustiveness scaling was enabled for flexible ligands "
+            "(16 for 7–10 rotatable bonds; 24–32 for >10 rotatable bonds)."
+        )
+    has_refinement = cfg.batch.refine_poses or any(
+        isinstance(p.audit, dict) and bool(p.audit.get("refinement"))
+        for lig in project.ligands
+        for p in ([*lig.target_poses, *(pp for ep in lig.engine_poses.values() for pp in ep)])
+    )
+    if has_refinement:
+        parts.append(
+            f"Top poses underwent in-pocket heavy-atom-tethered MMFF94s (ε = 4r) local refinement "
+            f"(max displacement {cfg.batch.refine_max_disp:.2f} Å) with a receptor steric clash guard; "
+            "native docking energies were preserved unaltered."
+        )
+    has_pooled = cfg.consensus.cnn_rescore_pooled or any(
+        isinstance(lig.consensus_metrics, dict) and bool(lig.consensus_metrics.get("pooled_rerank"))
+        for lig in project.ligands
+    )
+    if has_pooled:
+        parts.append(
+            "Pooled cross-engine poses were rescored with GNINA CNN and strain-gated "
+            f"(cutoff {cfg.consensus.strain_gate_kcal:.1f} kcal/mol) without altering raw per-engine rankings."
+        )
     parts.append(
         "Docked poses were evaluated with CarbonDock's 5-layer Pose Audit (chemical identity, box/steric compatibility, "
         "optional PoseBusters plausibility, MMFF94s conformational strain estimate, and redocking/interaction evidence). "

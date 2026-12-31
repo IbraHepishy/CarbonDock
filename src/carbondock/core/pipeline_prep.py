@@ -158,6 +158,21 @@ def build_docking_engine(
     )
 
 
+def compute_effective_exhaustiveness(
+    base_exhaustiveness: int,
+    rot_bonds: int | None,
+    *,
+    adaptive: bool = False,
+) -> int:
+    """Scale docking exhaustiveness for flexible ligands when adaptive mode is enabled."""
+    base = max(1, int(base_exhaustiveness))
+    if not adaptive or rot_bonds is None or rot_bonds <= 6:
+        return base
+    if rot_bonds <= 10:
+        return max(base, 16)
+    return max(base, min(32, max(24, base)))
+
+
 def extract_engine_cache_params(program: DockingProgram, engine_impl: Any) -> dict[str, Any]:
     """Extract canonical engine parameter dict for SHA-256 docking cache keys."""
     eng_cfg = getattr(engine_impl, "config", None)

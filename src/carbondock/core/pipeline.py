@@ -17,10 +17,12 @@ from typing import Any
 from carbondock.analysis.consensus import compute_consensus_ranking
 from carbondock.analysis.plip_models import PLIPReport
 from carbondock.analysis.plip_service import PLIPService
+from carbondock.analysis.pooled_rerank import apply_pooled_rerank_to_project
 from carbondock.analysis.pose_audit import PoseAuditResult, audit_project_poses
 from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd
 from carbondock.chemistry.binding_site import compute_series_box, optimal_box_dimension
 from carbondock.chemistry.pockets import detect_and_rank_pockets
+from carbondock.chemistry.pose_refine import refine_pose_in_pocket
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.cache import DockingCache, compute_docking_cache_key
 from carbondock.core.config import CarbonDockConfig, VinaConfig
@@ -40,6 +42,7 @@ from carbondock.core.pipeline_prep import (
     PipelineResult,
     _format_ligand_prep_log,
     build_docking_engine,
+    compute_effective_exhaustiveness,
     engine_dir_tag,
     extract_engine_cache_params,
     prepare_project,
@@ -239,6 +242,11 @@ def run_docking_pipeline(
     run_plip: bool = True,
     plip_top_n: int | None = None,
     run_pose_audit: bool = True,
+    adaptive_exhaustiveness: bool | None = None,
+    refine_poses: bool | None = None,
+    refine_max_disp: float | None = None,
+    cnn_rescore_pooled: bool | None = None,
+    strain_gate_kcal: float | None = None,
     save: bool = True,
     record_tools: bool = True,
     progress_base: int = 0,
@@ -259,6 +267,13 @@ def run_docking_pipeline(
     eff_ecr_sigma = float(config.consensus.ecr_sigma if ecr_sigma is None else ecr_sigma)
     eff_rmsd_cutoff = float(config.consensus.pose_rmsd_cutoff if pose_rmsd_cutoff is None else pose_rmsd_cutoff)
     eff_plip_top_n = int(config.plip.top_n_poses if plip_top_n is None else plip_top_n)
+    eff_adaptive = bool(
+        config.batch.adaptive_exhaustiveness if adaptive_exhaustiveness is None else adaptive_exhaustiveness
+    )
+    eff_refine_poses = bool(config.batch.refine_poses if refine_poses is None else refine_poses)
+    eff_refine_max_disp = float(config.batch.refine_max_disp if refine_max_disp is None else refine_max_disp)
+    eff_cnn_pooled = bool(config.consensus.cnn_rescore_pooled if cnn_rescore_pooled is None else cnn_rescore_pooled)
+    eff_strain_gate = float(config.consensus.strain_gate_kcal if strain_gate_kcal is None else strain_gate_kcal)
     t_boxes = target_boxes or {}
     o_boxes = offtarget_boxes or {}
 
@@ -322,6 +337,9 @@ def run_docking_pipeline(
         eng_params = extract_engine_cache_params(eng, engine_impl)
         jobs: list[DockingJob] = []
         job_cache_keys: dict[tuple[str, str], str] = {}
+        eff_ex_by_lig: dict[str, int] = {}
+        is_ex_engine = eng in {DockingProgram.VINA, DockingProgram.SMINA, DockingProgram.GNINA}
+        base_ex = int(getattr(getattr(engine_impl, "config", None), "exhaustiveness", 8))
 
         for lig in eff_candidates:
             lig.status = LigandStatus.DOCKING
@@ -329,13 +347,21 @@ def run_docking_pipeline(
             box = t_boxes.get(lig.id, project.target_box)
             base_out = project.ligand_results_dir(lig.id) / eng_tag if is_consensus else project.ligand_results_dir(lig.id)
 
+            lig_params = dict(eng_params)
+            if eff_adaptive and is_ex_engine:
+                lig_ex = compute_effective_exhaustiveness(base_ex, lig.descriptors.rot_bonds, adaptive=True)
+                lig_params["exhaustiveness"] = lig_ex
+                eff_ex_by_lig[lig.id] = lig_ex
+            else:
+                eff_ex_by_lig[lig.id] = base_ex
+
             tgt_ck = (
                 compute_docking_cache_key(
                     project.target.prepared_pdbqt or project.target.source_path,
                     lig.prepared_pdbqt or lig.source_path,
                     box,
                     eng_key,
-                    eng_params,
+                    lig_params,
                     score_only=eff_score_only,
                 )
                 if cache is not None
@@ -425,8 +451,8 @@ def run_docking_pipeline(
             cb.log("success" if out.ok else "warning", f"[{ek}] {out.ligand_id}: {st_txt}")
             cb.progress(done_ops, total_ops, f"[{ek}] {out.ligand_id} — {st_txt}")
 
-        if jobs:
-            dock_fn = engine_impl.dock_batch
+        def _run_jobs_with_impl(impl_obj: Any, sub_jobs: list[DockingJob]) -> list[DockingOutcome]:
+            dock_fn = impl_obj.dock_batch
             try:
                 sig = inspect.signature(dock_fn)
                 accepts_progress = "on_progress" in sig.parameters or any(
@@ -435,18 +461,44 @@ def run_docking_pipeline(
             except (TypeError, ValueError):
                 accepts_progress = True
             if accepts_progress:
-                outcomes = dock_fn(
-                    jobs,
+                return dock_fn(
+                    sub_jobs,
                     max_workers=eff_workers,
                     skip_failed=eff_skip_failed,
                     on_progress=_on_prog,
                 )
+            return dock_fn(
+                sub_jobs,
+                max_workers=eff_workers,
+                skip_failed=eff_skip_failed,
+            )
+
+        if jobs:
+            if eff_adaptive and is_ex_engine:
+                grouped: dict[int, list[DockingJob]] = {}
+                for j in jobs:
+                    grouped.setdefault(eff_ex_by_lig.get(j.ligand.id, base_ex), []).append(j)
+                outcomes = []
+                orig_cfg = getattr(engine_impl, "config", None)
+                for ex_val, sub_jobs in sorted(grouped.items()):
+                    if ex_val != base_ex and orig_cfg is not None:
+                        cb.log("process", f"[{eng_key}] Adaptive exhaustiveness={ex_val} for {len(sub_jobs)} flexible job(s)")
+                        cloned_cfg = VinaConfig(
+                            cpu=orig_cfg.cpu,
+                            exhaustiveness=ex_val,
+                            num_poses=orig_cfg.num_poses,
+                            scoring=orig_cfg.scoring,
+                            seed=orig_cfg.seed,
+                        )
+                        try:
+                            engine_impl.config = cloned_cfg
+                            outcomes.extend(_run_jobs_with_impl(engine_impl, sub_jobs))
+                        finally:
+                            engine_impl.config = orig_cfg
+                    else:
+                        outcomes.extend(_run_jobs_with_impl(engine_impl, sub_jobs))
             else:
-                outcomes = dock_fn(
-                    jobs,
-                    max_workers=eff_workers,
-                    skip_failed=eff_skip_failed,
-                )
+                outcomes = _run_jobs_with_impl(engine_impl, jobs)
         else:
             outcomes = []
 
@@ -499,6 +551,39 @@ def run_docking_pipeline(
         else:
             lig.status = LigandStatus.FAILED
             lig.error = "; ".join(f"{k}: {v}" for k, v in lig.engine_errors.items()) or "All engines failed"
+
+    if eff_refine_poses and not eff_score_only and not ev.is_set():
+        rec_ref_pdb = project.target.prepared_pdb or project.target.source_path
+        for lig in eff_candidates:
+            for e_poses in lig.engine_poses.values():
+                if not e_poses:
+                    continue
+                top_pose = e_poses[0]
+                if top_pose.sdf_path is None or not Path(top_pose.sdf_path).is_file():
+                    continue
+                src_sdf = Path(top_pose.sdf_path)
+                ref_sdf = src_sdf.with_name(f"{src_sdf.stem}_refined.sdf")
+                ref_pdb = src_sdf.with_name(f"{src_sdf.stem}_refined.pdb")
+                r_res = refine_pose_in_pocket(
+                    src_sdf,
+                    rec_ref_pdb,
+                    ref_sdf,
+                    out_pdb=ref_pdb,
+                    max_heavy_disp=eff_refine_max_disp,
+                )
+                if r_res.ok and r_res.sdf_path is not None:
+                    top_pose.sdf_path = r_res.sdf_path
+                    if r_res.pdb_path is not None:
+                        top_pose.pdb_path = r_res.pdb_path
+                    aud_d = top_pose.audit if isinstance(top_pose.audit, dict) else {}
+                    aud_d["refinement"] = {
+                        "method": r_res.method,
+                        "heavy_rmsd_shift": r_res.heavy_rmsd_shift,
+                        "pre_strain_kcal": r_res.pre_strain_kcal,
+                        "post_strain_kcal": r_res.post_strain_kcal,
+                        "applied_max_disp": r_res.applied_max_disp,
+                    }
+                    top_pose.audit = aud_d
 
     if project.reference_ligand is not None and Path(project.reference_ligand).is_file():
         ref_path = Path(project.reference_ligand)
@@ -554,6 +639,16 @@ def run_docking_pipeline(
         except Exception as exc:  # noqa: BLE001
             cb.log("warning", f"5-layer Pose Audit skipped: {exc}")
 
+    if eff_cnn_pooled and not eff_score_only and not ev.is_set():
+        try:
+            rr_n = apply_pooled_rerank_to_project(
+                project, config, tools=reg, strain_gate_kcal=eff_strain_gate, rmsd_cutoff=eff_rmsd_cutoff
+            )
+            if rr_n:
+                cb.log("process", f"Pooled GNINA CNN + strain-gated reranking applied to {rr_n} ligand(s).")
+        except Exception as exc:  # noqa: BLE001
+            cb.log("warning", f"Pooled CNN reranking skipped: {exc}")
+
     if save:
         save_project(project)
 
@@ -597,6 +692,10 @@ def run_autopilot_pipeline(
     default_box_size: float | None = None,
     box_strategy: str | None = None,
     pocket_backend: str = "auto",
+    adaptive_exhaustiveness: bool | None = None,
+    refine_poses: bool | None = None,
+    refine_max_disp: float | None = None,
+    cnn_rescore_pooled: bool | None = None,
     cancel_event: threading.Event | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> PipelineResult:
@@ -708,6 +807,10 @@ def run_autopilot_pipeline(
         run_plip=False,
         plip_top_n=0,
         run_pose_audit=False,
+        adaptive_exhaustiveness=adaptive_exhaustiveness,
+        refine_poses=refine_poses,
+        refine_max_disp=refine_max_disp,
+        cnn_rescore_pooled=False,
         save=False,
         record_tools=False,
         progress_base=42,
@@ -759,6 +862,12 @@ def run_autopilot_pipeline(
         )
     except Exception as exc:  # noqa: BLE001
         cb.log("warning", f"Autopilot Pose Audit skipped: {exc}")
+
+    if (config.consensus.cnn_rescore_pooled if cnn_rescore_pooled is None else cnn_rescore_pooled) and not ev.is_set():
+        try:
+            apply_pooled_rerank_to_project(project, config, tools=reg, rmsd_cutoff=eff_rmsd_cutoff)
+        except Exception as exc:  # noqa: BLE001
+            cb.log("warning", f"Autopilot pooled CNN reranking skipped: {exc}")
 
     save_project(project)
     _log.info(

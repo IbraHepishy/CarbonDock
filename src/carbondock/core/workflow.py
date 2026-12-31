@@ -293,6 +293,11 @@ def run_headless_workflow(
         run_plip=bool(spec.get("run_plip", cfg.plip.enabled)),
         plip_top_n=cfg.plip.top_n_poses,
         run_pose_audit=bool(spec.get("run_pose_audit", True)),
+        adaptive_exhaustiveness=bool(spec.get("adaptive_exhaustiveness", cfg.batch.adaptive_exhaustiveness)),
+        refine_poses=bool(spec.get("refine_poses", cfg.batch.refine_poses)),
+        refine_max_disp=float(spec.get("refine_max_disp", cfg.batch.refine_max_disp)),
+        cnn_rescore_pooled=bool(spec.get("cnn_rescore_pooled", cfg.consensus.cnn_rescore_pooled)),
+        strain_gate_kcal=float(spec.get("strain_gate_kcal", cfg.consensus.strain_gate_kcal)),
         save=False,
         record_tools=False,
     )

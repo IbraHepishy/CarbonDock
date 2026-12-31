@@ -25,6 +25,9 @@ AUTOPILOT_PRESETS: dict[str, dict[str, Any]] = {
         "auto_plip": False,
         "plip_top_n": 1,
         "prefer_consensus": False,
+        "adaptive_exhaustiveness": False,
+        "refine_poses": False,
+        "cnn_rescore_pooled": False,
     },
     "balanced": {
         "id": "balanced",
@@ -36,17 +39,23 @@ AUTOPILOT_PRESETS: dict[str, dict[str, Any]] = {
         "auto_plip": True,
         "plip_top_n": 3,
         "prefer_consensus": True,
+        "adaptive_exhaustiveness": False,
+        "refine_poses": False,
+        "cnn_rescore_pooled": False,
     },
     "protocol_validated": {
         "id": "protocol_validated",
         "title": "Protocol-Validated",
-        "subtitle": "Multi-engine protocol unlocked only after co-crystal Redock Gate passes (RMSD ≤ 2.0 Å).",
+        "subtitle": "Multi-engine protocol with adaptive exhaustiveness & in-pocket MMFF94s refinement (unlocked after Redock Gate ≤ 2.0 Å).",
         "exhaustiveness": 16,
         "num_poses": 9,
         "use_cache": True,
         "auto_plip": True,
         "plip_top_n": 3,
         "prefer_consensus": True,
+        "adaptive_exhaustiveness": True,
+        "refine_poses": True,
+        "cnn_rescore_pooled": False,
     },
 }
 
@@ -180,6 +189,8 @@ def evaluate_autopilot_plan(
                     "docking.num_poses": active_preset["num_poses"],
                     "docking.use_cache": active_preset["use_cache"],
                     "plip.top_n_poses": active_preset["plip_top_n"],
+                    "batch.adaptive_exhaustiveness": bool(active_preset.get("adaptive_exhaustiveness", False)),
+                    "batch.refine_poses": bool(active_preset.get("refine_poses", False)),
                 },
             )
         )
@@ -195,6 +206,14 @@ def evaluate_autopilot_plan(
     param_updates["docking.use_cache"] = (bool(active_preset["use_cache"]), "Enabled for reproducible reuse.")
     param_updates["plip.top_n_poses"] = (
         int(active_preset["plip_top_n"]),
+        f"Set by {active_preset['title']} preset.",
+    )
+    param_updates["batch.adaptive_exhaustiveness"] = (
+        bool(active_preset.get("adaptive_exhaustiveness", False)),
+        f"Set by {active_preset['title']} preset.",
+    )
+    param_updates["batch.refine_poses"] = (
+        bool(active_preset.get("refine_poses", False)),
         f"Set by {active_preset['title']} preset.",
     )
 

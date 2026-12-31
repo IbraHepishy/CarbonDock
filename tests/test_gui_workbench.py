@@ -880,3 +880,4 @@ def test_mainwindow_startup_does_not_eagerly_import_prolif_or_mdanalysis() -> No
     proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60, check=False)
     assert proc.returncode == 0, f"Startup probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "MDAnalysis.topology.tables" not in proc.stderr, proc.stderr
+

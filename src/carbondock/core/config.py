@@ -132,6 +132,8 @@ class ConsensusConfig:
     method: str = "ecr"  # "ecr" | "mean_rank" | "zscore"
     ecr_sigma: float = 0.05
     pose_rmsd_cutoff: float = 2.0
+    cnn_rescore_pooled: bool = False
+    strain_gate_kcal: float = 10.0
 
 
 @dataclass
@@ -148,6 +150,9 @@ class BatchConfig:
     max_parallel_ligands: int = 1
     box_sizing: str = "largest_ligand"
     skip_failed: bool = True
+    refine_poses: bool = False
+    refine_max_disp: float = 0.20
+    adaptive_exhaustiveness: bool = False
 
 
 @dataclass

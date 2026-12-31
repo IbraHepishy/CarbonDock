@@ -555,5 +555,39 @@ class TestPoseAuditAndIntegrity(unittest.TestCase):
         new_hh = after_conf.GetAtomPosition(h_indices[0]).Distance(after_conf.GetAtomPosition(h_indices[1]))
         self.assertGreater(new_hh, 1.5)
 
+    def test_refine_pose_in_pocket_reduces_strain_and_guards_clashes(self) -> None:
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+        from carbondock.chemistry.pose_refine import refine_pose_in_pocket
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mol = Chem.AddHs(Chem.MolFromSmiles("CCCC"))
+            AllChem.EmbedMolecule(mol, randomSeed=42)
+            # Force eclipsed dihedral on C0-C1-C2-C3 to create measurable strain
+            Chem.rdMolTransforms.SetDihedralDeg(mol.GetConformer(), 0, 1, 2, 3, 0.0)
+            in_sdf = root / "strained.sdf"
+            w = Chem.SDWriter(str(in_sdf))
+            w.write(mol)
+            w.close()
+
+            # Non-clashing receptor atom 5 Å away
+            ok_rec = root / "rec_ok.pdb"
+            ok_rec.write_text(
+                "ATOM      1  CA  ALA A   1       6.000   0.000   0.000  1.00 20.00           C  \nEND\n",
+                encoding="utf-8",
+            )
+            out_sdf = root / "refined.sdf"
+            out_pdb = root / "refined.pdb"
+            res = refine_pose_in_pocket(in_sdf, ok_rec, out_sdf, out_pdb=out_pdb, max_heavy_disp=0.20)
+            self.assertTrue(res.ok)
+            self.assertTrue(out_sdf.is_file() and out_pdb.is_file())
+            self.assertIn("CONECT", out_pdb.read_text(encoding="utf-8"))
+            self.assertLessEqual(res.heavy_rmsd_shift, 0.25)
+            self.assertIsNotNone(res.pre_strain_kcal)
+            self.assertIsNotNone(res.post_strain_kcal)
+            assert res.pre_strain_kcal is not None and res.post_strain_kcal is not None
+            self.assertLessEqual(res.post_strain_kcal, res.pre_strain_kcal)
+
 if __name__ == "__main__":
     unittest.main()

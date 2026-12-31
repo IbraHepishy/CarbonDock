@@ -134,9 +134,10 @@
       "het": "A:7TI:404",
       "het_resname": "7TI",
       "chains": ["A"],
-      "ligand_name": "7TI",
-      "target_class": "PoseBusters (mmCIF shortened)",
+      "ligand_name": "Clorsulon (7TI)",
+      "target_class": "Metalloprotein (SmCA, Zn)",
       "benchmark_set": "PoseBusters",
+      "use_zn": true,
       "offline_local": false
     },
     {

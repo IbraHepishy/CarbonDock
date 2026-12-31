@@ -314,9 +314,56 @@ class EnginesStepWidget(QWidget):
         self.max_parallel_spin.setRange(1, max(1, os.cpu_count() or 1))
         self.skip_failed_cb = QCheckBox("Continue batch if an individual ligand fails", self.settings_panel.body_widget)
         self.skip_failed_cb.setObjectName("step2_chk_skip_failed")
+        self.adaptive_exh_cb = QCheckBox(
+            "Adaptive exhaustiveness for flexible ligands (> 6 torsions)",
+            self.settings_panel.body_widget,
+        )
+        self.adaptive_exh_cb.setObjectName("step2_chk_adaptive_exh")
+        self.adaptive_exh_cb.setToolTip(
+            "Scales Vina/Smina/GNINA exhaustiveness to 16 (7–10 rotatable bonds) or 24 (11+ rotatable bonds)."
+        )
+        self.refine_poses_cb = QCheckBox(
+            "In-pocket MMFF94s pose refinement (reduces internal strain)",
+            self.settings_panel.body_widget,
+        )
+        self.refine_poses_cb.setObjectName("step2_chk_refine_poses")
+        self.refine_poses_cb.setToolTip(
+            "Relaxes top poses locally with MMFF94s (ε=4r) and a receptor clash guard without modifying native docking scores."
+        )
+        self.refine_max_disp_spin = QDoubleSpinBox(self.settings_panel.body_widget)
+        self.refine_max_disp_spin.setObjectName("step2_refine_max_disp")
+        self.refine_max_disp_spin.setRange(0.05, 0.50)
+        self.refine_max_disp_spin.setSingleStep(0.05)
+        self.refine_max_disp_spin.setDecimals(2)
+        self.refine_max_disp_spin.setValue(0.20)
+        self.refine_max_disp_spin.setEnabled(False)
+        self.refine_poses_cb.toggled.connect(self.refine_max_disp_spin.setEnabled)
+
+        self.pooled_cnn_cb = QCheckBox(
+            "Pooled GNINA CNN + strain-gated reranking (2+ engines)",
+            self.settings_panel.body_widget,
+        )
+        self.pooled_cnn_cb.setObjectName("step2_chk_pooled_cnn")
+        self.pooled_cnn_cb.setToolTip(
+            "Rescores pooled poses across engines with GNINA CNN and penalizes strained poses exceeding the strain gate."
+        )
+        self.strain_gate_spin = QDoubleSpinBox(self.settings_panel.body_widget)
+        self.strain_gate_spin.setObjectName("step2_strain_gate")
+        self.strain_gate_spin.setRange(2.0, 50.0)
+        self.strain_gate_spin.setSingleStep(1.0)
+        self.strain_gate_spin.setDecimals(1)
+        self.strain_gate_spin.setValue(10.0)
+        self.strain_gate_spin.setEnabled(False)
+        self.pooled_cnn_cb.toggled.connect(self.strain_gate_spin.setEnabled)
+
         sf.addRow("ECR Sigma (fraction or rank):", self.ecr_sigma_spin)
         sf.addRow("Max Parallel Ligands:", self.max_parallel_spin)
         sf.addRow(self.skip_failed_cb)
+        sf.addRow(self.adaptive_exh_cb)
+        sf.addRow(self.refine_poses_cb)
+        sf.addRow("Refinement Tether Max (Å):", self.refine_max_disp_spin)
+        sf.addRow(self.pooled_cnn_cb)
+        sf.addRow("Strain Gate Cutoff (kcal/mol):", self.strain_gate_spin)
         self.settings_panel.body_layout.addLayout(sf)
         layout.addWidget(self.settings_panel)
 
@@ -367,6 +414,13 @@ class EnginesStepWidget(QWidget):
         self.ecr_sigma_spin.setValue(cfg.consensus.ecr_sigma)
         self.max_parallel_spin.setValue(cfg.batch.max_parallel_ligands)
         self.skip_failed_cb.setChecked(cfg.batch.skip_failed)
+        self.adaptive_exh_cb.setChecked(bool(cfg.batch.adaptive_exhaustiveness))
+        self.refine_poses_cb.setChecked(bool(cfg.batch.refine_poses))
+        self.refine_max_disp_spin.setValue(float(cfg.batch.refine_max_disp))
+        self.refine_max_disp_spin.setEnabled(self.refine_poses_cb.isChecked())
+        self.pooled_cnn_cb.setChecked(bool(cfg.consensus.cnn_rescore_pooled))
+        self.strain_gate_spin.setValue(float(cfg.consensus.strain_gate_kcal))
+        self.strain_gate_spin.setEnabled(self.pooled_cnn_cb.isChecked() and self.pooled_cnn_cb.isEnabled())
 
     def refresh_availability(self, tools: ToolRegistry) -> None:
         self._tools = tools
@@ -412,6 +466,18 @@ class EnginesStepWidget(QWidget):
             pill.setProperty("pill", "ready" if ok else "missing")
             repolish(pill)
 
+        has_gnina = gnina_exe is not None
+        self.pooled_cnn_cb.setEnabled(has_gnina)
+        if has_gnina:
+            self.pooled_cnn_cb.setToolTip(
+                "Rescores pooled poses across engines with GNINA CNN and penalizes strained poses exceeding the strain gate."
+            )
+            self.strain_gate_spin.setEnabled(self.pooled_cnn_cb.isChecked())
+        else:
+            self.pooled_cnn_cb.setChecked(False)
+            self.pooled_cnn_cb.setToolTip("Install GNINA in the Environment panel to enable pooled CNN reranking.")
+            self.strain_gate_spin.setEnabled(False)
+
     def selected_engines(self) -> list[DockingProgram]:
         return [prog for prog, cb in self._checks.items() if cb.isChecked()]
 
@@ -423,6 +489,21 @@ class EnginesStepWidget(QWidget):
 
     def ecr_sigma(self) -> float:
         return float(self.ecr_sigma_spin.value())
+
+    def adaptive_exhaustiveness(self) -> bool:
+        return bool(self.adaptive_exh_cb.isChecked())
+
+    def refine_poses(self) -> bool:
+        return bool(self.refine_poses_cb.isChecked())
+
+    def refine_max_disp(self) -> float:
+        return float(self.refine_max_disp_spin.value())
+
+    def cnn_rescore_pooled(self) -> bool:
+        return bool(self.pooled_cnn_cb.isChecked() and self.pooled_cnn_cb.isEnabled())
+
+    def strain_gate_kcal(self) -> float:
+        return float(self.strain_gate_spin.value())
 
     def build_vina_config(self) -> VinaConfig:
         return VinaConfig(
@@ -468,6 +549,11 @@ class EnginesStepWidget(QWidget):
             "consensus_method": self.consensus_method(),
             "pose_rmsd_cutoff": self.pose_rmsd_cutoff(),
             "ecr_sigma": self.ecr_sigma(),
+            "adaptive_exhaustiveness": self.adaptive_exhaustiveness(),
+            "refine_poses": self.refine_poses(),
+            "refine_max_disp": self.refine_max_disp(),
+            "cnn_rescore_pooled": self.cnn_rescore_pooled(),
+            "strain_gate_kcal": self.strain_gate_kcal(),
             "vina": {
                 "scoring": self.vina_scoring.currentText(),
                 "exhaustiveness": self.vina_exh.value(),
@@ -512,6 +598,18 @@ class EnginesStepWidget(QWidget):
         idx = self.consensus_method_combo.findData(project.consensus_method)
         if idx >= 0:
             self.consensus_method_combo.setCurrentIndex(idx)
+        s2 = project.step_settings.get("step2") if isinstance(project.step_settings, dict) else None
+        if isinstance(s2, dict):
+            if "adaptive_exhaustiveness" in s2:
+                self.adaptive_exh_cb.setChecked(bool(s2["adaptive_exhaustiveness"]))
+            if "refine_poses" in s2:
+                self.refine_poses_cb.setChecked(bool(s2["refine_poses"]))
+            if "refine_max_disp" in s2:
+                self.refine_max_disp_spin.setValue(float(s2["refine_max_disp"]))
+            if "cnn_rescore_pooled" in s2 and self.pooled_cnn_cb.isEnabled():
+                self.pooled_cnn_cb.setChecked(bool(s2["cnn_rescore_pooled"]))
+            if "strain_gate_kcal" in s2:
+                self.strain_gate_spin.setValue(float(s2["strain_gate_kcal"]))
         self.para_edit.setText(str(project.para_file) if project.para_file else "")
         self._on_selection_changed()
 
@@ -568,8 +666,13 @@ class EnginesStepWidget(QWidget):
         self._config.consensus.method = self.consensus_method()
         self._config.consensus.ecr_sigma = self.ecr_sigma()
         self._config.consensus.pose_rmsd_cutoff = self.pose_rmsd_cutoff()
+        self._config.consensus.cnn_rescore_pooled = self.cnn_rescore_pooled()
+        self._config.consensus.strain_gate_kcal = self.strain_gate_kcal()
         self._config.batch.max_parallel_ligands = self.max_parallel_spin.value()
         self._config.batch.skip_failed = self.skip_failed_cb.isChecked()
+        self._config.batch.adaptive_exhaustiveness = self.adaptive_exhaustiveness()
+        self._config.batch.refine_poses = self.refine_poses()
+        self._config.batch.refine_max_disp = self.refine_max_disp()
         self._config.save()
         if self._project is not None:
             self._project.step_settings["step2"] = self.export_step_settings()

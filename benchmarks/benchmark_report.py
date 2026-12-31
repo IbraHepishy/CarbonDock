@@ -18,6 +18,7 @@ ENGINE_ORDER: tuple[str, ...] = (
     "AutoDock4",
     "AutoDockZn",
     "Consensus ECR",
+    "Tier-Higher (CNN+Refine)",
 )
 
 # Colorblind-safe Pine-Emerald + Okabe-Ito publication palette (no rgba())
@@ -366,6 +367,15 @@ def render_markdown_report(summary: dict[str, Any], metadata: dict[str, Any] | N
         settings_parts.append(f"`gnina_cnn = {meta['gnina_cnn_model']} ({dev})`")
     if meta.get("ad4_runs") is not None:
         settings_parts.append(f"`ad4_runs = {meta['ad4_runs']}`")
+    if meta.get("tier_higher"):
+        th_flags: list[str] = []
+        if meta.get("adaptive_exhaustiveness"):
+            th_flags.append("adaptive_ex")
+        if meta.get("pooled_cnn_rerank"):
+            th_flags.append("pooled_cnn")
+        if meta.get("refine_poses"):
+            th_flags.append(f"refine({meta.get('refine_max_disp', 0.20)}Å)")
+        settings_parts.append(f"`tier_higher = {'+'.join(th_flags) or 'on'}`")
     settings_parts.append(f"Redock Gate `RMSD ≤ {cutoff:.1f} Å`")
     lines = [
         "# CarbonDock Redocking, Pose Audit & Consensus Benchmark Report",
@@ -509,7 +519,7 @@ def export_benchmark_artifacts(
                 if k not in fieldnames:
                     fieldnames.append(k)
         with open(paths["csv"], "w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer = csv.DictWriter(fh, fieldnames=fieldnames, lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
     else:

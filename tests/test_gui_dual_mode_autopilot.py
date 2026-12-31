@@ -400,3 +400,73 @@ def test_autopilot_pipeline_executes_apo_and_holo_end_to_end(qtbot) -> None:
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_tier_higher_step2_and_settings_roundtrip(tmp_path: Path) -> None:
+    """Verify opt-in Tier-Higher controls in Step 2 and SettingsTab round-trip cleanly."""
+    from PySide6.QtWidgets import QApplication
+    from carbondock.gui.dialogs.settings_panel import SettingsTab
+    from carbondock.gui.steps.step2_engines import EnginesStepWidget
+
+    _app = QApplication.instance() or QApplication([])
+    cfg = CarbonDockConfig()
+    tools = ToolRegistry()
+
+    s2 = EnginesStepWidget(cfg, tools)
+    st = SettingsTab(config=cfg)
+    try:
+        # Defaults stay False with dependent spinboxes disabled
+        assert s2.adaptive_exh_cb.objectName() == "step2_chk_adaptive_exh"
+        assert s2.refine_poses_cb.objectName() == "step2_chk_refine_poses"
+        assert s2.refine_max_disp_spin.objectName() == "step2_refine_max_disp"
+        assert s2.pooled_cnn_cb.objectName() == "step2_chk_pooled_cnn"
+        assert s2.strain_gate_spin.objectName() == "step2_strain_gate"
+        assert s2.adaptive_exhaustiveness() is False
+        assert s2.refine_poses() is False
+        assert s2.refine_max_disp_spin.isEnabled() is False
+        assert s2.cnn_rescore_pooled() is False
+        assert s2.strain_gate_spin.isEnabled() is False
+
+        # Toggling checkboxes enables dependent spinboxes and updates exported step settings
+        s2.adaptive_exh_cb.setChecked(True)
+        s2.refine_poses_cb.setChecked(True)
+        s2.refine_max_disp_spin.setValue(0.25)
+        assert s2.refine_max_disp_spin.isEnabled() is True
+        if s2.pooled_cnn_cb.isEnabled():
+            s2.pooled_cnn_cb.setChecked(True)
+            s2.strain_gate_spin.setValue(8.0)
+            assert s2.strain_gate_spin.isEnabled() is True
+        exported = s2.export_step_settings()
+        assert exported["adaptive_exhaustiveness"] is True
+        assert exported["refine_poses"] is True
+        assert exported["refine_max_disp"] == 0.25
+
+        # SettingsTab round-trip
+        assert st.batch_adaptive_exh.objectName() == "settings_chk_adaptive_exh"
+        assert st.batch_refine_poses.objectName() == "settings_chk_refine_poses"
+        assert st.batch_refine_max_disp.objectName() == "settings_refine_max_disp"
+        assert st.cons_cnn_pooled.objectName() == "settings_chk_cnn_pooled"
+        assert st.cons_strain_gate.objectName() == "settings_strain_gate"
+        assert st.batch_refine_max_disp.isEnabled() is False
+        assert st.cons_strain_gate.isEnabled() is False
+
+        st.batch_adaptive_exh.setChecked(True)
+        st.batch_refine_poses.setChecked(True)
+        st.batch_refine_max_disp.setValue(0.30)
+        st.cons_cnn_pooled.setChecked(True)
+        st.cons_strain_gate.setValue(12.5)
+        assert st.batch_refine_max_disp.isEnabled() is True
+        assert st.cons_strain_gate.isEnabled() is True
+
+        saved = st.current_config()
+        assert saved.batch.adaptive_exhaustiveness is True
+        assert saved.batch.refine_poses is True
+        assert saved.batch.refine_max_disp == 0.30
+        assert saved.consensus.cnn_rescore_pooled is True
+        assert saved.consensus.strain_gate_kcal == 12.5
+    finally:
+        s2.close()
+        s2.deleteLater()
+        st.close()
+        st.deleteLater()
+

@@ -132,6 +132,8 @@ PARAMETER_REGISTRY: dict[str, ParameterSpec] = {
     "consensus.method": _spec("consensus.method", "str", "ecr", rule="enum:ecr,mean_rank,zscore", template="Consensus ranking method: {value}.", source="Exponential Consensus Rank (ECR)"),
     "consensus.ecr_sigma": _spec("consensus.ecr_sigma", "float", 0.05, rule="0.005<=x<=1.0", deps=("consensus.method",), template="ECR decay parameter sigma: {value}.", source="Palacio-Rodríguez et al. (2019)"),
     "consensus.pose_rmsd_cutoff": _spec("consensus.pose_rmsd_cutoff", "float", 2.0, unit="Å", rule="0.5<=x<=5.0", template="Pose agreement / Redock Gate RMSD cutoff: {value} Å.", source="Standard 2.0 Å heavy-atom redocking threshold"),
+    "consensus.cnn_rescore_pooled": _spec("consensus.cnn_rescore_pooled", "bool", False, template="Pooled cross-engine GNINA CNN rescoring: {value}.", source="Opt-in pooled reranking across all engines"),
+    "consensus.strain_gate_kcal": _spec("consensus.strain_gate_kcal", "float", 10.0, unit="kcal/mol", rule="2.0<=x<=50.0", deps=("consensus.cnn_rescore_pooled",), template="Pose strain gate cutoff: {value} kcal/mol.", source="Perola & Charifson (2004) bound-ligand strain threshold"),
     "plip.enabled": _spec("plip.enabled", "bool", True, template="Automated PLIP interaction profiling: {value}.", source="Runs post-docking contact profiling"),
     "plip.generate_xlsx": _spec("plip.generate_xlsx", "bool", True, template="Export PLIP Excel summary: {value}.", source="Produces formatted Excel reports"),
     "plip.generate_xml": _spec("plip.generate_xml", "bool", True, template="Save PLIP XML report: {value}.", source="Canonical machine-readable contact source"),
@@ -140,6 +142,9 @@ PARAMETER_REGISTRY: dict[str, ParameterSpec] = {
     "batch.max_parallel_ligands": _spec("batch.max_parallel_ligands", "int", 1, rule="1<=x<=64", template="Max parallel batch ligands: {value}.", source="Safe default avoiding CPU oversubscription"),
     "batch.box_sizing": _spec("batch.box_sizing", "str", "largest_ligand", rule="enum:largest_ligand,per_ligand,fixed", template="Batch box sizing strategy: {value}.", source="Consistent pocket box across series"),
     "batch.skip_failed": _spec("batch.skip_failed", "bool", True, template="Continue batch when a ligand fails: {value}.", source="Prevents one bad record halting a screen"),
+    "batch.refine_poses": _spec("batch.refine_poses", "bool", False, template="Post-docking in-pocket MMFF94s refinement: {value}.", source="Opt-in local strain relaxation preserving native scores"),
+    "batch.refine_max_disp": _spec("batch.refine_max_disp", "float", 0.20, unit="Å", rule="0.05<=x<=0.5", deps=("batch.refine_poses",), template="Max heavy-atom tether displacement: {value} Å.", source="Conservative pocket-preserving relaxation tether"),
+    "batch.adaptive_exhaustiveness": _spec("batch.adaptive_exhaustiveness", "bool", False, template="Adaptive exhaustiveness for flexible ligands: {value}.", source="Opt-in scaling (16 for 7-10 torsions, 24-32 for >10)"),
     "audit.qc_policy": _spec("audit.qc_policy", "str", "flag", basic=True, policy="flag_transparently", rule="enum:flag,exclude", template="Pose QC policy set to '{value}'.", source="Flag failed poses transparently without silent deletion"),
 }
 
@@ -191,6 +196,8 @@ CONFIG_FIELD_TO_PARAM_KEY: dict[tuple[str, str], str] = {
     ("consensus", "method"): "consensus.method",
     ("consensus", "ecr_sigma"): "consensus.ecr_sigma",
     ("consensus", "pose_rmsd_cutoff"): "consensus.pose_rmsd_cutoff",
+    ("consensus", "cnn_rescore_pooled"): "consensus.cnn_rescore_pooled",
+    ("consensus", "strain_gate_kcal"): "consensus.strain_gate_kcal",
     ("protonation", "enabled"): "protonation.enabled",
     ("protonation", "program"): "protonation.program",
     ("protonation", "strip_salts"): "protonation.strip_salts",
@@ -205,6 +212,9 @@ CONFIG_FIELD_TO_PARAM_KEY: dict[tuple[str, str], str] = {
     ("batch", "max_parallel_ligands"): "batch.max_parallel_ligands",
     ("batch", "box_sizing"): "batch.box_sizing",
     ("batch", "skip_failed"): "batch.skip_failed",
+    ("batch", "refine_poses"): "batch.refine_poses",
+    ("batch", "refine_max_disp"): "batch.refine_max_disp",
+    ("batch", "adaptive_exhaustiveness"): "batch.adaptive_exhaustiveness",
 }
 
 

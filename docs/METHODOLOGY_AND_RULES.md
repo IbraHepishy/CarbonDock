@@ -19,6 +19,8 @@ CarbonDock's Basic Autopilot applies a fixed, auditable parameter set from [`cor
 | **Reuse cached poses** | Yes | Yes | Yes |
 | **5-layer Pose Audit** | Yes | Yes | Yes |
 | **Automatic PLIP profiling** | Off | Top `3` poses | Top `3` poses |
+| **Adaptive exhaustiveness** | Off | Off | On (`> 6` torsions) |
+| **In-pocket MMFF94s refinement** | Off | Off | On (`≤ 0.20 Å`) |
 | **Unlock condition** | Always available | Always available | Co-crystal redock RMSD ≤ `2.0 Å` |
 
 **Why these defaults?**
@@ -39,7 +41,7 @@ Every docked pose is evaluated across five separate checks in [`analysis/pose_au
 | **1. Chemical Identity** | Bond-order reconstruction from prepared SDF + InChIKey connectivity block (first 14 chars) | Connectivity block must match the prepared input ligand; bond orders mapped onto authoritative template (not inferred from PDBQT alone) | Mismatch → **`QC Failed`**; lost bond orders → **`Review Required`** | Heller et al. (2015) InChI; Eberhardt et al. (2021) |
 | **2. Structural Compatibility** | Pose centroid vs. docking box + heavy-atom steric clashes vs. receptor | Centroid inside box (`+2.0 Å` margin); close contact `< 2.0 Å`; severe clash `< 1.8 Å` | Outside box or `≥ 5` severe clashes → **`QC Failed`**; `≥ 1` close contact → **`Review Required`** | Standard rigid-receptor geometry checks |
 | **3. Physical Plausibility** | Optional **`PoseBusters`** (`dock` or `mol` config) — bond lengths/angles, planarity, internal clashes, volume overlap | All installed PoseBusters checks pass (marked `skipped` if plugin is not installed) | Any failed check → **`QC Failed`** | Buttenschoen et al. (2024) |
-| **4. Conformational Strain** | Bound pose vs. relaxed conformer internal energy via RDKit `MMFF94s` | Heavy atoms tethered (`0.05 Å`, `k = 100`) to relax added H/bond quirks, then minimized freely; elevated if `ΔE > 10.0 kcal/mol` | `> 10.0 kcal/mol` → **`Review Required`** | Halgren (1996); Perola & Charifson (2004) |
+| **4. Conformational Strain** | Bound pose vs. relaxed conformer internal energy via RDKit `MMFF94s (ε = 4r)` | Heavy atoms tethered (`0.05 Å`, `k = 100`) with solvent-screened distance-dependent dielectric (`ε = 4r`) to relax added H/bond quirks, then minimized freely; elevated if `ΔE > 10.0 kcal/mol` | `> 10.0 kcal/mol` → **`Review Required`** | Halgren (1996); Perola & Charifson (2004); Sellers et al. (2017) |
 | **5. Binding-Mode Evidence** | Co-crystal redock RMSD, PLIP contact recovery %, and cross-engine pose RMSD | Redock Gate `RMSD ≤ 2.0 Å` (configurable); cross-engine `RMSD ≤ 2.0 Å` labeled **High Pose Agreement** | Redock `> cutoff` → **`Review Required`** | Verdonk et al. (2003); Salentin et al. (2015) |
 
 ### Configuring Validation Thresholds

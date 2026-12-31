@@ -25,10 +25,12 @@ if str(_BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(_BENCH_DIR))
 
 from benchmark_report import export_benchmark_artifacts  # noqa: E402
+from carbondock.analysis.pooled_rerank import rerank_pooled_engine_poses  # noqa: E402
 from carbondock.analysis.pose_audit import audit_pose  # noqa: E402
-from carbondock.analysis.rmsd import compute_heavy_atom_rmsd  # noqa: E402
+from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd, compute_heavy_atom_rmsd  # noqa: E402
 from carbondock.chemistry.ligand_prep import ingest_ligands  # noqa: E402
 from carbondock.chemistry.pdb_fetch import fetch_pdb_from_rcsb  # noqa: E402
+from carbondock.chemistry.pose_refine import refine_pose_in_pocket  # noqa: E402
 from carbondock.chemistry.structure import StructureInfo  # noqa: E402
 from carbondock.core.config import CarbonDockConfig  # noqa: E402
 from carbondock.core.models import (  # noqa: E402
@@ -229,6 +231,10 @@ def run_benchmark_entry(
     tools: ToolRegistry | None = None,
     work_root: Path | None = None,
     cpu_per_engine: int | None = None,
+    adaptive_exhaustiveness: bool = False,
+    pooled_cnn_rerank: bool = False,
+    refine_poses: bool = False,
+    refine_max_disp: float = 0.20,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None, str]:
     """Run one complex across all requested engines, Consensus ECR, and optional warm-cache pass."""
     cfg = CarbonDockConfig()
@@ -297,6 +303,8 @@ def run_benchmark_entry(
         pose_rmsd_cutoff=rmsd_cutoff,
         run_plip=False,
         run_pose_audit=True,
+        adaptive_exhaustiveness=adaptive_exhaustiveness,
+        refine_poses=False,
         save=False,
         record_tools=False,
     )
@@ -408,6 +416,86 @@ def run_benchmark_entry(
                 }
             )
 
+    # Optional Tier-Higher row: pooled GNINA CNN + strain-gated rerank + in-pocket MMFF94s refinement
+    if (pooled_cnn_rerank or refine_poses) and any(lig.engine_poses.values()):
+        t_tier = time.monotonic()
+        chosen_pose: PoseResult | None = None
+        if pooled_cnn_rerank:
+            cands = rerank_pooled_engine_poses(
+                lig,
+                proj.target.prepared_pdbqt,
+                rec_audit_pdb,
+                tools=reg,
+                gnina_cnn_model=gnina_cnn_model,
+                gnina_no_gpu=gnina_no_gpu,
+                strain_gate_kcal=cfg.consensus.strain_gate_kcal,
+                rmsd_cutoff=rmsd_cutoff,
+                cpu=cfg.gnina.cpu,
+            )
+            if cands:
+                chosen_pose = cands[0].pose
+        if chosen_pose is None and engine_top_poses:
+            chosen_pose = next(iter(engine_top_poses.values()))
+
+        if chosen_pose is not None:
+            th_pose = PoseResult(
+                pose_id=chosen_pose.pose_id,
+                affinity_kcal=chosen_pose.affinity_kcal,
+                pdb_path=chosen_pose.pdb_path,
+                sdf_path=chosen_pose.sdf_path,
+                bond_order_preserved=chosen_pose.bond_order_preserved,
+                ref_rmsd=chosen_pose.ref_rmsd,
+                cnn_score=chosen_pose.cnn_score,
+                cnn_affinity=chosen_pose.cnn_affinity,
+                engine="Tier-Higher (CNN+Refine)",
+            )
+            if refine_poses and th_pose.sdf_path is not None and Path(th_pose.sdf_path).is_file():
+                src_sdf = Path(th_pose.sdf_path)
+                th_dir = proj.ligand_results_dir(lig.id) / "_tier_higher"
+                th_dir.mkdir(parents=True, exist_ok=True)
+                ref_sdf = th_dir / f"{src_sdf.stem}_tier_refined.sdf"
+                ref_pdb = th_dir / f"{src_sdf.stem}_tier_refined.pdb"
+                r_res = refine_pose_in_pocket(
+                    src_sdf,
+                    rec_audit_pdb,
+                    ref_sdf,
+                    out_pdb=ref_pdb,
+                    max_heavy_disp=refine_max_disp,
+                )
+                if r_res.ok and r_res.sdf_path is not None:
+                    th_pose.sdf_path = r_res.sdf_path
+                    if r_res.pdb_path is not None:
+                        th_pose.pdb_path = r_res.pdb_path
+                    if proj.reference_ligand is not None and Path(proj.reference_ligand).is_file():
+                        annotate_poses_with_ref_rmsd([th_pose], Path(proj.reference_ligand))
+
+            th_aud = audit_pose(
+                th_pose,
+                ligand=lig,
+                receptor_pdb=rec_audit_pdb,
+                box=box_map.get(lig.id, proj.target_box),
+                pose_rmsd_cutoff=rmsd_cutoff,
+            ).to_dict()
+            tier_extra_s = round(time.monotonic() - t_tier, 2)
+            all_valid = [float(p.ref_rmsd) for ep in lig.engine_poses.values() for p in ep if p.ref_rmsd is not None]
+            rows.append(
+                {
+                    "pdb_id": label_id,
+                    "benchmark_set": benchmark_set,
+                    "het": het_selection,
+                    "engine": "Tier-Higher (CNN+Refine)",
+                    "status": "ok",
+                    "rmsd_top1": round(float(th_pose.ref_rmsd), 3) if th_pose.ref_rmsd is not None else None,
+                    "rmsd_best": round(min(all_valid), 3) if all_valid else None,
+                    "redock_pass": bool(th_pose.ref_rmsd is not None and th_pose.ref_rmsd <= rmsd_cutoff),
+                    "audit_status": str(th_aud.get("status") or "unknown"),
+                    "posebusters_status": _extract_pb_status(th_aud),
+                    "bond_order_preserved": bool(th_pose.bond_order_preserved),
+                    "strain_kcal": (th_aud.get("conformational_strain") or {}).get("strain_kcal"),
+                    "runtime_s": round(cold_dock_s + tier_extra_s, 2),
+                }
+            )
+
     # Warm pass (SHA-256 cache speedup measurement)
     cache_row: dict[str, Any] | None = None
     if run_cache_bench:
@@ -463,6 +551,10 @@ def _run_entry_worker(task: dict[str, Any]) -> dict[str, Any]:
             tools=ToolRegistry(),
             work_root=Path(task["work_root"]),
             cpu_per_engine=task["cpu_per_engine"],
+            adaptive_exhaustiveness=bool(task["adaptive_exhaustiveness"]),
+            pooled_cnn_rerank=bool(task["pooled_cnn_rerank"]),
+            refine_poses=bool(task["refine_poses"]),
+            refine_max_disp=float(task["refine_max_disp"]),
         )
         return {
             "idx": int(task["idx"]),
@@ -539,7 +631,19 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Override CPU threads per multi-threaded engine",
     )
+    ap.add_argument("--adaptive-exhaustiveness", action="store_true", help="Scale exhaustiveness for flexible ligands")
+    ap.add_argument("--pooled-cnn-rerank", action="store_true", help="Pool poses across engines with GNINA CNN + strain gate")
+    ap.add_argument("--refine-poses", action="store_true", help="In-pocket MMFF94s (ε=4r) refinement on Tier-Higher winner")
+    ap.add_argument("--refine-max-disp", type=float, default=0.20, help="Max heavy-atom tether displacement (Å)")
+    ap.add_argument(
+        "--tier-higher",
+        action="store_true",
+        help="Enable --adaptive-exhaustiveness, --pooled-cnn-rerank, and --refine-poses",
+    )
     args = ap.parse_args(argv)
+    eff_adaptive = bool(args.adaptive_exhaustiveness or args.tier_higher)
+    eff_pooled = bool(args.pooled_cnn_rerank or args.tier_higher)
+    eff_refine = bool(args.refine_poses or args.tier_higher)
 
     tools = ToolRegistry()
     req_engines = [e.strip() for e in args.engines.split(",") if e.strip()]
@@ -611,6 +715,10 @@ def main(argv: list[str] | None = None) -> int:
                 "ad4_runs": args.ad4_runs,
                 "rmsd_cutoff": args.rmsd_cutoff,
                 "run_cache_bench": not args.skip_cache_bench,
+                "adaptive_exhaustiveness": eff_adaptive,
+                "pooled_cnn_rerank": eff_pooled,
+                "refine_poses": eff_refine,
+                "refine_max_disp": args.refine_max_disp,
             }
         )
 
@@ -678,6 +786,11 @@ def main(argv: list[str] | None = None) -> int:
         "gnina_no_gpu": bool(args.gnina_no_gpu),
         "ad4_runs": args.ad4_runs or CarbonDockConfig().ad4.ga_run,
         "parallel_entries": parallel,
+        "tier_higher": bool(eff_adaptive or eff_pooled or eff_refine),
+        "adaptive_exhaustiveness": eff_adaptive,
+        "pooled_cnn_rerank": eff_pooled,
+        "refine_poses": eff_refine,
+        "refine_max_disp": float(args.refine_max_disp),
         "titration_summaries": titration_summaries,
     }
     artifacts = export_benchmark_artifacts(

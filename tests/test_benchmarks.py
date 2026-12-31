@@ -154,3 +154,85 @@ def test_select_consensus_ecr_pose_and_mocked_cache_speedup(tmp_path: Path) -> N
     assert "PROPKA pH 7.4" in t_sum
     assert rrb._extract_pb_status({"physical_plausibility": {"status": "pass"}}) == "passed"
     assert rrb._extract_pb_status({"physical_plausibility": {"status": "fail"}}) == "failed"
+
+
+@pytest.mark.unit
+def test_tier_higher_adaptive_ex_pooled_rerank_and_engine_order(tmp_path: Path) -> None:
+    from carbondock.analysis.pooled_rerank import parse_gnina_multi_score_output, rerank_pooled_engine_poses
+    from carbondock.core.models import LigandItem
+    from carbondock.core.pipeline_prep import compute_effective_exhaustiveness
+
+    assert "Tier-Higher (CNN+Refine)" in br.ENGINE_ORDER
+    assert compute_effective_exhaustiveness(8, 4, adaptive=True) == 8
+    assert compute_effective_exhaustiveness(8, 8, adaptive=True) == 16
+    assert compute_effective_exhaustiveness(8, 14, adaptive=True) == 24
+    assert compute_effective_exhaustiveness(8, 14, adaptive=False) == 8
+
+    parsed = parse_gnina_multi_score_output(
+        "Affinity: -10.5 (kcal/mol)\nCNNscore: 0.91\nCNNaffinity: 8.2\n"
+        "Affinity: -9.8 (kcal/mol)\nCNNscore: 0.44\nCNNaffinity: 6.5\n"
+    )
+    assert parsed == [(0.91, 8.2), (0.44, 6.5)]
+
+    # Strain gate demotes a high-strain decoy pose in favor of a low-strain pose with similar CNNscore
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    def _write_sdf(path: Path, shift_x: float) -> Path:
+        m = Chem.AddHs(Chem.MolFromSmiles("CC"))
+        AllChem.EmbedMolecule(m, randomSeed=42)
+        c = m.GetConformer()
+        for i in range(m.GetNumAtoms()):
+            p = c.GetAtomPosition(i)
+            c.SetAtomPosition(i, (p.x + shift_x, p.y, p.z))
+        w = Chem.SDWriter(str(path))
+        w.write(m)
+        w.close()
+        return path
+
+    sdf_hi_strain = _write_sdf(tmp_path / "hi.sdf", 0.0)
+    sdf_lo_strain = _write_sdf(tmp_path / "lo.sdf", 5.0)
+    lig = LigandItem(id="lig_1", name="t", source_path=sdf_lo_strain, format="sdf")
+    lig.engine_poses = {
+        "GNINA": [
+            PoseResult(
+                pose_id=1, affinity_kcal=-10.0, sdf_path=sdf_hi_strain, cnn_score=0.90,
+                audit={"status": "Review Required", "conformational_strain": {"strain_kcal": 25.0}},
+            ),
+            PoseResult(
+                pose_id=2, affinity_kcal=-9.6, sdf_path=sdf_lo_strain, cnn_score=0.86,
+                audit={"status": "Evidence Consistent", "conformational_strain": {"strain_kcal": 3.5}},
+            ),
+        ]
+    }
+    ranked = rerank_pooled_engine_poses(lig, None, None, strain_gate_kcal=10.0)
+    assert len(ranked) == 2
+    assert ranked[0].pose.pose_id == 2
+    assert ranked[0].tier_score > ranked[1].tier_score
+
+    # Autopilot preset defaults & Methods text integration
+    from carbondock.core.autopilot import AUTOPILOT_PRESETS
+    from carbondock.core.config import CarbonDockConfig
+    from carbondock.core.models import Project, Receptor
+    from carbondock.core.repro import generate_methods_paragraph
+
+    assert AUTOPILOT_PRESETS["quick_screen"]["adaptive_exhaustiveness"] is False
+    assert AUTOPILOT_PRESETS["quick_screen"]["refine_poses"] is False
+    assert AUTOPILOT_PRESETS["balanced"]["adaptive_exhaustiveness"] is False
+    assert AUTOPILOT_PRESETS["balanced"]["refine_poses"] is False
+    assert AUTOPILOT_PRESETS["protocol_validated"]["adaptive_exhaustiveness"] is True
+    assert AUTOPILOT_PRESETS["protocol_validated"]["refine_poses"] is True
+
+    cfg = CarbonDockConfig()
+    cfg.batch.adaptive_exhaustiveness = True
+    cfg.batch.refine_poses = True
+    cfg.batch.refine_max_disp = 0.25
+    cfg.consensus.cnn_rescore_pooled = True
+    cfg.consensus.strain_gate_kcal = 8.5
+    proj = Project(name="MTest", location=tmp_path, target=Receptor(name="rec", source_path=sdf_lo_strain))
+    methods = generate_methods_paragraph(proj, config=cfg)
+    assert "Adaptive exhaustiveness" in methods
+    assert "MMFF94s" in methods and "0.25 Å" in methods
+    assert "strain-gated" in methods and "8.5 kcal/mol" in methods
+
+

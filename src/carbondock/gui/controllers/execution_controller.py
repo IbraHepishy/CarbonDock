@@ -340,6 +340,10 @@ class ExecutionController:
         rmsd_cutoff = float(cfg.consensus.pose_rmsd_cutoff)
         default_box_size = float(cfg.box.default_box_size)
         box_strategy = str(cfg.batch.box_sizing)
+        adaptive_ex = bool(plan.parameter_updates.get("batch.adaptive_exhaustiveness", cfg.batch.adaptive_exhaustiveness))
+        refine_p = bool(plan.parameter_updates.get("batch.refine_poses", cfg.batch.refine_poses))
+        refine_disp = float(cfg.batch.refine_max_disp)
+        pooled_cnn = bool(cfg.consensus.cnn_rescore_pooled)
         engine_impls: list[tuple[DockingProgram, Any]] = []
         for eng in engines:
             eng_impl = mw._build_engine_for(eng, proj)
@@ -404,6 +408,10 @@ class ExecutionController:
                 default_box_size=default_box_size,
                 box_strategy=box_strategy,
                 pocket_backend=pocket_backend,
+                adaptive_exhaustiveness=adaptive_ex,
+                refine_poses=refine_p,
+                refine_max_disp=refine_disp,
+                cnn_rescore_pooled=pooled_cnn,
                 cancel_event=cancel_event,
                 callbacks=callbacks,
             )
@@ -601,6 +609,11 @@ class ExecutionController:
         plip_top_n = mw.step7_run.plip_top_n_spin.value()
         ecr_sigma = float(mw.step2_engines.ecr_sigma())
         pose_rmsd_cutoff = float(mw.step2_engines.pose_rmsd_cutoff())
+        adaptive_ex = mw.step2_engines.adaptive_exhaustiveness()
+        refine_p = mw.step2_engines.refine_poses()
+        refine_disp = mw.step2_engines.refine_max_disp()
+        pooled_cnn = mw.step2_engines.cnn_rescore_pooled()
+        strain_gate = mw.step2_engines.strain_gate_kcal()
         engine_impls = [(eng, mw._build_engine_for(eng, proj)) for eng in engines]
         target_boxes_snap = dict(mw._target_boxes)
         offtarget_boxes_snap = dict(mw._offtarget_boxes)
@@ -632,6 +645,11 @@ class ExecutionController:
                 run_plip=auto_plip,
                 plip_top_n=plip_top_n,
                 run_pose_audit=True,
+                adaptive_exhaustiveness=adaptive_ex,
+                refine_poses=refine_p,
+                refine_max_disp=refine_disp,
+                cnn_rescore_pooled=pooled_cnn,
+                strain_gate_kcal=strain_gate,
                 save=True,
                 record_tools=True,
                 cancel_event=cancel_event,

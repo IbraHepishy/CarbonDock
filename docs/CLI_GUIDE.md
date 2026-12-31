@@ -313,7 +313,8 @@ python benchmarks/run_redock_benchmark.py --offline-only --out benchmarks/out
 python benchmarks/run_redock_benchmark.py \
   --manifest benchmarks/manifests/astex_posebusters_subset.json \
   --engines "AutoDock Vina,Smina,GNINA,AutoDock4" \
-  --out benchmarks/out
+  --tier-higher --parallel-entries 4 \
+  --work-dir /tmp/bench_work --out benchmarks/out
 ```
 Exports `benchmark_results.csv`, `benchmark_summary.json`, manuscript-ready `benchmark_summary.md`, LaTeX booktabs `benchmark_table.tex`, and 3 vector SVG figures (`fig_redock_success_and_audit.svg`, `fig_rmsd_distribution.svg`, `fig_agreement_vs_accuracy.svg`).
 

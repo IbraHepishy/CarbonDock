@@ -64,9 +64,9 @@ _PRESET_TOOLTIPS: dict[str, str] = {
         "5-layer Pose Audit, and PLIP profiling for the top 3 poses."
     ),
     "protocol_validated": (
-        "Protocol-Validated: multi-engine docking at exhaustiveness = 16, 9 poses, "
-        "seed = 42, pH 7.4, 5-layer Pose Audit, and PLIP on top 3 poses. "
-        "Unlocks only after co-crystal redocking passes the Redock Gate (RMSD ≤ 2.0 Å)."
+        "Protocol-Validated: multi-engine docking at exhaustiveness = 16 (adaptive for flexible ligands), "
+        "9 poses, seed = 42, pH 7.4, in-pocket MMFF94s (ε = 4r) pose refinement, 5-layer Pose Audit, "
+        "and PLIP on top 3 poses. Unlocks only after co-crystal redocking passes the Redock Gate (RMSD ≤ 2.0 Å)."
     ),
 }
 

@@ -513,7 +513,7 @@ class TestConfigPathsInstaller(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
 
             # 1) Unix layout: <prefix>/bin/python + <prefix>/bin/micromamba + <prefix>/conda-meta
             unix_prefix = root / "unix_env"
@@ -524,8 +524,8 @@ class TestConfigPathsInstaller(unittest.TestCase):
             unix_mm = unix_prefix / "bin" / "micromamba"
             unix_mm.write_text("", encoding="utf-8")
             with patch.object(sys, "executable", str(unix_py)), patch.dict("os.environ", {"CONDA_PREFIX": ""}, clear=False):
-                self.assertEqual(Path(_find_conda_exe() or ""), unix_mm)
-                self.assertEqual(Path(_active_conda_prefix() or ""), unix_prefix)
+                self.assertEqual(Path(_find_conda_exe() or "").resolve(), unix_mm)
+                self.assertEqual(Path(_active_conda_prefix() or "").resolve(), unix_prefix)
 
             # 2) Windows layout: <prefix>/python.exe + <prefix>/Library/bin/micromamba.exe + <prefix>/conda-meta
             win_prefix = root / "win_env"
@@ -536,8 +536,8 @@ class TestConfigPathsInstaller(unittest.TestCase):
             win_mm = win_prefix / "Library" / "bin" / "micromamba.exe"
             win_mm.write_text("", encoding="utf-8")
             with patch.object(sys, "executable", str(win_py)), patch.dict("os.environ", {"CONDA_PREFIX": ""}, clear=False):
-                self.assertEqual(Path(_find_conda_exe() or ""), win_mm)
-                self.assertEqual(Path(_active_conda_prefix() or ""), win_prefix)
+                self.assertEqual(Path(_find_conda_exe() or "").resolve(), win_mm)
+                self.assertEqual(Path(_active_conda_prefix() or "").resolve(), win_prefix)
 
             # 3) Flexible binary lookup finds Scripts/pymol.exe on win32
             pymol_env = root / "pymol_env"

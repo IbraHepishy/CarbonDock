@@ -270,10 +270,11 @@ def test_prolif_sdf_preference_consensus_and_evidence(tmp_path: Path) -> None:
         def to_dataframe(self) -> _FakeDF:
             return _FakeDF()
 
+    fp_kwargs: list[dict[str, object]] = []
     fake_mda = SimpleNamespace(Universe=lambda p: p)
     fake_plf = SimpleNamespace(
         Molecule=SimpleNamespace(from_mda=lambda u: u, from_rdkit=lambda m: m),
-        Fingerprint=lambda: _FakeFP(),
+        Fingerprint=lambda *a, **kw: (fp_kwargs.append(kw) or _FakeFP()),
     )
     fake_chem = SimpleNamespace(
         MolFromMolFile=lambda p, removeHs=False: (seen_calls.append(f"mol:{p}") or object()),
@@ -285,6 +286,9 @@ def test_prolif_sdf_preference_consensus_and_evidence(tmp_path: Path) -> None:
          patch("rdkit.Chem", fake_chem):
         analyze_pose_prolif(rec_f, pdb_f, ligand_sdf_path=sdf_f, ligand_id="lig_0001", pose_id=1)
     assert seen_calls == [f"mol:{sdf_f}"]
+    assert len(fp_kwargs) == 1
+    assert "interactions" in fp_kwargs[0]
+    assert "vicinity_cutoff" in fp_kwargs[0]
 
 
 @pytest.mark.unit

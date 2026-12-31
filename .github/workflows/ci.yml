@@ -32,7 +32,7 @@ jobs:
           environment-file: environment.yml
           environment-name: carbondock
           init-shell: bash
-          cache-downloads: true
+          cache-downloads: false
           condarc: |
             channels:
               - conda-forge

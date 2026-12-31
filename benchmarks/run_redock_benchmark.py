@@ -139,7 +139,8 @@ def select_consensus_ecr_pose(
 
     pairwise: dict[str, float] = {}
     support_scores: dict[str, float] = {}
-    for i, (e1, p1, f1) in enumerate(usable):
+    partner_rmsds: dict[str, list[float]] = {e: [] for e, _p, _f in usable}
+    for i, (e1, _p1, f1) in enumerate(usable):
         # Rank-1 self term plus agreement bonus for each partner engine within rmsd_cutoff
         score = (1.0 / sigma) * math.exp(-1.0 / sigma)
         for j, (e2, _p2, f2) in enumerate(usable):
@@ -153,11 +154,22 @@ def select_consensus_ecr_pose(
                     continue
             if key in pairwise and pairwise[key] <= rmsd_cutoff:
                 score += (1.0 / sigma) * math.exp(-1.0 / sigma)
+                partner_rmsds[e1].append(pairwise[key])
         support_scores[e1] = score
+
+    def _medoid_key(ep: tuple[str, PoseResult]) -> tuple[float, int, float, int]:
+        e_name, pose = ep
+        aud = pose.audit if isinstance(pose.audit, dict) else {}
+        not_qc_failed = 0 if str(aud.get("status") or "") == "QC Failed" else 1
+        pr = partner_rmsds.get(e_name) or []
+        mean_cluster_rmsd = (sum(pr) / len(pr)) if pr else float("inf")
+        # Deterministic engine tie-break avoids mixing Vina / Vinardo / AD4 energy scales
+        eng_priority = {"GNINA": 3, "Smina": 2, "AutoDock Vina": 1, "AutoDock4": 1, "AutoDockZn": 1}.get(e_name, 0)
+        return (support_scores[e_name], not_qc_failed, -mean_cluster_rmsd, eng_priority)
 
     winner_eng, winner_pose = max(
         ((e, p) for e, p, _f in usable),
-        key=lambda ep: (support_scores[ep[0]], -float(ep[1].affinity_kcal)),
+        key=_medoid_key,
     )
     return winner_eng, winner_pose, pairwise
 
@@ -165,7 +177,7 @@ def select_consensus_ecr_pose(
 def _extract_pb_status(audit_dict: dict[str, Any] | None) -> str:
     if not isinstance(audit_dict, dict):
         return "skipped"
-    pb = audit_dict.get("posebusters") or {}
+    pb = audit_dict.get("physical_plausibility") or audit_dict.get("posebusters") or {}
     st = str(pb.get("status") or "").strip().lower()
     if st in {"pass", "passed", "ok"}:
         return "passed"

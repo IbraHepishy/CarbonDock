@@ -568,5 +568,40 @@ SMALL
                     filters.compute_descriptors(ligand_path=bad_pdb, structure_path=bad_pdb)
             self.assertTrue(any("StructureInfo descriptor fallback failed" in msg for msg in cm.output))
 
+    def test_dimorphite_physiological_protomer_selection(self) -> None:
+        from rdkit import Chem
+        from carbondock.chemistry.ligand_prep import _protonate_smiles_dimorphite
+
+        # Ibuprofen carboxylic acid stays deprotonated (-1)
+        ibu, err = _protonate_smiles_dimorphite("CC(C)Cc1ccc(C(C)C(=O)O)cc1", 7.4)
+        if err and "not installed" in err:
+            self.skipTest(err)
+        self.assertIsNotNone(ibu)
+        self.assertEqual(Chem.GetFormalCharge(Chem.MolFromSmiles(ibu)), -1)
+
+        # Isolated tertiary amine stays protonated (+1)
+        amine, _ = _protonate_smiles_dimorphite("CCN(CC)CC", 7.4)
+        self.assertIsNotNone(amine)
+        self.assertEqual(Chem.GetFormalCharge(Chem.MolFromSmiles(amine)), 1)
+
+        # 1SJ0 (ER-alpha): neutral phenols + protonated piperidine (+1), never unactivated phenoxide
+        e4d, _ = _protonate_smiles_dimorphite("Oc1ccc([C@H]2Sc3cc(O)ccc3O[C@H]2c2ccc(OCCN3CCCCC3)cc2)cc1", 7.4)
+        self.assertIsNotNone(e4d)
+        self.assertNotIn("[O-]", e4d or "")
+        self.assertEqual(Chem.GetFormalCharge(Chem.MolFromSmiles(e4d)), 1)
+
+        # 1HSG (Indinavir): piperazine never doubly protonated (+2)
+        mk1, _ = _protonate_smiles_dimorphite(
+            "CC(C)(C)NC(=O)[C@@H]1CN(Cc2cccnc2)CCN1C[C@@H](O)C[C@@H](Cc1ccccc1)C(=O)N[C@H]1c2ccccc2C[C@H]1O",
+            7.4,
+        )
+        self.assertIsNotNone(mk1)
+        self.assertLessEqual(Chem.GetFormalCharge(Chem.MolFromSmiles(mk1)), 1)
+
+        # 4-Nitrophenol (activated phenol) is allowed to deprotonate (charge -1 or 0)
+        np_smi, _ = _protonate_smiles_dimorphite("O=[N+]([O-])c1ccc(O)cc1", 7.4)
+        self.assertIsNotNone(np_smi)
+        self.assertIn(Chem.GetFormalCharge(Chem.MolFromSmiles(np_smi)), {-1, 0})
+
 if __name__ == "__main__":
     unittest.main()

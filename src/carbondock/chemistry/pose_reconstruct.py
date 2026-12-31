@@ -242,6 +242,83 @@ def _try_meeko_reconstruct(raw_pdbqt_block: str) -> Any | None:
     return None
 
 
+def _relax_hydrogens_only(mol: Any) -> Any:
+    """Relax only hydrogen positions via MMFF94s (ε=4r), restoring exact heavy-atom coordinates."""
+    if mol is None or mol.GetNumConformers() == 0:
+        return mol
+    try:
+        from rdkit.Chem import AllChem
+
+        allchem: Any = AllChem
+        if not allchem.MMFFHasAllMoleculeParams(mol):
+            return mol
+        props = allchem.MMFFGetMoleculeProperties(mol, mmffVariant="MMFF94s")
+        if props is None:
+            return mol
+        props.SetMMFFDielectricModel(2)
+        props.SetMMFFDielectricConstant(4.0)
+        ff = allchem.MMFFGetMoleculeForceField(mol, props)
+        if ff is None:
+            return mol
+
+        conf = mol.GetConformer()
+        saved_heavy: list[tuple[int, tuple[float, float, float]]] = []
+        for atom in mol.GetAtoms():
+            if atom.GetAtomicNum() > 1:
+                idx = atom.GetIdx()
+                pos = conf.GetAtomPosition(idx)
+                saved_heavy.append((idx, (float(pos.x), float(pos.y), float(pos.z))))
+                ff.MMFFAddPositionConstraint(idx, 0.0, 10000.0)
+        ff.Minimize(maxIts=150)
+
+        # Guarantee 0.000000 Å drift on docked heavy-atom coordinates
+        for idx, xyz in saved_heavy:
+            conf.SetAtomPosition(idx, xyz)
+    except Exception:  # noqa: BLE001
+        pass
+    return mol
+
+
+def refine_pose_mmff94s(
+    sdf_path: Path | str,
+    out_sdf: Path | str,
+    *,
+    max_heavy_disp: float = 0.15,
+) -> bool:
+    """Opt-in constrained MMFF94s (ε=4r) pose refinement helper (never run automatically)."""
+    try:
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+
+        src = Path(sdf_path)
+        mol = Chem.MolFromMolFile(str(src), removeHs=False)
+        if mol is None or mol.GetNumConformers() == 0:
+            return False
+        allchem: Any = AllChem
+        if not allchem.MMFFHasAllMoleculeParams(mol):
+            return False
+        props = allchem.MMFFGetMoleculeProperties(mol, mmffVariant="MMFF94s")
+        if props is None:
+            return False
+        props.SetMMFFDielectricModel(2)
+        props.SetMMFFDielectricConstant(4.0)
+        ff = allchem.MMFFGetMoleculeForceField(mol, props)
+        if ff is None:
+            return False
+        for atom in mol.GetAtoms():
+            if atom.GetAtomicNum() > 1:
+                ff.MMFFAddPositionConstraint(atom.GetIdx(), float(max_heavy_disp), 100.0)
+        ff.Minimize(maxIts=250)
+        dest = Path(out_sdf)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        writer = Chem.SDWriter(str(dest))
+        writer.write(mol)
+        writer.close()
+        return dest.is_file() and dest.stat().st_size > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def reconstruct_pose_with_bond_orders(
     pose_atoms: list[AtomRecord],
     template_sdf: Path | str | None,
@@ -280,6 +357,7 @@ def reconstruct_pose_with_bond_orders(
         return None, False
 
     try:
+        mol = _relax_hydrogens_only(mol)
         sdf_out = Path(out_sdf)
         sdf_out.parent.mkdir(parents=True, exist_ok=True)
         writer = Chem.SDWriter(str(sdf_out))

@@ -123,6 +123,26 @@ def resolve_project_box(
             pocket=selected_pocket,
             tools=reg,
         )
+        if base_box.mode == BoxMode.HETERO and base_box.size is None:
+            lo_edge = float(eff_default_size)
+            clamped: dict[str, DockingBox] = {}
+            for lid, b in target_boxes.items():
+                if b.size is not None:
+                    sx, sy, sz = b.size
+                    clamped[lid] = DockingBox(
+                        mode=b.mode,
+                        center=b.center,
+                        size=(
+                            round(min(30.0, max(lo_edge, float(sx))), 2),
+                            round(min(30.0, max(lo_edge, float(sy))), 2),
+                            round(min(30.0, max(lo_edge, float(sz))), 2),
+                        ),
+                        spacing=b.spacing,
+                        selection=b.selection,
+                    )
+                else:
+                    clamped[lid] = b
+            target_boxes = clamped
         if target_boxes:
             project.target_box = next(iter(target_boxes.values()))
         label = (

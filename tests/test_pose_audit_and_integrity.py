@@ -527,5 +527,33 @@ class TestPoseAuditAndIntegrity(unittest.TestCase):
             rmsd_val = compute_heavy_atom_rmsd(ref_pdb, pose_pdb)
             self.assertLess(rmsd_val, 0.01)
 
+    def test_relax_hydrogens_only_locks_heavy_atoms(self) -> None:
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+        from carbondock.chemistry.pose_reconstruct import _relax_hydrogens_only
+
+        mol = Chem.AddHs(Chem.MolFromSmiles("CCC"))
+        AllChem.EmbedMolecule(mol, randomSeed=42)
+        conf = mol.GetConformer()
+        h_indices = [a.GetIdx() for a in mol.GetAtoms() if a.GetAtomicNum() == 1]
+        self.assertGreaterEqual(len(h_indices), 2)
+        # Inject an artificial 0.80 Å overlap between two hydrogens
+        p0 = conf.GetAtomPosition(h_indices[0])
+        conf.SetAtomPosition(h_indices[1], (p0.x + 0.80, p0.y, p0.z))
+        before_heavy = [
+            (a.GetIdx(), (conf.GetAtomPosition(a.GetIdx()).x, conf.GetAtomPosition(a.GetIdx()).y, conf.GetAtomPosition(a.GetIdx()).z))
+            for a in mol.GetAtoms()
+            if a.GetAtomicNum() > 1
+        ]
+        _relax_hydrogens_only(mol)
+        after_conf = mol.GetConformer()
+        for idx, (ox, oy, oz) in before_heavy:
+            ap = after_conf.GetAtomPosition(idx)
+            self.assertAlmostEqual(ap.x, ox, places=6)
+            self.assertAlmostEqual(ap.y, oy, places=6)
+            self.assertAlmostEqual(ap.z, oz, places=6)
+        new_hh = after_conf.GetAtomPosition(h_indices[0]).Distance(after_conf.GetAtomPosition(h_indices[1]))
+        self.assertGreater(new_hh, 1.5)
+
 if __name__ == "__main__":
     unittest.main()

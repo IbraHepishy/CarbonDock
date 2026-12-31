@@ -399,6 +399,64 @@ def parse_pdb2pqr_titration_log(
     }
 
 
+def _apply_pqr_charges_to_pdbqt(pqr_path: Path, pdbqt_path: Path) -> int:
+    """Transfer PDB2PQR AMBER partial charges onto zero-charged lines of a fallback PDBQT."""
+    if not pqr_path.is_file() or not pdbqt_path.is_file():
+        return 0
+
+    by_full: dict[tuple[str, str, str], float] = {}
+    by_res_atom: dict[tuple[str, str], float] = {}
+    for line in pqr_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.startswith(("ATOM  ", "HETATM")) or len(line) < 54:
+            continue
+        atom_name = line[12:16].strip().upper()
+        chain = line[21:22].strip().upper()
+        res_seq = line[22:26].strip()
+        tail = line[54:].split()
+        if len(tail) < 2:
+            # Handle lines where coordinates abut without spaces via whitespace fallback
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            charge_tok = parts[-2]
+        else:
+            charge_tok = tail[0]
+        try:
+            chg = float(charge_tok)
+        except ValueError:
+            continue
+        if atom_name and res_seq:
+            by_full[(chain, res_seq, atom_name)] = chg
+            by_res_atom.setdefault((res_seq, atom_name), chg)
+
+    if not by_full and not by_res_atom:
+        return 0
+
+    updated = 0
+    out_lines: list[str] = []
+    for line in pdbqt_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(("ATOM  ", "HETATM")) and len(line) >= 76:
+            try:
+                cur_chg = float(line[70:76].strip() or "0")
+            except ValueError:
+                cur_chg = 0.0
+            if abs(cur_chg) < 1e-5:
+                atom_name = line[12:16].strip().upper()
+                chain = line[21:22].strip().upper()
+                res_seq = line[22:26].strip()
+                new_chg = by_full.get((chain, res_seq, atom_name))
+                if new_chg is None:
+                    new_chg = by_res_atom.get((res_seq, atom_name))
+                if new_chg is not None and abs(new_chg) >= 1e-5:
+                    line = f"{line[:70]}{new_chg:6.3f}{line[76:]}"
+                    updated += 1
+        out_lines.append(line)
+
+    if updated > 0:
+        pdbqt_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    return updated
+
+
 def prepare_receptor(
     receptor: Receptor,
     output_dir: Path | str,
@@ -586,6 +644,10 @@ def prepare_receptor(
         res_qt = runner.run(TaskSpec(name=f"obabel_rec_pdbqt:{receptor.name}", command=cmd_qt, cwd=out_dir, env=obabel_env))
         if not res_qt.ok or not prepared_pdbqt.is_file() or prepared_pdbqt.stat().st_size == 0:
             raise RuntimeError(res_qt.stderr or res_qt.error or "Failed to generate receptor PDBQT")
+        if used_pdb2pqr and pqr_path.is_file():
+            n_chg = _apply_pqr_charges_to_pdbqt(pqr_path, prepared_pdbqt)
+            if n_chg > 0:
+                _log("process", f"Receptor '{receptor.name}' PDBQT: transferred {n_chg} AMBER partial charges from PQR.")
         _log("process", f"Receptor '{receptor.name}' PDBQT: Open Babel (-xr; {mk_reason})")
         if project is not None:
             project.record_tool("obabel")

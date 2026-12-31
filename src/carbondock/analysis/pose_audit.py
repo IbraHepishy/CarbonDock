@@ -146,6 +146,17 @@ def _compute_mmff_strain(pose_path: Path) -> dict[str, Any]:
                 "note": "MMFF94s parameters unavailable for this chemotype.",
             }
         props = allchem.MMFFGetMoleculeProperties(work, mmffVariant="MMFF94s")
+        if props is None:
+            return {
+                "strain_kcal": None,
+                "basis": "MMFF94s",
+                "elevated": False,
+                "note": "MMFF94s properties unavailable for this chemotype.",
+            }
+        # Solvent-screened distance-dependent dielectric (ε = 4r) avoids gas-phase
+        # salt-bridge collapse on charged ligands during unconstrained relaxation.
+        props.SetMMFFDielectricModel(2)
+        props.SetMMFFDielectricConstant(4.0)
         bound_mol = Chem.Mol(work)
         ff_bound = allchem.MMFFGetMoleculeForceField(bound_mol, props)
         if ff_bound is None:
@@ -186,7 +197,7 @@ def _compute_mmff_strain(pose_path: Path) -> dict[str, Any]:
             "strain_kcal": round(strain, 2),
             "basis": "MMFF94s",
             "elevated": strain > 10.0,
-            "note": "Heavy-atom-tethered MMFF94s local relaxation (0.05 Å tolerance) minus relaxed energy.",
+            "note": "Heavy-atom-tethered MMFF94s (ε=4r) local relaxation (0.05 Å tolerance) minus relaxed energy.",
         }
     except Exception as exc:  # noqa: BLE001
         return {

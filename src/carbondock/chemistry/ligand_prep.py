@@ -102,8 +102,9 @@ def _rdkit_embed_3d_sdf(
     *,
     strip_salts: bool = True,
     standardize_tautomers: bool = True,
+    num_confs: int = 10,
 ) -> bool:
-    """Standardize and use RDKit ETKDGv3 + MMFF94/UFF when available to generate a 3D SDF."""
+    """Standardize and embed low-energy 3D SDF via multi-conformer ETKDGv3 + MMFF94s (ε=4r)."""
     try:
         from rdkit import Chem
         from rdkit.Chem import AllChem
@@ -126,16 +127,46 @@ def _rdkit_embed_3d_sdf(
         mol = Chem.AddHs(mol)
         params = allchem.ETKDGv3()
         params.randomSeed = 42
-        if allchem.EmbedMolecule(mol, params) != 0:
-            if allchem.EmbedMolecule(mol, useRandomCoords=True) != 0:
+        params.useSmallRingTorsions = True
+        params.pruneRmsThresh = 0.25
+        conf_ids = list(allchem.EmbedMultipleConfs(mol, numConfs=max(1, int(num_confs)), params=params))
+        if not conf_ids:
+            if allchem.EmbedMolecule(mol, params) != 0 and allchem.EmbedMolecule(mol, useRandomCoords=True) != 0:
                 return False
+            conf_ids = [c.GetId() for c in mol.GetConformers()]
+
+        best_cid = int(conf_ids[0])
         if allchem.MMFFHasAllMoleculeParams(mol):
-            allchem.MMFFOptimizeMolecule(mol)
+            props = allchem.MMFFGetMoleculeProperties(mol, mmffVariant="MMFF94s")
+            if props is not None:
+                props.SetMMFFDielectricModel(2)
+                props.SetMMFFDielectricConstant(4.0)
+                best_e: float | None = None
+                for cid in conf_ids:
+                    ff = allchem.MMFFGetMoleculeForceField(mol, props, confId=int(cid))
+                    if ff is None:
+                        continue
+                    ff.Minimize(maxIts=300)
+                    energy = float(ff.CalcEnergy())
+                    if best_e is None or energy < best_e:
+                        best_e = energy
+                        best_cid = int(cid)
+            else:
+                allchem.MMFFOptimizeMolecule(mol, mmffVariant="MMFF94s", confId=best_cid, maxIters=300)
         else:
-            allchem.UFFOptimizeMolecule(mol)
+            best_e_uff: float | None = None
+            for cid in conf_ids:
+                ff_u = allchem.UFFGetMoleculeForceField(mol, confId=int(cid))
+                if ff_u is None:
+                    continue
+                ff_u.Minimize(maxIts=300)
+                energy_u = float(ff_u.CalcEnergy())
+                if best_e_uff is None or energy_u < best_e_uff:
+                    best_e_uff = energy_u
+                    best_cid = int(cid)
 
         writer = Chem.SDWriter(str(out_sdf))
-        writer.write(mol)
+        writer.write(mol, confId=best_cid)
         writer.close()
         return out_sdf.is_file() and out_sdf.stat().st_size > 0
     except Exception:  # noqa: BLE001
@@ -227,6 +258,110 @@ def _standardize_smiles_rdkit(
         return smiles.strip()
 
 
+def _select_physiological_protomer(variants: list[str], midpoint_set: set[str], ph: float) -> str:
+    """Select the dominant physiological microstate, penalizing known uncoupled-SMARTS artifacts.
+
+    Penalizes only:
+      1. Unactivated phenoxides ([c]-[O-;H0] on rings lacking strong EWG or >=2 halogens) at pH <= 8.5.
+      2. Vicinal / same-ring di-cationic diamines ([N+]...[N+] within 3 bonds) at pH >= 6.0.
+    Among artifact-free candidates, prefers closest formal-charge agreement with Dimorphite's
+    midpoint (precision=0.0) prediction so valid protonated amines (e.g. piperidine, mono-protonated
+    piperazine) and carboxylates remain intact.
+    """
+    if len(variants) == 1:
+        return str(variants[0]).strip()
+    try:
+        from rdkit import Chem
+    except ImportError:
+        return str(variants[0]).strip()
+
+    phenoxide_q = Chem.MolFromSmarts("[c]-[O-;H0]")
+    ewg_q = Chem.MolFromSmarts("[$([N+](=O)[O-]),$(C#N),$(S(=O)(=O)),$(C(F)(F)F)]")
+    pos_n_q = Chem.MolFromSmarts("[N+;!$([N+](=O)[O-])]")
+
+    # Reference midpoint formal-charge profile (per heavy-atom element charge count)
+    mid_n_pos = 0
+    mid_o_neg = 0
+    mid_has_ref = False
+    for ms in midpoint_set:
+        mmol = Chem.MolFromSmiles(ms)
+        if mmol is not None:
+            mid_n_pos = sum(1 for a in mmol.GetAtoms() if a.GetAtomicNum() == 7 and a.GetFormalCharge() > 0)
+            mid_o_neg = sum(1 for a in mmol.GetAtoms() if a.GetAtomicNum() == 8 and a.GetFormalCharge() < 0)
+            mid_has_ref = True
+            break
+
+    best_smi = str(variants[0]).strip()
+    best_key: tuple[int, int, int, int, int, int] | None = None
+
+    for idx, raw in enumerate(variants):
+        smi = str(raw).strip()
+        if not smi:
+            continue
+        mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            continue
+
+        artifact_penalty = 0
+        if ph <= 8.5 and phenoxide_q is not None:
+            ring_info = mol.GetRingInfo()
+            atom_rings = ring_info.AtomRings()
+            ewg_atoms = {m[0] for m in mol.GetSubstructMatches(ewg_q)} if ewg_q is not None else set()
+            for match in mol.GetSubstructMatches(phenoxide_q):
+                c_idx = match[0]
+                activated = False
+                for ring in atom_rings:
+                    if c_idx not in ring:
+                        continue
+                    halo_count = 0
+                    for r_idx in ring:
+                        for nbr in mol.GetAtomWithIdx(r_idx).GetNeighbors():
+                            n_idx = nbr.GetIdx()
+                            if n_idx in ring:
+                                continue
+                            if n_idx in ewg_atoms:
+                                activated = True
+                                break
+                            if nbr.GetAtomicNum() in {9, 17, 35, 53}:
+                                halo_count += 1
+                        if activated:
+                            break
+                    if halo_count >= 2:
+                        activated = True
+                    if activated:
+                        break
+                if not activated:
+                    artifact_penalty += 10
+
+        if ph >= 6.0 and pos_n_q is not None:
+            n_matches = [m[0] for m in mol.GetSubstructMatches(pos_n_q)]
+            if len(n_matches) >= 2:
+                dm = Chem.GetDistanceMatrix(mol)
+                for i in range(len(n_matches)):
+                    for j in range(i + 1, len(n_matches)):
+                        if dm[n_matches[i]][n_matches[j]] <= 3.0:
+                            artifact_penalty += 10
+
+        cur_n_pos = sum(1 for a in mol.GetAtoms() if a.GetAtomicNum() == 7 and a.GetFormalCharge() > 0)
+        cur_o_neg = sum(1 for a in mol.GetAtoms() if a.GetAtomicNum() == 8 and a.GetFormalCharge() < 0)
+        mid_diff = (abs(cur_n_pos - mid_n_pos) + abs(cur_o_neg - mid_o_neg)) if mid_has_ref else 0
+        formal_chg = int(Chem.GetFormalCharge(mol))
+        n_charged = sum(1 for a in mol.GetAtoms() if a.GetFormalCharge() != 0)
+        key = (
+            artifact_penalty,
+            0 if smi in midpoint_set else 1,
+            mid_diff,
+            abs(formal_chg),
+            n_charged,
+            idx,
+        )
+        if best_key is None or key < best_key:
+            best_key = key
+            best_smi = smi
+
+    return best_smi
+
+
 def _protonate_smiles_dimorphite(smiles: str, ph: float) -> tuple[str | None, str | None]:
     """Protonate SMILES at target pH using dimorphite_dl (v2 or v1), returning (smiles, error)."""
     if not smiles or not smiles.strip():
@@ -236,25 +371,48 @@ def _protonate_smiles_dimorphite(smiles: str, ph: float) -> tuple[str | None, st
     except ImportError as exc:
         return None, f"dimorphite-dl not installed ({exc})"
 
-    ph_min = max(0.0, float(ph) - 0.5)
-    ph_max = min(14.0, float(ph) + 0.5)
+    smi = smiles.strip()
     try:
         if hasattr(dimorphite_dl, "protonate_smiles"):
-            variants = dimorphite_dl.protonate_smiles(
-                smiles.strip(),
-                ph_min=ph_min,
-                ph_max=ph_max,
-                max_variants=1,
+            midpoint_raw = dimorphite_dl.protonate_smiles(
+                smi,
+                ph_min=float(ph),
+                ph_max=float(ph),
+                precision=0.0,
+                max_variants=16,
             )
-            if variants and variants[0]:
-                return str(variants[0]).strip(), None
+            midpoint_set = {str(v).strip() for v in (midpoint_raw or []) if str(v).strip()}
+            variants = list(
+                dimorphite_dl.protonate_smiles(
+                    smi,
+                    ph_min=float(ph),
+                    ph_max=float(ph),
+                    precision=0.5,
+                    max_variants=32,
+                )
+                or []
+            )
+            if not variants:
+                variants = list(
+                    dimorphite_dl.protonate_smiles(
+                        smi,
+                        ph_min=float(ph),
+                        ph_max=float(ph),
+                        precision=1.0,
+                        max_variants=32,
+                    )
+                    or []
+                )
+            variants = [str(v).strip() for v in variants if str(v).strip()]
+            if variants:
+                return _select_physiological_protomer(variants, midpoint_set, float(ph)), None
             return None, "dimorphite-dl returned no protonation variants"
         dl_cls = getattr(dimorphite_dl, "DimorphiteDL", None)
         if dl_cls is not None:
-            dl = dl_cls(min_ph=ph_min, max_ph=ph_max, max_variants=1)
-            variants = dl.protonate(smiles.strip())
-            if variants and variants[0]:
-                return str(variants[0]).strip(), None
+            dl = dl_cls(min_ph=float(ph), max_ph=float(ph), max_variants=32)
+            variants = [str(v).strip() for v in (dl.protonate(smi) or []) if str(v).strip()]
+            if variants:
+                return _select_physiological_protomer(variants, set(), float(ph)), None
             return None, "dimorphite-dl returned no protonation variants"
         return None, "unsupported dimorphite-dl API"
     except Exception as exc:  # noqa: BLE001

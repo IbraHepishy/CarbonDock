@@ -97,7 +97,7 @@ def test_select_consensus_ecr_pose_and_mocked_cache_speedup(tmp_path: Path) -> N
     p2.write_text(atom.format(x=0.5), encoding="utf-8")
     p3.write_text(atom.format(x=9.0), encoding="utf-8")
 
-    # Vina and Smina agree tightly; GNINA is an outlier -> Consensus ECR picks Vina (stronger score in cluster)
+    # Vina and Smina agree tightly; GNINA is an outlier -> scale-honest medoid tie-break picks Smina (never mixes score scales)
     top_map = {
         "AutoDock Vina": PoseResult(pose_id=1, affinity_kcal=-9.5, pdb_path=p1, ref_rmsd=0.8),
         "Smina": PoseResult(pose_id=1, affinity_kcal=-8.9, pdb_path=p2, ref_rmsd=1.1),
@@ -106,7 +106,7 @@ def test_select_consensus_ecr_pose_and_mocked_cache_speedup(tmp_path: Path) -> N
     res = rrb.select_consensus_ecr_pose(top_map, rmsd_cutoff=2.0)
     assert res is not None
     winner_eng, winner_pose, pairwise = res
-    assert winner_eng == "AutoDock Vina" and winner_pose.ref_rmsd == 0.8
+    assert winner_eng == "Smina" and winner_pose.ref_rmsd == 1.1
     assert pairwise["AutoDock Vina vs Smina"] == pytest.approx(0.5, abs=1e-2)
 
     # Mocked run_benchmark_entry verifies cold + warm cache path
@@ -152,3 +152,5 @@ def test_select_consensus_ecr_pose_and_mocked_cache_speedup(tmp_path: Path) -> N
     assert len(ag_rows) == 1 and ag_rows[0]["category"] == "agreed_accurate"
     assert c_row is not None and c_row["warm_cache_hits"] == 2 and c_row["hit_rate_pct"] == 100.0
     assert "PROPKA pH 7.4" in t_sum
+    assert rrb._extract_pb_status({"physical_plausibility": {"status": "pass"}}) == "passed"
+    assert rrb._extract_pb_status({"physical_plausibility": {"status": "fail"}}) == "failed"

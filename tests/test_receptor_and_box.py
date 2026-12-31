@@ -262,3 +262,31 @@ def test_parse_pdb2pqr_titration_log_and_methods_transparency(tmp_path: Path) ->
         assert "structures/receptor/rec_h.log" in zf.namelist()
 
 
+def test_apply_pqr_charges_to_pdbqt_preserves_columns_and_types(tmp_path: Path) -> None:
+    from carbondock.chemistry.receptor_prep import _apply_pqr_charges_to_pdbqt
+
+    pqr = tmp_path / "rec.pqr"
+    pqr.write_text(
+        "ATOM      1  N   MET A   1      10.000  20.000  30.000 -0.4157 1.8240\n"
+        "ATOM      2  CA  MET A   1      11.400  20.000  30.000  0.0337 1.9080\n"
+        "ATOM      3  C   MET A   1      12.000  21.400  30.000  0.5973 1.9080\n",
+        encoding="utf-8",
+    )
+    qt = tmp_path / "rec.pdbqt"
+    qt.write_text(
+        "ATOM      1  N   MET A   1      10.000  20.000  30.000  1.00  0.00    +0.000 N \n"
+        "ATOM      2  CA  MET A   1      11.400  20.000  30.000  1.00  0.00    +0.000 C \n"
+        "ATOM      3  C   MET A   1      12.000  21.400  30.000  1.00  0.00    +0.000 C \n",
+        encoding="utf-8",
+    )
+    updated = _apply_pqr_charges_to_pdbqt(pqr, qt)
+    assert updated == 3
+    lines = qt.read_text(encoding="utf-8").splitlines()
+    assert lines[0][70:76].strip() == "-0.416"
+    assert lines[0][77:79].strip() == "N"
+    assert lines[1][70:76].strip() == "0.034"
+    assert lines[2][70:76].strip() == "0.597"
+    assert lines[2][77:79].strip() == "C"
+
+
+

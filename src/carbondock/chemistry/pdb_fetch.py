@@ -61,6 +61,7 @@ def _cif_text_to_pdb(cif_text: str, code: str, out_pdb: Path) -> bool:
             import gemmi  # type: ignore[import-not-found]
 
             st = gemmi.read_structure(str(tmp_path))
+            st.shorten_chain_names()
             st.write_pdb(str(out_pdb))
             if out_pdb.is_file() and out_pdb.stat().st_size > 0:
                 return True

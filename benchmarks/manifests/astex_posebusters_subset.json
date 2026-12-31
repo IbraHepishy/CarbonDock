@@ -61,9 +61,9 @@
     },
     {
       "pdb_id": "1LPZ",
-      "het": "A:CMB:501",
+      "het": "B:CMB:301",
       "het_resname": "CMB",
-      "chains": ["A"],
+      "chains": ["A", "B"],
       "ligand_name": "CMB",
       "target_class": "Protease (Factor Xa)",
       "benchmark_set": "Astex Diverse",
@@ -131,11 +131,11 @@
     },
     {
       "pdb_id": "7PRI",
-      "het": "A:7J2:301",
-      "het_resname": "7J2",
+      "het": "A:7TI:404",
+      "het_resname": "7TI",
       "chains": ["A"],
-      "ligand_name": "7J2",
-      "target_class": "Chaperone (HSP90)",
+      "ligand_name": "7TI",
+      "target_class": "PoseBusters (mmCIF shortened)",
       "benchmark_set": "PoseBusters",
       "offline_local": false
     },
@@ -152,11 +152,10 @@
     },
     {
       "pdb_id": "7VNR",
-      "het": "A:7JI:1201",
-      "het_resname": "7JI",
-      "chains": ["A"],
-      "ligand_name": "7JI",
-      "target_class": "Kinase (TYK2)",
+      "het": "A:7YV:1101",
+      "het_resname": "7YV",
+      "ligand_name": "ML213",
+      "target_class": "Ion Channel (KCNQ4, membrane)",
       "benchmark_set": "PoseBusters",
       "offline_local": false
     }

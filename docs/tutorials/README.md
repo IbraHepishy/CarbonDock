@@ -2,7 +2,7 @@
 
 Hands-on walkthroughs built for **CarbonDock `v1.4.0`** across **Basic Autopilot**, the **Advanced 8-Step Workbench**, and **`carbondock-cli`**. All sample files are stored locally so every tutorial runs without external downloads.
 
-> **Fastest way to start:** Click **Launch Walkthrough** on the Start Lobby to load the bundled **`4ASD` VEGFR-2 kinase** example (receptor, co-crystal sorafenib `BAX` pocket, and 6 approved VEGFR-2 inhibitors). See [`../examples/4asd_vegfr2_example/README.md`](../examples/4asd_vegfr2_example/README.md) for the complete worked output (`0.51 Å` redock RMSD).
+> **Fastest way to start:** Click **Launch Walkthrough** on the Start Lobby to load the bundled **`4ASD` VEGFR-2 kinase** example (receptor, co-crystal sorafenib `BAX` pocket, and 6 approved VEGFR-2 inhibitors). See [`../examples/4asd_vegfr2_example/README.md`](../examples/4asd_vegfr2_example/README.md) for the complete worked output (`0.72 Å` redock RMSD, 6/6 PoseBusters pass).
 
 ---
 

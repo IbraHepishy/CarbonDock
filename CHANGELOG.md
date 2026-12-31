@@ -3,15 +3,19 @@
 All notable changes to **CarbonDock** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [v1.4.0] — Unreleased
+## [v1.4.0] — 2026-12-31
 
 ### Added
+- **Parallel AutoDock4 / AutoDock4Zn LGA Execution (`ad4.cpu`) & 15-Complex Benchmark:** Splits independent `ga_run` trajectories across CPU cores sharing one AutoGrid4 map set (`2.6×` faster AD4 mean `645.0 s → 246.5 s`, `2.7×` faster AD4Zn `551.8 s → 202.1 s`). Shipped curated 15-complex Astex Diverse / PoseBusters benchmark results in [`benchmarks/results/astex_posebusters_v1.4/`](benchmarks/results/astex_posebusters_v1.4/benchmark_summary.md) (`93.3%` Tier-Higher Top-1, `100%` live PoseBusters across all `90/90` rows, `0.78 Å` median RMSD, `3.2 kcal/mol` median strain, `92.4%` High Pose Agreement precision).
+- **Opt-In Precision Controls (`Tier-Higher`):** Added `batch.refine_poses` (in-pocket MMFF94s `ε=4r` relaxation with receptor steric clash guard preserving native docking scores), `batch.adaptive_exhaustiveness`, and `consensus.cnn_rescore_pooled` (cross-engine GNINA CNN + strain-gated rerank) wired across Step 2, Settings, `Protocol-Validated` Autopilot preset, CLI, and auto-generated Methods.
+- **Transparent PDB2PQR / PROPKA Titration Panel & Selective PDBFixer Dialog:** Added resizable Step 5 titration table (`pKa`, `model-pKa`, `ΔpKa`, folded `pI`, `HID`/`HIE`/`HIP`, `ASH`/`GLH`/`CYM`/`LYN`/`TYM`, borderline residues, CSV export, warning-count tooltip, and warning-summarized **View Full Log…**). Replaced one-shot repair prompt with checkbox `ReceptorRepairDialog` (heavy atoms, non-standard residues, altlocs, optional unminimized loop building unchecked by default) and acknowledged health-banner clearing.
+- **Activity Log & SAR Usability:** Added **`Reset Filters`** and **`Full Page`** toggle to `ActivityLogBar`, inline/button **Ligand Renaming** in Step 4 synced immediately to PLIP/ProLIF reports, ranking table, ADMET, and SAR charts, plus color-coded SVG 1.2 Tiny legends, favorable-zone shading, and **Good vs. Caution** guidance on all 4 SAR charts.
 - **Comprehensive `ADMET & Developability` Tab & Reorganized `SAR & MedChem`:** Isolated ADMET into its own Step 8 tab directly after `Docking & Poses` with tables placed spaciously on top (**all 12 ADMET endpoints** with category filter, editable thresholds/notes, CSV/XLSX export + **Physicochemical & Drug-Likeness Rules** covering Lipinski, Veber, Ghose, Egan, Pfizer 3/75, GSK 4/400, Abbott F, ESOL), campaign KPI pills (`Profiled`, `BBB+`, `HIA+`, `High-Risk`, `OOD`), and a Daina & Zoete (2016) **BOILED-Egg** permeability map + 6-axis **Oral Bioavailability Radar** below. Reorganized `SAR & MedChem` into 3 full-height sub-tabs (`Charts & Distributions`, `Interaction Fingerprint (IFP)`, `MedChem Analytics`).
 - **Unified Zoomable & Saveable Image Viewer Across All Charts & 2D Diagrams:** Added shared `ImageViewerDialog` and clickable `SvgChartCard` (`src/carbondock/gui/viewers/image_viewer_dialog.py`) wired across BOILED-Egg, Oral Bioavailability Radar, all 4 SAR charts, 2D Interactions, 2D Pocket, 2D Ligand Preview, and Basic Autopilot's 2D thumbnail with vector SVG zoom (`+`/`−`/wheel/`Fit`/`100%`), drag-to-pan, clipboard copy, system viewer launch, and high-res PNG/SVG export. Fixed SVG 1.2 Tiny nested `<svg>` tags in 2D interaction and pocket exports using `<g transform="translate(...)">`.
 - **Bundled `4ASD` Guided Example in Installed Packages:** Shipped the compact `4ASD` VEGFR-2 kinase receptor, `vegfr2_inhibitors.smi` (6 inhibitors), `workflow.json`, and `README.md` inside `src/carbondock/data/examples/4asd_vegfr2/` so `Launch Walkthrough` works offline in `pip`/wheel/installer builds, with graceful fallback to the GitHub tutorials URL.
 - **Full `PARAMETER_REGISTRY` ↔ `config.py` Parity:** Expanded `src/carbondock/core/params.py` with `CONFIG_FIELD_TO_PARAM_KEY` covering all 59 scientific and workflow fields across the 13 non-UI dataclasses in `CarbonDockConfig` (63 total registered parameters), verified by automated parity tests.
 - **Labeled Dual-Interface Workflow GIFs & Start Lobby Showcase:** Added `docs/images/start_lobby.png`, `docs/images/workflow_basic_autopilot.gif` (4 labeled frames), and `docs/images/workflow_advanced_workbench.gif` (9 labeled frames) directly to `README.md`.
-- **Worked `4ASD` VEGFR-2 Example & Live Screenshots:** Added [`docs/examples/4asd_vegfr2_example/`](docs/examples/4asd_vegfr2_example/README.md) (offline `4asd.pdb`, 6 approved VEGFR-2 inhibitors, `workflow.json`, `summary.csv`, `interaction_2d.svg`) and 4 real GUI screenshots under `docs/images/` showing Sorafenib (`BAX`) redocking at `0.51 Å` RMSD.
+- **Worked `4ASD` VEGFR-2 Example & Live Screenshots:** Updated [`docs/examples/4asd_vegfr2_example/`](docs/examples/4asd_vegfr2_example/README.md) (`4asd.pdb`, 6 approved VEGFR-2 inhibitors, `v1.4.0` optimized `workflow.json`, refreshed `summary.csv`, and `interaction_2d.svg`: Sorafenib `BAX` redocking at `0.72 Å` RMSD, `5.92 kcal/mol` strain, 6/6 live PoseBusters pass) alongside real GUI screenshots under `docs/images/`.
 - **Methodology, Rules & Installer Trust Docs:** Added [`docs/METHODOLOGY_AND_RULES.md`](docs/METHODOLOGY_AND_RULES.md) (exact Autopilot presets, 5-layer Pose Audit thresholds, plain-English formulas for `cLE`/`cLLE`/`cBEI`/`cSEI`/`ECR`/`QED`/`PAINS`/`Brenk`, citations, and limitations) and [`docs/BUILD_INSTALLER.md`](docs/BUILD_INSTALLER.md).
 - **Release Provenance:** Added `SHA256SUMS.txt` generation and `actions/attest-build-provenance@v2` to `.github/workflows/release-installers.yml`.
 - **Autopilot Pocket Step, Updater & UX Upgrades:** Added Basic mini-step 3 Binding Pocket selector, Basic `2D View` button, HiDPI/draggable 2D pocket diagrams, vector RDKit 2D SVG exports, GitHub update checker, first-start library check dialog, `.cdock` file association, Windows Start Menu/desktop shortcuts and icons, and relative Basic ↔ Advanced mode switching.
@@ -19,11 +23,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 - **Metric & Preset Tooltips:** Added plain-English hover tooltips with formulas and citations on Autopilot preset cards and Step 8 ranking table headers.
 
 ### Changed
-- **Documentation Overhaul:** Rewrote `README.md` with live screenshots, real `4ASD` results, source-first installation, and honest scope/limitations; rewrote `docs/tutorials/README.md` to match the current Basic Autopilot and 8-Step Workbench UI; synced `docs/GUI_GUIDE.md`, `docs/CLI_GUIDE.md`, and `docs/README.md` to `v1.4.0`.
 - **GUI Modularization:** Reorganized `src/carbondock/gui/` into 7 domain subpackages (`theme/`, `controllers/`, `shell/`, `steps/`, `results/`, `viewers/`, `dialogs/`), migrated RDKit fingerprints to cached `MorganGenerator`, and switched CI test jobs to `mamba-org/setup-micromamba@v2`.
 
 ### Fixed
-- **Embedded 3Dmol.js & Brave WebGL Resilience:** Fixed `0×0` hidden startup initialization bug where `3Dmol.js` v3.0.0 skipped `initGL()` and permanently latched the Canvas 2D fallback; bypassed `OffscreenCanvas` WebGL2 crashes in Brave with relaxed `getContext` fallback and non-overlapping 3D interaction labels.
+- **Chemistry, Protonation & AutoDock4 Hardening:** Added canonical AutoDock 4.2.6 `write_dpf()` LGA block (`set_ga`, `set_psw1`, `unbound_model bound`), physiological `Dimorphite-DL` protomer selection, multi-conformer `ETKDGv3` (`10` confs) + MMFF94s (`ε=4r`) embedding, heavy-atom-locked hydrogen-only relaxation (`0.0000 Å` heavy-atom drift → `100%` PoseBusters pass), solvent-screened MMFF94s (`ε=4r`) strain audit, PDB2PQR AMBER partial-charge transfer on Open Babel `-xr` fallback, `gemmi` mmCIF chain-name shortening, Feinstein–Brylinski `[22, 30] Å` co-crystal box floor, and `PDBFixer` `missingResidues` clearing to prevent silent clashing loop grafting and repeated `_repaired` filename stacking.
+- **Embedded 3Dmol.js & Chromium WebGL Resilience:** Fixed `0×0` hidden startup initialization bug where `3Dmol.js` v3.0.0 skipped `initGL()` and permanently latched the Canvas 2D fallback; bypassed `OffscreenCanvas` WebGL2 crashes in Chrome-based browsers with relaxed `getContext` fallback and non-overlapping 3D interaction labels.
 - **Basic Autopilot Overflow & Preset Chip:** Fixed `cocrystal_combo` horizontal overflow when PDB ligands have long IUPAC CCD names (preventing the right Run Summary card from clipping) and corrected the `Quick Screen` chip label from `Exh 8` to `Exh 4`.
 - **ProLIF, IFP Matrix & Citations:** Fixed ProLIF explicit hydrogen valence crash, ensured Residue IFP covers the entire docked series, fixed live citations preview, and added lazy tool probing on startup.
 
@@ -45,6 +49,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 - **README Redesign & Release Hardening:** Added hero header and stack badges to `README.md` and hardened macOS `release-installers.yml` publishing.
 
 ### Fixed
+- **Chemistry, Protonation & AutoDock4 Hardening:** Added canonical AutoDock 4.2.6 `write_dpf()` LGA block (`set_ga`, `set_psw1`, `unbound_model bound`), physiological `Dimorphite-DL` protomer selection, multi-conformer `ETKDGv3` (`10` confs) + MMFF94s (`ε=4r`) embedding, heavy-atom-locked hydrogen-only relaxation (`0.0000 Å` heavy-atom drift → `100%` PoseBusters pass), solvent-screened MMFF94s (`ε=4r`) strain audit, PDB2PQR AMBER partial-charge transfer on Open Babel `-xr` fallback, `gemmi` mmCIF chain-name shortening, Feinstein–Brylinski `[22, 30] Å` co-crystal box floor, and `PDBFixer` `missingResidues` clearing to prevent silent clashing loop grafting and repeated `_repaired` filename stacking.
 - Resolved `QStackedWidget` min-width overflow at `1280×720`, Windows `StepperRail` compact mode test, and Pyright RDKit/`xlsxwriter`/Biopython typing issues.
 
 ---
@@ -63,6 +68,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 - **Modular Splits:** Extracted `about_dialog.py`, `environment_dialog.py`, `ligand_ingest.py`, `pocket_backends.py`, and `structure_io.py` with backward-compatible re-exports (`144` tests).
 
 ### Fixed
+- **Chemistry, Protonation & AutoDock4 Hardening:** Added canonical AutoDock 4.2.6 `write_dpf()` LGA block (`set_ga`, `set_psw1`, `unbound_model bound`), physiological `Dimorphite-DL` protomer selection, multi-conformer `ETKDGv3` (`10` confs) + MMFF94s (`ε=4r`) embedding, heavy-atom-locked hydrogen-only relaxation (`0.0000 Å` heavy-atom drift → `100%` PoseBusters pass), solvent-screened MMFF94s (`ε=4r`) strain audit, PDB2PQR AMBER partial-charge transfer on Open Babel `-xr` fallback, `gemmi` mmCIF chain-name shortening, Feinstein–Brylinski `[22, 30] Å` co-crystal box floor, and `PDBFixer` `missingResidues` clearing to prevent silent clashing loop grafting and repeated `_repaired` filename stacking.
 - Hardened worker thread snapshotting, POSIX process-group cancellation with AD4 cancel checks, `StructureInfo.from_cache()` LRU caching, 5 SQLite `.cdock` indexes, and `filters.py` debug logging.
 - Fixed macOS/Windows CI flakiness by parsing prepared PDB residues via `StructureInfo` instead of raw substring checks.
 
@@ -85,6 +91,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 - Added bounded multi-ligand parallel execution for AutoDock4 after shared AutoGrid4 map generation.
 
 ### Fixed
+- **Chemistry, Protonation & AutoDock4 Hardening:** Added canonical AutoDock 4.2.6 `write_dpf()` LGA block (`set_ga`, `set_psw1`, `unbound_model bound`), physiological `Dimorphite-DL` protomer selection, multi-conformer `ETKDGv3` (`10` confs) + MMFF94s (`ε=4r`) embedding, heavy-atom-locked hydrogen-only relaxation (`0.0000 Å` heavy-atom drift → `100%` PoseBusters pass), solvent-screened MMFF94s (`ε=4r`) strain audit, PDB2PQR AMBER partial-charge transfer on Open Babel `-xr` fallback, `gemmi` mmCIF chain-name shortening, Feinstein–Brylinski `[22, 30] Å` co-crystal box floor, and `PDBFixer` `missingResidues` clearing to prevent silent clashing loop grafting and repeated `_repaired` filename stacking.
 - Windows `Library\bin\obabel.exe` lookup priority, POSIX path normalization, deterministic SQLite connection closing, Windows `WinError 32` detached PyMOL lock, macOS `pyKVFinder` subprocess isolation, RDKit `rdEnumerateStereoisomers` deprecation, and `dimorphite-dl` offline constructor wheel bundling.
 
 ---
@@ -99,7 +106,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ---
 
-[v1.4.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.3.0...HEAD
+[v1.4.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.3.0...v1.4.0
 [v1.3.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.2.0...v1.3.0
 [v1.2.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.1.0...v1.2.0
 [v1.1.0]: https://github.com/IbraHepishy/CarbonDock/compare/v1.0.0...v1.1.0

@@ -186,6 +186,22 @@ class SARChartsPanel(QWidget):
         bar.addStretch(1)
         cp_lay.addLayout(bar)
 
+        self.guide_strip = QFrame(charts_page)
+        self.guide_strip.setObjectName("sar_guide_strip")
+        self.guide_strip.setProperty("strip", True)
+        g_lay = QHBoxLayout(self.guide_strip)
+        g_lay.setContentsMargins(10, 5, 10, 5)
+        g_lbl = QLabel(
+            "Good: cLE ≥ 0.30 · cLLE ≥ 5 · QED ≥ 0.55 · Fsp3 ≥ 0.30 · MW ≤ 500 · cLogP ≤ 5 · "
+            "High Pose Agreement (≤ 2 Å) · 0 Alerts   |   "
+            "Caution: high cLogP / low cLLE, amber disagreement, or PAINS/Brenk alerts",
+            self.guide_strip,
+        )
+        g_lbl.setProperty("role", "muted")
+        g_lbl.setWordWrap(True)
+        g_lay.addWidget(g_lbl)
+        cp_lay.addWidget(self.guide_strip)
+
         self.charts_v_splitter = _make_splitter(Qt.Orientation.Vertical, "sar_charts_v_splitter", charts_page)
         self.charts_top_splitter = _make_splitter(
             Qt.Orientation.Horizontal, "sar_charts_top_splitter", self.charts_v_splitter

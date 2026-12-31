@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 from PySide6.QtCore import Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
@@ -43,8 +44,11 @@ from carbondock.core.config import CarbonDockConfig
 from carbondock.core.models import DockingBox, DockingMode, Project, Receptor
 from carbondock.gui.theme.icons import svg_icon
 from carbondock.gui.shell.step_settings import CollapsibleSettingsPanel
+from carbondock.gui.steps.receptor_repair_dialog import ReceptorRepairDialog
 from carbondock.gui.theme import get_palette, normalize_theme, repolish
 from carbondock.gui.controllers.workers import FunctionWorker
+
+__all__ = ["ReceptorRepairDialog", "ReceptorStepWidget"]
 
 
 class ReceptorStepWidget(QWidget):
@@ -68,6 +72,8 @@ class ReceptorStepWidget(QWidget):
         self._ligand_items: list[HetResidueInfo] = []
         self._ligand_buttons: list[tuple[QPushButton, HetResidueInfo]] = []
         self._active_workers: list[FunctionWorker] = []
+        self._repair_acknowledged_path: Path | None = None
+        self._repair_acknowledged_summary: str = ""
         self._theme = "light"
 
         outer = QVBoxLayout(self)
@@ -344,34 +350,44 @@ class ReceptorStepWidget(QWidget):
             site_coords=self._resolve_site_ref_coords() or None,
             selected_chains=self._chain_filter(),
         )
-        n_res = len(diag.get("missing_residues") or [])
-        n_atoms = len(diag.get("missing_atoms") or [])
-        n_pocket = len(diag.get("pocket_issues") or [])
-        n_distal = len(diag.get("distal_issues") or [])
-        prox_note = ""
-        if diag.get("site_reference_used"):
-            prox_note = (
-                f"\nProximity to binding site: {n_pocket} near-pocket issue(s), {n_distal} distal issue(s).\n"
-            )
-        reply = QMessageBox.question(
-            self,
-            "Confirm Receptor Repair (PDBFixer)",
-            f"Detected {n_atoms} residue(s) with missing heavy atoms and {n_res} missing residue segment(s).\n"
-            f"{prox_note}\n"
-            "Repairing will write a new copy (_repaired.pdb) and leave the original untouched.\n"
-            "Review active-site residues after repair.\n\nProceed?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        dlg = ReceptorRepairDialog(diag, receptor_name=src.name, parent=self)
+        if dlg.exec() != ReceptorRepairDialog.DialogCode.Accepted:
             return
-        out_pdb = self._project.receptors_dir / f"{self._project.target.name}_repaired.pdb"
+        opts = dlg.selected_options()
+        base_name = re.sub(r"(_repaired)+$", "", self._project.target.name)
+        n_breaks = len(diag.get("chain_breaks") or [])
+        skipped_note = f"; left {n_breaks} chain break(s) untouched" if (n_breaks and not opts["add_missing_residues"]) else ""
+
+        if not any(opts.values()):
+            self._repair_acknowledged_path = src.resolve()
+            self._repair_acknowledged_summary = (
+                f"No repairs applied to {src.name} — remaining notices acknowledged"
+                + (f" ({n_breaks} chain break(s) kept untouched)" if n_breaks else "")
+                + "."
+            )
+            self.log_message.emit("info", f"Receptor check acknowledged for {src.name}{skipped_note}.")
+            self._update_health_and_waters()
+            return
+
+        out_pdb = self._project.receptors_dir / f"{base_name}_repaired.pdb"
         try:
-            repaired, actions = repair_receptor_with_pdbfixer(src, out_pdb, add_missing_atoms=True)
+            repaired, actions = repair_receptor_with_pdbfixer(
+                src,
+                out_pdb,
+                add_missing_atoms=opts["add_missing_atoms"],
+                add_missing_residues=opts["add_missing_residues"],
+                replace_nonstandard=opts["replace_nonstandard"],
+                resolve_altlocs_first=opts["resolve_altlocs_first"],
+            )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Repair Failed", str(exc))
             return
-        self.log_message.emit("success", f"PDBFixer repair complete: {', '.join(actions) or 'no changes needed'}")
-        self.load_receptor_path(repaired, is_offtarget=False)
+        detail = "; ".join(actions) if actions else "no changes needed"
+        summary = f"PDBFixer repair {src.name} → {repaired.name}: {detail}{skipped_note}"
+        self.log_message.emit("success", summary)
+        self._repair_acknowledged_path = repaired.resolve()
+        self._repair_acknowledged_summary = f"Repair applied ({repaired.name}) — {detail}{skipped_note}."
+        self.load_receptor_path(repaired, is_offtarget=False, _preserve_ack=True)
 
     def _on_offtarget_toggled(self, checked: bool) -> None:
         self.offtarget_label.setVisible(checked)
@@ -447,7 +463,7 @@ class ReceptorStepWidget(QWidget):
         worker.signals.error.connect(_err)
         QThreadPool.globalInstance().start(worker)
 
-    def load_receptor_path(self, src: Path, is_offtarget: bool = False) -> None:
+    def load_receptor_path(self, src: Path, is_offtarget: bool = False, *, _preserve_ack: bool = False) -> None:
         if self._project is None:
             return
         rec = Receptor(
@@ -464,6 +480,9 @@ class ReceptorStepWidget(QWidget):
             self.offtarget_edit.setText(str(src))
             self.log_message.emit("success", f"Loaded Off-Target receptor: {src.name}")
         else:
+            if not _preserve_ack:
+                self._repair_acknowledged_path = None
+                self._repair_acknowledged_summary = ""
             self._project.target = rec
             self._project.reference_ligand = None
             self._project.reference_ligand_selection = ""
@@ -671,7 +690,31 @@ class ReceptorStepWidget(QWidget):
         ref_coords = self._resolve_site_ref_coords()
         health = self._target_info.inspect_health(chain_filter, site_coords=ref_coords or None)
 
-        if health.repair_recommendation == "recommended":
+        cur_resolved = (
+            Path(self._project.target.source_path).resolve()
+            if (self._project and self._project.target and Path(self._project.target.source_path).exists())
+            else None
+        )
+        is_acknowledged = (
+            self._repair_acknowledged_path is not None
+            and cur_resolved is not None
+            and cur_resolved == self._repair_acknowledged_path
+        )
+
+        if is_acknowledged:
+            self.health_banner.setProperty("health_ok", True)
+            self.health_banner.setProperty("health_banner", False)
+            self.health_icon_lbl.setText("✓")
+            rem_note = (
+                f"\nRemaining notices (acknowledged): {'; '.join(health.warnings)}"
+                if health.warnings
+                else ""
+            )
+            self.health_text_lbl.setText(
+                f"{self._repair_acknowledged_summary}{rem_note}"
+            )
+            self.repair_btn.setText("Re-open Repair Options…")
+        elif health.repair_recommendation == "recommended":
             self.health_banner.setProperty("health_banner", True)
             self.health_banner.setProperty("health_ok", False)
             self.health_icon_lbl.setText("⚠")
@@ -776,6 +819,8 @@ class ReceptorStepWidget(QWidget):
 
     def reset(self) -> None:
         self._project = None
+        self._repair_acknowledged_path = None
+        self._repair_acknowledged_summary = ""
         self.target_edit.clear()
         self.target_pdb_edit.clear()
         self.offtarget_edit.clear()

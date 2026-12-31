@@ -14,7 +14,7 @@ CarbonDock's Basic Autopilot applies a fixed, auditable parameter set from [`cor
 | **Exhaustiveness** | `4` | `8` | `16` |
 | **Poses per ligand** | `5` | `9` | `9` |
 | **Random seed** | `42` | `42` | `42` |
-| **AutoDock4 defaults** | `ga_run = 20`, `seed = 42` | `ga_run = 20`, `seed = 42` | `ga_run = 20`, `seed = 42` |
+| **AutoDock4 defaults** | `ga_run = 20`, `cpu = min(8, CPUs)`, `seed = 42` | `ga_run = 20`, `cpu = min(8, CPUs)`, `seed = 42` | `ga_run = 20`, `cpu = min(8, CPUs)`, `seed = 42` |
 | **Ligand pH (protonation)** | `7.4` | `7.4` | `7.4` |
 | **Reuse cached poses** | Yes | Yes | Yes |
 | **5-layer Pose Audit** | Yes | Yes | Yes |
@@ -47,7 +47,14 @@ Every docked pose is evaluated across five separate checks in [`analysis/pose_au
 ### Configuring Validation Thresholds
 - **Redock Gate / Pose Agreement cutoff:** Adjustable in Step 8 (`RMSD cutoff`, default `2.0 Å`), **Settings → Consensus**, or `workflow.json` (`pose_rmsd_cutoff`).
 - **Ligand filtering rules (before docking):** Lipinski, Veber, MW/cLogP/HBD/HBA/TPSA/RotBonds, heavy atoms, and `PAINS`/`Brenk` structural alerts can be customized in **Step 4 → Filter Library…** or `workflow.json` (`filter`).
-- **Pocket-proximity receptor health:** Missing heavy atoms and chain breaks are classified by distance from the active binding site (`≤ 8 Å` repair recommended with opt-in `PDBFixer`; `8–15 Å` mid-range warning; `> 15 Å` distal note, usually safe to ignore for rigid docking).
+- **Pocket-proximity receptor health & selective repair:** Missing heavy atoms and chain breaks are classified by distance from the active binding site (`≤ 8 Å` repair recommended with opt-in `PDBFixer`; `8–15 Å` mid-range warning; `> 15 Å` distal note, usually safe to ignore for rigid docking). The `PDBFixer` dialog offers per-fix checkboxes (heavy atoms, non-standard residues, altlocs) and keeps missing-loop building **off** by default so unminimized clashing loops are never grafted silently.
+
+### Tier-Higher Options, Strain Measurement & Agreement Criterion
+- **Adaptive exhaustiveness (`batch.adaptive_exhaustiveness`):** Scales Vina/Smina/GNINA `exhaustiveness` for flexible ligands (`16` for `7–10` rotatable bonds, `24–32` for `> 10`). Enabled automatically in `Protocol-Validated`, or manually in Step 2, Settings, `workflow.json` (`adaptive_exhaustiveness`), or `--tier-higher`.
+- **In-pocket `MMFF94s` refinement (`batch.refine_poses`, `batch.refine_max_disp`):** Relaxes the top pose per engine in the receptor pocket using `MMFF94s (ε = 4r)` with a heavy-atom tether (default `≤ 0.20 Å`) and steric clash check while leaving native docking scores unchanged. Enabled automatically in `Protocol-Validated`, or manually in Step 2, Settings, `workflow.json` (`refine_poses`), or `--tier-higher`.
+- **Pooled GNINA CNN + strain-gated reranking (`consensus.cnn_rescore_pooled`, `consensus.strain_gate_kcal`):** Rescores pooled poses across engines with `gnina --score_only`, adds cross-engine support, and penalizes poses exceeding the strain gate (`10.0 kcal/mol`). Opt-in via Step 2, Settings, `workflow.json` (`cnn_rescore_pooled`), or `--tier-higher`.
+- **Benchmark strain comparison:** All benchmark rows use the same `MMFF94s (ε = 4r, 0.05 Å tether)` strain audit. Individual engines and Consensus ECR are evaluated on unrefined poses (`refine_poses = False`); the `Tier-Higher` row first runs `≤ 0.20 Å` in-pocket `MMFF94s` relaxation before auditing strain.
+- **High Pose Agreement accuracy criterion:** Unordered pairs of top-1 poses from different engines within `≤ 2.0 Å` heavy-atom RMSD of each other are labeled **High Pose Agreement**. A pair is counted as accurate only when **both** engines' top-1 poses are also `≤ 2.0 Å` from the co-crystal ligand; otherwise it is counted as false consensus.
 
 ---
 

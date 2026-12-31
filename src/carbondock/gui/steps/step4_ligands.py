@@ -110,6 +110,9 @@ class LigandsStepWidget(QWidget):
         )
         self.filter_btn = QPushButton("MedChem Filter...", self)
         self.filter_btn.setObjectName("step4_btn_filter")
+        self.rename_btn = QPushButton("Rename...", self)
+        self.rename_btn.setObjectName("step4_btn_rename")
+        self.rename_btn.setToolTip("Rename the selected ligand so charts, tables, and exports use a clean name")
         self.remove_btn = QPushButton("Remove Selected", self)
         self.remove_btn.setObjectName("step4_btn_remove")
         self.clear_btn = QPushButton("Clear", self)
@@ -119,6 +122,7 @@ class LigandsStepWidget(QWidget):
         toolbar.addWidget(self.paste_smiles_btn)
         toolbar.addWidget(self.redock_btn)
         toolbar.addWidget(self.filter_btn)
+        toolbar.addWidget(self.rename_btn)
         toolbar.addStretch(1)
         toolbar.addWidget(self.remove_btn)
         toolbar.addWidget(self.clear_btn)
@@ -244,6 +248,7 @@ class LigandsStepWidget(QWidget):
         self.add_smiles_btn.clicked.connect(self._commit_pasted_smiles)
         self.clear_smiles_btn.clicked.connect(self.smiles_text.clear)
         self.filter_btn.clicked.connect(self._apply_filter_dialog)
+        self.rename_btn.clicked.connect(self._rename_selected_ligand)
         self.remove_btn.clicked.connect(self._remove_selected)
         self.clear_btn.clicked.connect(self._clear_all)
         self.ligand_table.itemChanged.connect(self._on_table_item_changed)
@@ -579,7 +584,12 @@ class LigandsStepWidget(QWidget):
                 ]
                 for col, (text, sort_val) in enumerate(cells, start=1):
                     cell = SortableTableWidgetItem(text, sort_value=sort_val)
-                    cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    if col == 2:
+                        # Allow inline renaming of ligand display names directly in Step 4
+                        cell.setFlags(cell.flags() | Qt.ItemFlag.ItemIsEditable)
+                        cell.setToolTip("Double-click to rename ligand (updates charts, IFP, tables & exports)")
+                    else:
+                        cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     if col == 9 and (d.pains_alerts or d.brenk_alerts):
                         cell.setForeground(QColor(p["warning"]))
@@ -606,8 +616,55 @@ class LigandsStepWidget(QWidget):
         if not ligands:
             self.preview_widget.clear()
 
+    def rename_ligand(self, lig_id: str, new_name: str) -> bool:
+        """Rename a ligand cleanly so tables, SAR charts, IFP matrices, and exports update."""
+        if self._project is None:
+            return False
+        lig = self._project.get_ligand(lig_id)
+        if lig is None:
+            return False
+        clean_name = " ".join(str(new_name).strip().splitlines()).strip()
+        if not clean_name or clean_name == lig.name:
+            self.refresh_ligand_table()
+            return False
+        old_name = lig.name
+        lig.name = clean_name
+        self.refresh_ligand_table()
+        self.log_message.emit("info", f"Renamed ligand {lig.id}: '{old_name}' → '{clean_name}'")
+        self.ligands_changed.emit()
+        return True
+
+    def _rename_selected_ligand(self) -> None:
+        if self._project is None:
+            return
+        rows = self.ligand_table.selectionModel().selectedRows()
+        if not rows:
+            QMessageBox.information(self, "Select Ligand", "Select a ligand row first to rename it.")
+            return
+        cell = self.ligand_table.item(rows[0].row(), 0)
+        lig_id = cell.data(Qt.ItemDataRole.UserRole) if cell is not None else None
+        lig = self._project.get_ligand(lig_id) if isinstance(lig_id, str) else None
+        if lig is None:
+            return
+        new_name, ok = QInputDialog.getText(
+            self,
+            "Rename Ligand",
+            f"Enter a display name for {lig.id} (used in SAR charts, IFP, tables & exports):",
+            text=lig.name,
+        )
+        if ok:
+            self.rename_ligand(lig.id, new_name)
+
     def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
-        if item.column() != 0 or self._project is None:
+        if self._project is None:
+            return
+        if item.column() == 2:
+            id_cell = self.ligand_table.item(item.row(), 0)
+            lig_id = id_cell.data(Qt.ItemDataRole.UserRole) if id_cell is not None else None
+            if isinstance(lig_id, str):
+                self.rename_ligand(lig_id, item.text())
+            return
+        if item.column() != 0:
             return
         lig_id = item.data(Qt.ItemDataRole.UserRole)
         lig = self._project.get_ligand(lig_id)

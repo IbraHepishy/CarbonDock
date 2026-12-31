@@ -289,4 +289,92 @@ def test_apply_pqr_charges_to_pdbqt_preserves_columns_and_types(tmp_path: Path) 
     assert lines[2][77:79].strip() == "C"
 
 
+def test_pdbfixer_clears_missing_residues_and_repair_dialog_options(tmp_path: Path, monkeypatch, qtbot) -> None:
+    """Ensure add_missing_residues=False clears fixer.missingResidues and dialog exposes checkboxes."""
+    import sys
+    import types
+    from carbondock.chemistry import receptor_prep
+    from carbondock.gui.steps.receptor_repair_dialog import ReceptorRepairDialog
+
+    src = tmp_path / "4WKQ.pdb"
+    src.write_text(
+        "ATOM      1  N   GLY A 796       0.000   0.000   0.000  1.00 20.00           N\n"
+        "ATOM      2  CA  GLY A 796       1.400   0.000   0.000  1.00 20.00           C\n"
+        "ATOM      3  C   GLY A 796       2.000   1.400   0.000  1.00 20.00           C\n"
+        "ATOM      4  O   GLY A 796       1.400   2.400   0.000  1.00 20.00           O\n"
+        "END\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "4WKQ_repaired.pdb"
+    captured: dict[str, object] = {}
+
+    class _FakeRes:
+        class _Ch:
+            id = "A"
+        chain = _Ch()
+        name = "LYS"
+        id = "714"
+
+    class _FakeFixer:
+        def __init__(self, filename: str) -> None:
+            self.missingResidues = {("A", 1): ["ALA", "GLY"]}
+            self.missingAtoms = {}
+            self.nonstandardResidues = []
+            self.topology = object()
+            self.positions = object()
+
+        def findMissingResidues(self) -> None:
+            self.missingResidues = {("A", 1): ["ALA", "GLY"]}
+
+        def findMissingAtoms(self) -> None:
+            captured["missingResidues_at_add"] = dict(self.missingResidues)
+            self.missingAtoms = {_FakeRes(): []}
+
+        def addMissingAtoms(self) -> None:
+            captured["missingResidues_when_adding"] = dict(self.missingResidues)
+
+    class _FakePDBFile:
+        @staticmethod
+        def writeFile(_top, _pos, handle, keepIds=True) -> None:
+            handle.write("END\n")
+
+    fake_pdbfixer = types.ModuleType("pdbfixer")
+    fake_pdbfixer.PDBFixer = _FakeFixer  # type: ignore[attr-defined]
+    fake_openmm = types.ModuleType("openmm")
+    fake_openmm_app = types.ModuleType("openmm.app")
+    fake_openmm_app.PDBFile = _FakePDBFile  # type: ignore[attr-defined]
+    monkeypatch.setattr(receptor_prep, "has_pdbfixer", lambda: True)
+    monkeypatch.setitem(sys.modules, "pdbfixer", fake_pdbfixer)
+    monkeypatch.setitem(sys.modules, "openmm", fake_openmm)
+    monkeypatch.setitem(sys.modules, "openmm.app", fake_openmm_app)
+
+    repaired, actions = receptor_prep.repair_receptor_with_pdbfixer(
+        src, out, add_missing_atoms=True, add_missing_residues=False
+    )
+    assert repaired == out and out.is_file()
+    assert captured["missingResidues_at_add"] == {}
+    assert captured["missingResidues_when_adding"] == {}
+    assert any("A:LYS714" in a for a in actions)
+
+    dlg = ReceptorRepairDialog(
+        {
+            "missing_atoms": ["A:LYS714 (NZ)"],
+            "nonstandard_residues": [],
+            "altloc_residues": ["A:SER720"],
+            "missing_residues": [{"chain": "A", "position": 1, "residues": ["ALA"]}],
+            "chain_breaks": ["A:GLY796 -> LEU798"],
+            "pocket_issues": [],
+            "distal_issues": [],
+            "site_reference_used": False,
+        },
+        receptor_name="4WKQ.pdb",
+    )
+    qtbot.addWidget(dlg)
+    opts = dlg.selected_options()
+    assert opts["add_missing_atoms"] is True
+    assert opts["resolve_altlocs_first"] is True
+    assert opts["replace_nonstandard"] is False
+    assert opts["add_missing_residues"] is False
+
+
 

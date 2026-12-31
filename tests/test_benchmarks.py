@@ -123,9 +123,11 @@ def test_select_consensus_ecr_pose_and_mocked_cache_speedup(tmp_path: Path) -> N
             self.engine_runtimes_s = engine_runtimes_s or {}
 
     call_n = {"i": 0}
+    observed_adaptive: list[bool | None] = []
 
     def _fake_dock(proj, *_a, **_kw):
         call_n["i"] += 1
+        observed_adaptive.append(_kw.get("adaptive_exhaustiveness"))
         lig = proj.ligands[0]
         if call_n["i"] == 1:
             lig.engine_poses = {
@@ -144,8 +146,14 @@ def test_select_consensus_ecr_pose_and_mocked_cache_speedup(tmp_path: Path) -> N
          patch.object(rrb, "resolve_project_box", return_value=({}, "A:LIG:10")), \
          patch.object(rrb, "run_docking_pipeline", side_effect=_fake_dock):
         rows, ag_rows, c_row, t_sum = rrb.run_benchmark_entry(
-            rec, "A:LIG:10", [DockingProgram.VINA, DockingProgram.SMINA], tmp_path, run_cache_bench=True
+            rec,
+            "A:LIG:10",
+            [DockingProgram.VINA, DockingProgram.SMINA],
+            tmp_path,
+            run_cache_bench=True,
+            adaptive_exhaustiveness=True,
         )
+    assert observed_adaptive == [True, True]
     assert {r["engine"] for r in rows} == {"AutoDock Vina", "Smina", "Consensus ECR"}
     assert next(r for r in rows if r["engine"] == "AutoDock Vina")["runtime_s"] == 1.25
     assert next(r for r in rows if r["engine"] == "Smina")["runtime_s"] == 2.75

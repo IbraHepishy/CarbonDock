@@ -419,6 +419,7 @@ class MainWindow(QMainWindow):
 
         # Activity log drawer & animations
         self.activity_log.drawer_toggled.connect(self._on_log_drawer_toggled)
+        self.activity_log.full_page_toggled.connect(self._on_log_full_page_toggled)
         self.activity_log.animations_stopped.connect(lambda: self._on_animations_toggled(False))
         self.loading_overlay.animations_stopped.connect(lambda: self._on_animations_toggled(False))
 
@@ -669,6 +670,11 @@ class MainWindow(QMainWindow):
             self._refresh_right_inspector_for_step(clamped)
         else:
             self.right_inspector.set_step_mode(clamped)
+
+    def _on_log_full_page_toggled(self, full_page: bool) -> None:
+        self.workspace_stack.setVisible(not full_page)
+        if not full_page:
+            self._on_log_drawer_toggled(self.activity_log.is_expanded)
 
     def _on_log_drawer_toggled(self, expanded: bool) -> None:
         def _apply() -> None:

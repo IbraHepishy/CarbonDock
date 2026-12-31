@@ -184,7 +184,7 @@ def populate_ranking_table(
         for p in (*lig.target_poses, *(pp for ep in lig.engine_poses.values() for pp in ep))
     )
 
-    headers: list[str] = ["Rank", "Ligand ID", "Ligand Name", "Status"]
+    headers: list[str] = ["Rank", "Ligand Name"]
     if is_consensus:
         cons_hdr = {"ecr": "ECR Score", "mean_rank": "Mean Rank", "zscore": "Z-Score"}.get(method, "Consensus")
         headers.extend([cons_hdr, "Pose RMSD (Å)"])
@@ -202,7 +202,10 @@ def populate_ranking_table(
             if has_intramol:
                 headers.append("Intramol")
     headers.extend(
-        ["Score Ki*", "cLE", "cLLE", "cBEI", "cSEI", "QED", "Ref RMSD (A)", "H-Bonds", "Total PLIP", "ΔScore (Off-Tgt)", "Pose Audit"]
+        [
+            "Ref RMSD (A)", "Pose Audit", "cLE", "cLLE", "H-Bonds", "Total PLIP",
+            "QED", "Score Ki*", "cBEI", "cSEI", "ΔScore (Off-Tgt)", "Status", "Ligand ID",
+        ]
     )
 
     # Update Redock Gate pill
@@ -271,19 +274,7 @@ def populate_ranking_table(
 
             cells: list[tuple[str, object, QColor | None]] = [
                 (str(row + 1), row + 1, None),
-                (lig.id, lig.id, None),
                 (lig.name, lig.name, None),
-                (
-                    lig.status.value,
-                    lig.status.value,
-                    QColor(p["success"])
-                    if lig.status == LigandStatus.COMPLETED
-                    else (
-                        QColor(p["danger"])
-                        if lig.status == LigandStatus.FAILED
-                        else (QColor(p["warning"]) if lig.status == LigandStatus.SKIPPED else None)
-                    ),
-                ),
             ]
             if is_consensus:
                 cs = cres.consensus_score if cres else None
@@ -368,7 +359,7 @@ def populate_ranking_table(
                     if rmsd_sort_val <= 2.0
                     else (QColor(p["warning"]) if rmsd_sort_val <= 3.0 else QColor(p["danger"]))
                 )
-            ref_rmsd_col_idx = len(cells) + 6
+            ref_rmsd_col_idx = len(cells)
             audit_dict = best.audit if (best and isinstance(best.audit, dict)) else {}
             audit_status = str(audit_dict.get("status", "")) or "-"
             audit_col = None
@@ -379,19 +370,30 @@ def populate_ranking_table(
             elif audit_status == "QC Failed":
                 audit_col = QColor(p["danger"])
             audit_tooltip = format_audit_tooltip(audit_dict)
-            audit_col_idx = len(cells) + 10
+            audit_col_idx = ref_rmsd_col_idx + 1
+            status_col = (
+                QColor(p["success"])
+                if lig.status == LigandStatus.COMPLETED
+                else (
+                    QColor(p["danger"])
+                    if lig.status == LigandStatus.FAILED
+                    else (QColor(p["warning"]) if lig.status == LigandStatus.SKIPPED else None)
+                )
+            )
             cells.extend([
-                (ki_txt, ki_to_molar(best.estimated_ki, best.ki_unit) if best else None, None),
+                (rmsd_txt, rmsd_sort_val, ref_col),
+                (audit_status, audit_status if audit_status != "-" else None, audit_col),
                 (f"{eff['le']:.3f}" if eff["le"] is not None else "-", eff["le"], None),
                 (f"{eff['lle']:.2f}" if eff["lle"] is not None else "-", eff["lle"], None),
-                (f"{eff['bei']:.1f}" if eff["bei"] is not None else "-", eff["bei"], None),
-                (f"{eff['sei']:.1f}" if eff["sei"] is not None else "-", eff["sei"], None),
-                (f"{lig.descriptors.qed:.2f}" if lig.descriptors.qed is not None else "-", lig.descriptors.qed, None),
-                (rmsd_txt, rmsd_sort_val, ref_col),
                 (str(hb_val) if hb_val is not None else "-", hb_val, None),
                 (str(tot_val) if tot_val is not None else "-", tot_val, None),
+                (f"{lig.descriptors.qed:.2f}" if lig.descriptors.qed is not None else "-", lig.descriptors.qed, None),
+                (ki_txt, ki_to_molar(best.estimated_ki, best.ki_unit) if best else None, None),
+                (f"{eff['bei']:.1f}" if eff["bei"] is not None else "-", eff["bei"], None),
+                (f"{eff['sei']:.1f}" if eff["sei"] is not None else "-", eff["sei"], None),
                 (f"{sel_val:.1f}" if sel_val is not None else "-", sel_val, None),
-                (audit_status, audit_status if audit_status != "-" else None, audit_col),
+                (lig.status.value, lig.status.value, status_col),
+                (lig.id, lig.id, None),
             ])
 
             for col, (text, sort_val, fg) in enumerate(cells):
@@ -416,7 +418,7 @@ def populate_ranking_table(
         r_hdr.blockSignals(False)
         tab.ranking_table.sortItems(0, Qt.SortOrder.AscendingOrder)
 
-    fit_table_columns(tab.ranking_table, padding=12, min_widths={2: 140})
+    fit_table_columns(tab.ranking_table, padding=14, min_widths={1: 125})
     if ranked:
         target_row = 0
         if select_ligand_id is not None:

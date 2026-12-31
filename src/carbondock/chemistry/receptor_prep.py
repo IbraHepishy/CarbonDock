@@ -173,8 +173,10 @@ def inspect_missing_receptor_features(
         "missing_residues": [],
         "missing_atoms": [],
         "nonstandard_residues": [],
+        "altloc_residues": list(health.altloc_residues),
         "altloc_warnings": altloc_warnings,
         "chain_break_warnings": chain_break_warnings,
+        "chain_breaks": list(health.chain_breaks),
         "missing_sidechain_atoms": list(health.missing_sidechain_atoms),
         "pocket_issues": list(health.pocket_issues),
         "distal_issues": list(health.distal_issues),
@@ -207,12 +209,21 @@ def inspect_missing_receptor_features(
     return result
 
 
+def _format_sample(items: list[str], limit: int = 5) -> str:
+    if not items:
+        return ""
+    preview = ", ".join(items[:limit])
+    return f"{preview}, +{len(items) - limit} more" if len(items) > limit else preview
+
+
 def repair_receptor_with_pdbfixer(
     input_pdb: Path | str,
     output_pdb: Path | str,
     *,
     add_missing_atoms: bool = True,
+    add_missing_residues: bool = False,
     replace_nonstandard: bool = False,
+    resolve_altlocs_first: bool = False,
 ) -> tuple[Path, list[str]]:
     """Explicit opt-in receptor repair via PDBFixer (never mutates active site silently)."""
     if not has_pdbfixer():
@@ -227,22 +238,80 @@ def repair_receptor_with_pdbfixer(
     from openmm.app import PDBFile  # type: ignore[import-not-found]
     from pdbfixer import PDBFixer  # type: ignore[import-not-found]
 
-    fixer = PDBFixer(filename=str(src))
     actions: list[str] = []
-    if replace_nonstandard:
-        fixer.findNonstandardResidues()
-        if fixer.nonstandardResidues:
-            actions.append(f"Replaced {len(fixer.nonstandardResidues)} non-standard residue(s)")
-            fixer.replaceNonstandardResidues()
-    if add_missing_atoms:
-        fixer.findMissingResidues()
-        fixer.findMissingAtoms()
-        n_miss = len(fixer.missingAtoms or {})
-        fixer.addMissingAtoms()
-        actions.append(f"Added missing heavy atoms on {n_miss} residue(s)")
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", encoding="utf-8") as handle:
-        PDBFile.writeFile(fixer.topology, fixer.positions, handle, keepIds=True)
+    work_src = src
+    tmp_altloc: Path | None = None
+
+    try:
+        if resolve_altlocs_first:
+            info = StructureInfo(src)
+            health = info.inspect_health()
+            n_alt = len(health.altloc_residues)
+            if n_alt > 0:
+                kept = resolve_altlocs(list(info.atoms))
+                tmp_altloc = out.parent / f".{out.stem}_altloc_tmp.pdb"
+                lines = []
+                for idx, atom in enumerate(kept, start=1):
+                    atom.serial = idx
+                    lines.append(atom.format_pdb_line())
+                lines.append("END\n")
+                tmp_altloc.write_text("".join(lines), encoding="utf-8")
+                work_src = tmp_altloc
+                actions.append(
+                    f"Resolved alternate conformations on {n_alt} residue(s) [{_format_sample(health.altloc_residues)}]"
+                )
+            else:
+                actions.append("No alternate conformations found to resolve")
+
+        fixer = PDBFixer(filename=str(work_src))
+        if replace_nonstandard:
+            fixer.findNonstandardResidues()
+            ns_list = list(fixer.nonstandardResidues or [])
+            if ns_list:
+                labels = [f"{res.chain.id}:{res.name}{res.id}->{std}" for res, std in ns_list]
+                fixer.replaceNonstandardResidues()
+                actions.append(f"Replaced {len(ns_list)} non-standard residue(s) [{_format_sample(labels)}]")
+            else:
+                actions.append("No non-standard residues found to replace")
+
+        if add_missing_residues:
+            fixer.findMissingResidues()
+            n_seg = len(fixer.missingResidues or {})
+            if n_seg > 0:
+                seg_labels = [
+                    f"{k[0]}:{k[1]}({len(v)} res)"
+                    for k, v in (fixer.missingResidues or {}).items()
+                ]
+                actions.append(
+                    f"Built {n_seg} missing residue segment(s) [{_format_sample(seg_labels)}]"
+                )
+            else:
+                actions.append("No missing residue segments found to build")
+        else:
+            # Critical: explicitly clear missingResidues so addMissingAtoms() never
+            # silently grafts unminimized clashing loop segments.
+            fixer.missingResidues = {}
+
+        if add_missing_atoms or add_missing_residues:
+            fixer.findMissingAtoms()
+            miss_map = dict(fixer.missingAtoms or {})
+            n_miss = len(miss_map)
+            miss_labels = [f"{res.chain.id}:{res.name}{res.id}" for res in miss_map]
+            fixer.addMissingAtoms()
+            if add_missing_atoms:
+                if n_miss > 0:
+                    actions.append(
+                        f"Added missing heavy atoms on {n_miss} residue(s) [{_format_sample(miss_labels)}]"
+                    )
+                else:
+                    actions.append("No missing heavy atoms found")
+
+        with open(out, "w", encoding="utf-8") as handle:
+            PDBFile.writeFile(fixer.topology, fixer.positions, handle, keepIds=True)
+    finally:
+        if tmp_altloc is not None and tmp_altloc.exists():
+            tmp_altloc.unlink(missing_ok=True)
     return out, actions
 
 

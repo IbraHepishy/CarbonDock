@@ -82,6 +82,7 @@ class VinaConfig:
 
 @dataclass
 class AD4Config:
+    cpu: int = field(default_factory=_default_cpu_count)
     ga_num_eval: int = 2500000
     ga_run: int = 20
     rmstol: float = 2.0

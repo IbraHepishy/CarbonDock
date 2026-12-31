@@ -264,3 +264,72 @@ def test_manual_assay_edit_export_and_sar_parameter_controls(tmp_path: Path) -> 
     assert cliffs["cliff_threshold"] == pytest.approx(0.2)
     pareto_no_qed = compute_pareto_mpo(proj.ligands, include_qed=False, include_geometry=True, force_basis="computational")
     assert pareto_no_qed and all(r["potency_basis"] == "computational" for r in pareto_no_qed)
+
+
+@pytest.mark.unit
+def test_sar_svg_charts_have_legends_guidance_and_valid_xml(tmp_path: Path) -> None:
+    import xml.etree.ElementTree as ET
+    from carbondock.analysis.plip_models import BindingSiteProfile, InteractionRecord, PLIPReport
+    from carbondock.analysis.sar_charts import (
+        extract_sar_records,
+        render_descriptor_distribution_svg,
+        render_efficiency_scatter_svg,
+        render_engine_correlation_svg,
+        render_hotspot_bar_svg,
+    )
+
+    proj = _build_quinazoline_project(tmp_path)
+    proj.ligands[0].name = "Erlotinib_Renamed"
+    proj.ligands[0].engine_poses = {
+        "AutoDock Vina": proj.ligands[0].target_poses,
+        "Smina": proj.ligands[0].target_poses,
+    }
+    proj.ligands[1].engine_poses = {
+        "AutoDock Vina": proj.ligands[1].target_poses,
+        "Smina": proj.ligands[1].target_poses,
+    }
+    rep = PLIPReport(
+        ligand_id=proj.ligands[0].id,
+        ligand_name="Erlotinib_Renamed",
+        receptor_name="4ASD",
+        pose_id=1,
+        binding_sites=[
+            BindingSiteProfile(
+                bsid="UNL:A:1",
+                ligand_name="Erlotinib_Renamed",
+                ligand_type="SMALLMOLECULE",
+                chain="A",
+                position="1",
+                interactions=[
+                    InteractionRecord(
+                        kind="hbond",
+                        res_type="CYS",
+                        res_nr="919",
+                        res_chain="A",
+                        distance=2.9,
+                        angle=160.0,
+                    )
+                ],
+            )
+        ],
+    )
+    recs = extract_sar_records(proj, [rep])
+
+    svgs = {
+        "eff": render_efficiency_scatter_svg(recs, x_key="logp", y_key="pki"),
+        "corr": render_engine_correlation_svg(recs, engine_x="AutoDock Vina", engine_y="Smina"),
+        "bar": render_engine_correlation_svg(
+            [{**r, "engine_affinities": {"AutoDock Vina": r["affinity_kcal"]}} for r in recs]
+        ),
+        "dist": render_descriptor_distribution_svg(recs),
+        "hot": render_hotspot_bar_svg([rep]),
+    }
+    for key, xml_str in svgs.items():
+        assert "rgba(" not in xml_str, f"{key} contains rgba("
+        ET.fromstring(xml_str)
+        assert "Good" in xml_str, f"{key} missing Good vs Caution guide"
+    assert "Sweet Spot" in svgs["eff"] and "Pose Agree" in svgs["eff"]
+    assert "Linear fit" in svgs["corr"] and "Caution:" in svgs["corr"]
+    assert "Top 3" in svgs["bar"] and "Erlotinib_Renamed" in svgs["bar"]
+    assert "Green zone = favorable" in svgs["dist"]
+    assert "H-Bond" in svgs["hot"] and "conserved binding-site anchor" in svgs["hot"]

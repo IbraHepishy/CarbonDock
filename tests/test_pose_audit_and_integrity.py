@@ -589,5 +589,47 @@ class TestPoseAuditAndIntegrity(unittest.TestCase):
             assert res.pre_strain_kcal is not None and res.post_strain_kcal is not None
             self.assertLessEqual(res.post_strain_kcal, res.pre_strain_kcal)
 
+    def test_run_posebusters_catches_numpy_bool_failures(self) -> None:
+        import sys
+        import types
+        from unittest.mock import patch
+        import numpy as np
+        from carbondock.analysis.pose_audit import _run_posebusters
+
+        class _FakeRow:
+            def items(self):
+                return [
+                    ("bond_lengths", np.bool_(True)),
+                    ("minimum_distance_to_protein", np.bool_(False)),
+                    ("note_str", "ok"),
+                ]
+
+        class _FakeDF:
+            def __len__(self) -> int:
+                return 1
+
+            @property
+            def iloc(self):
+                return [_FakeRow()]
+
+        class _FakePB:
+            def __init__(self, config: str = "dock") -> None:
+                self.config = config
+
+            def bust(self, mol_pred: str, mol_cond: str | None = None):
+                return _FakeDF()
+
+        fake_mod = types.SimpleNamespace(PoseBusters=_FakePB)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dummy_sdf = root / "pose.sdf"
+            dummy_rec = root / "rec.pdb"
+            dummy_sdf.write_text("dummy\n", encoding="utf-8")
+            dummy_rec.write_text("END\n", encoding="utf-8")
+            with patch.dict(sys.modules, {"posebusters": fake_mod}):
+                res = _run_posebusters(dummy_sdf, dummy_rec)
+            self.assertEqual(res["status"], "fail")
+            self.assertEqual(res["failed_checks"], ["minimum_distance_to_protein"])
+
 if __name__ == "__main__":
     unittest.main()

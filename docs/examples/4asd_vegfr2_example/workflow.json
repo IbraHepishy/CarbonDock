@@ -5,7 +5,7 @@
   "mode": "batch",
   "ph": 7.4,
   "target": "4asd.pdb",
-  "reference_ligand": "A:BAX:1500",
+  "extract_cocrystal": "A:BAX:1500",
   "ligands": [
     "vegfr2_inhibitors.smi"
   ],
@@ -14,13 +14,20 @@
     "selection": "A:BAX:1500"
   },
   "box_strategy": "largest_ligand",
-  "vina": {
-    "exhaustiveness": 8,
-    "num_poses": 9,
-    "seed": 42
+  "config": {
+    "vina": {
+      "exhaustiveness": 8,
+      "num_poses": 9,
+      "seed": 42
+    },
+    "plip": {
+      "top_n_poses": 1
+    }
   },
+  "adaptive_exhaustiveness": true,
+  "refine_poses": true,
+  "refine_max_disp": 0.2,
   "run_plip": true,
-  "plip_top_n": 1,
   "run_pose_audit": true,
   "use_cache": true
 }

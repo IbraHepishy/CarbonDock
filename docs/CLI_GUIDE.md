@@ -5,7 +5,7 @@ Complete command-line manual for headless batch docking, automation, HPC executi
 ## Contents
 1. [Setup, Entry Points & Logging](#1-setup-entry-points--logging)
 2. [End-to-End Practical Recipes](#2-end-to-end-practical-recipes)
-3. [Subcommand Reference (16 Commands)](#3-subcommand-reference-16-commands)
+3. [Subcommand Reference (19 Commands)](#3-subcommand-reference-19-commands)
 4. [Headless `workflow.json` Reference](#4-headless-workflowjson-reference)
 5. [HPC Execution, Benchmarking & Maintainer Commands](#5-hpc-execution-benchmarking--maintainer-commands)
 
@@ -61,7 +61,7 @@ carbondock-cli reproduce EGFR_Consensus.carbondock.zip --verify-only
 
 ---
 
-## 3. Subcommand Reference (16 Commands)
+## 3. Subcommand Reference (19 Commands)
 
 ### Environment, Tool Paths & Installer
 
@@ -309,18 +309,19 @@ Run the curated 15-complex **Astex Diverse & PoseBusters** subset (comparing **A
 # Offline smoke run on the bundled 4ASD & 4UWH complexes:
 python benchmarks/run_redock_benchmark.py --offline-only --out benchmarks/out
 
-# Full 15-complex Astex Diverse + PoseBusters manifest (auto-fetches RCSB PDBs):
+# Full 15-complex Astex Diverse + PoseBusters manifest (auto-fetches RCSB PDBs, parallel AD4/4Zn + Tier-Higher):
 python benchmarks/run_redock_benchmark.py \
   --manifest benchmarks/manifests/astex_posebusters_subset.json \
   --engines "AutoDock Vina,Smina,GNINA,AutoDock4" \
-  --tier-higher --parallel-entries 4 \
-  --work-dir /tmp/bench_work --out benchmarks/out
+  --exhaustiveness 8 --seed 42 --gnina-cnn-model fast --gnina-no-gpu \
+  --ad4-runs 20 --parallel-entries 2 --cpu-per-engine 4 --tier-higher \
+  --work-dir /tmp/bench_work --out benchmarks/results/astex_posebusters_v1.4
 ```
-Exports `benchmark_results.csv`, `benchmark_summary.json`, manuscript-ready `benchmark_summary.md`, LaTeX booktabs `benchmark_table.tex`, and 3 vector SVG figures (`fig_redock_success_and_audit.svg`, `fig_rmsd_distribution.svg`, `fig_agreement_vs_accuracy.svg`).
+Pre-computed `v1.4.0` results live in [`benchmarks/results/astex_posebusters_v1.4/benchmark_summary.md`](https://github.com/IbraHepishy/CarbonDock/blob/main/benchmarks/results/astex_posebusters_v1.4/benchmark_summary.md) (`93.3%` Tier-Higher Top-1, `100%` live PoseBusters, `3.2 kcal/mol` median strain). Exports `benchmark_results.csv`, `benchmark_summary.json`, manuscript-ready `benchmark_summary.md`, LaTeX booktabs `benchmark_table.tex`, and 3 vector SVG figures (`fig_redock_success_and_audit.svg`, `fig_rmsd_distribution.svg`, `fig_agreement_vs_accuracy.svg`).
 
 ### Running Tests, Linting & Type Checks (Maintainers)
 ```bash
-ruff check src/ tests/
+ruff check src/ tests/ benchmarks/
 pyright
 QT_QPA_PLATFORM=offscreen pytest -m unit -q   # fast headless unit tier
 QT_QPA_PLATFORM=offscreen pytest -v           # full suite + pytest-qt GUI tests

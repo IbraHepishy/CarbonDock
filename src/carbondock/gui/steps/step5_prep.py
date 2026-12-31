@@ -394,12 +394,23 @@ class PrepQCStepWidget(QWidget):
             sc = tlog.get("summary_counts") or {}
             pi_part = f" • pI {tlog['folded_pi']:.2f}" if tlog.get("folded_pi") is not None else ""
             ver_part = f" v{tlog['propka_version']}" if tlog.get("propka_version") else ""
+            n_warn = len(tlog.get("warnings") or [])
+            warn_part = f" • {n_warn} log note(s)" if n_warn else ""
             self.titration_pill.setText(
                 f"PROPKA{ver_part} pH {float(tlog.get('ph', 7.4)):.1f}{pi_part} | "
                 f"HID={sc.get('HID', 0)} HIE={sc.get('HIE', 0)} HIP={sc.get('HIP', 0)} "
                 f"ASH={sc.get('ASH', 0)} GLH={sc.get('GLH', 0)} • "
-                f"{int(tlog.get('borderline_count') or 0)} borderline"
+                f"{int(tlog.get('borderline_count') or 0)} borderline{warn_part}"
             )
+            if n_warn:
+                self.titration_pill.setToolTip(
+                    f"{n_warn} PDB2PQR/PROPKA log note(s) recorded.\n"
+                    "Routine backbone-amide (BBN) and 'Unable to debump' messages are usually benign "
+                    "for rigid docking and do not invalidate titratable side-chain pKa values. "
+                    "Click 'View Full Log…' to inspect."
+                )
+            else:
+                self.titration_pill.setToolTip("All PDB2PQR/PROPKA predictions completed without warnings.")
             self.titration_pill.setProperty("pill", "warn" if int(tlog.get("borderline_count") or 0) > 0 else "ok")
         elif backend == "Open Babel fallback":
             self.titration_pill.setText(f"Open Babel fallback (pH {float(tlog.get('ph', 7.4)):.1f})")
@@ -465,8 +476,21 @@ class PrepQCStepWidget(QWidget):
         tlog = (self._project.target.titration_log or {}) if (self._project and self._project.target) else {}
         log_path_s = str(tlog.get("log_path") or "")
         log_p = Path(log_path_s) if log_path_s else None
+        log_warnings: list[str] = list(tlog.get("warnings") or [])
         if log_p is not None and log_p.is_file():
-            text = log_p.read_text(encoding="utf-8", errors="replace")
+            raw_text = log_p.read_text(encoding="utf-8", errors="replace")
+            if log_warnings:
+                header_lines = [
+                    f"=== Summary of PDB2PQR / PROPKA Warnings ({len(log_warnings)}) ===",
+                    *(f"  • {w}" for w in log_warnings),
+                    "Note: BBN/debump notices are common around chain breaks or tight loops and do not",
+                    "usually invalidate ASP/GLU/HIS/LYS/ARG side-chain pKa assignments.",
+                    "=" * 64,
+                    "",
+                ]
+                text = "\n".join(header_lines) + raw_text
+            else:
+                text = raw_text
             title = f"PDB2PQR / PROPKA Log — {log_p.name}"
         else:
             lines = [f"Backend: {tlog.get('backend', 'Unknown')}", f"pH: {tlog.get('ph', '')}"]

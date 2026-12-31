@@ -235,8 +235,11 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.detail_splitter.setHandleWidth(6)
     splitter = tab.detail_splitter
 
-    tab.poses_box = QGroupBox("Poses for Selected Ligand", splitter)
-    tab.poses_box.setMinimumWidth(200)
+    tab.detail_tabs = QTabWidget(splitter)
+    tab.detail_tabs.setObjectName("results_detail_tabs")
+    tab.detail_tabs.setMinimumWidth(240)
+
+    tab.poses_box = QGroupBox("Poses for Selected Ligand", tab.detail_tabs)
     poses_layout = QVBoxLayout(tab.poses_box)
 
     pose_top_bar = QHBoxLayout()
@@ -267,9 +270,6 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
     tab.poses_table.setSortingEnabled(True)
     poses_layout.addWidget(tab.poses_table)
 
-    tab.detail_tabs = QTabWidget(splitter)
-    tab.detail_tabs.setObjectName("results_detail_tabs")
-    tab.detail_tabs.setMinimumWidth(240)
     plip_box = QWidget(tab.detail_tabs)
     plip_layout = QVBoxLayout(plip_box)
     plip_layout.setContentsMargins(6, 4, 6, 4)
@@ -340,17 +340,16 @@ def build_results_tab_ui(tab: ResultsTab) -> None:
 
     tab.evidence_panel = EvidenceProfileWidget(tab.detail_tabs)
     tab.detail_tabs.addTab(plip_box, "Interactions")
+    tab.detail_tabs.addTab(tab.poses_box, "Poses")
     tab.detail_tabs.addTab(tab.evidence_panel, "6-Dim Evidence")
 
-    splitter.addWidget(tab.poses_box)
     splitter.addWidget(tab.detail_tabs)
-    splitter.setStretchFactor(0, 4)
-    splitter.setStretchFactor(1, 6)
+    splitter.setStretchFactor(0, 1)
 
     tab.ranking_detail_splitter.addWidget(top_results_pane)
     tab.ranking_detail_splitter.addWidget(splitter)
-    tab.ranking_detail_splitter.setStretchFactor(0, 45)
-    tab.ranking_detail_splitter.setStretchFactor(1, 55)
+    tab.ranking_detail_splitter.setStretchFactor(0, 50)
+    tab.ranking_detail_splitter.setStretchFactor(1, 50)
     rp_lay.addWidget(tab.ranking_detail_splitter, 1)
 
     # Right Pane (Basic mode): Vertical splitter with toggleable 3Dmol.js (top) + 2D Interactions (bottom)

@@ -525,6 +525,8 @@ class ProjectController:
         mw.step5_prep.refresh_from_project(mw.project)
         mw.step7_run.refresh_from_project(mw.project)
         mw.basic_autopilot.refresh_from_project(mw.project)
+        if mw.project is not None and hasattr(mw.results_tab, "sync_ligand_names"):
+            mw.results_tab.sync_ligand_names(mw.project)
 
     def on_boxes_ready(
         self,

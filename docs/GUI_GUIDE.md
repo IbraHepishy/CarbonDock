@@ -50,6 +50,14 @@ CARBONDOCK_LOG_LEVEL=DEBUG carbondock
 
 Every launch opens the **Start Lobby**, designed to keep project selection and workflow mode choice clear before docking starts:
 
+| Start Lobby | Basic Autopilot |
+| :---: | :---: |
+| ![Start Lobby](images/start_lobby.png) | ![Basic Autopilot](images/basic_autopilot.png) |
+| **Pocket & Search Box** | **ADMET & Developability** |
+| ![Pocket and search box](images/pocket_3d_2d.png) | ![ADMET panel](images/admet_developability.png) |
+| **SAR & MedChem (Dark theme)** | **Advanced Workbench Overview** |
+| ![SAR panel](images/sar_medchem_dark.png) | ![Advanced Workbench workflow](images/workflow_advanced_workbench.gif) |
+
 1. **Top Mode Selector (`Basic | Advanced`):** Choose your starting workspace via two icon cards with short descriptions directly below. Your last-used mode is pre-selected.
 2. **New / Open Project (Left Column):**
    - **New Project:** Select a parent folder (defaults to `CarbonDock_Projects`) and project name. Creates `project.carbondock.json` (schema v1.1, backward-compatible with v1.0), `<project>.cdock` (transactional SQLite 3 store), `input/`, and `results/`.
@@ -129,7 +137,7 @@ Context adapts automatically per step:
 - Collapsed **`32px` bottom bar** shows tonal counts for `Info`, `Process`, `Warn`, and `Error`.
 - Click to expand into a **`#0F1419` dark monospace console** with:
   - **Per-tool source filter chips:** `App`, `Vina`, `Smina`, `GNINA`, `AutoDock4`, `RDKit / Prep`, `PDB2PQR / PDBFixer`, `Pockets`, `PLIP / ProLIF`.
-  - **Severity filter toggles**, **live text search**, **Clear**, and **Export `.log`**.
+  - **Severity filter toggles**, **live text search**, **`Reset Filters`** (clears search & restores all severity/source chips), **`Full Page`** (expands log over the workspace; collapsing auto-restores), **Clear**, and **Export `.log`**.
 
 ---
 
@@ -156,7 +164,7 @@ Features: **Browse...** custom binary paths, **Install... / Reinstall** with res
 Create a new project folder (`project.carbondock.json` + `<project>.cdock` SQLite store + `input/` + `results/`), open an existing project, or pick from Recent Projects.
 
 ### Step 2 — Engines & Consensus
-- Pick **1 engine** (Single mode) or **2+ engines** (Consensus mode): **AutoDock Vina**, **Smina** (`vinardo`/`vina`/custom scoring), **GNINA** (CNN scoring; select `cnn_model` such as `default`/`fast`, `cnn_scoring`, and **Force CPU `--no_gpu`**), and **AutoDock4 / AutoDock4Zn** (requires both `autodock4` and `autogrid4`).
+- Pick **1 engine** (Single mode) or **2+ engines** (Consensus mode): **AutoDock Vina**, **Smina** (`vinardo`/`vina`/custom scoring), **GNINA** (CNN scoring; select `cnn_model` such as `default`/`fast`, `cnn_scoring`, and **Force CPU `--no_gpu`**), and **AutoDock4 / AutoDock4Zn** (requires both `autodock4` and `autogrid4`; splits independent `ga_run` runs across CPU cores via `CPU` / `ad4.cpu` sharing one AutoGrid4 map set).
 - Edit inline parameters (`exhaustiveness`, `num_poses`, `seed`, `CPU`, scoring function).
 - For 2+ engines, choose the **Consensus Method** (`ECR` default, `Mean Rank`, or `Z-Score`), `ECR sigma`, and the **Pose Agreement RMSD cutoff** (`2.0 Å`).
 - **Optional precision controls** (inside **Step 2 Settings** and **Settings → Consensus & Batch**, all off by default): *Adaptive exhaustiveness* (`> 6` torsions), *In-pocket MMFF94s (`ε = 4r`) pose refinement* (with receptor steric clash guard and configurable tether `0.05–0.50 Å`, preserving native docking scores), and *Pooled GNINA CNN + strain-gated reranking* (auto-disabled when GNINA is missing).
@@ -173,15 +181,15 @@ Create a new project folder (`project.carbondock.json` + `<project>.cdock` SQLit
   - **`≤ 8 Å` (Near Pocket):** Warning banner + **`Repair Missing Atoms (Recommended)...`**.
   - **`8–15 Å` (Mid-Range):** Standard warning with optional repair.
   - **`> 15 Å` (Distal):** Green banner — **Distal Notes Only — Safe to Ignore** for rigid-receptor docking.
-  - Clicking **Repair Missing Atoms (PDBFixer)...** writes a separate `_repaired.pdb` copy (original is untouched). Missing `PDBFixer` triggers an **`Install Now...`** popup.
+  - Clicking **Repair Missing Atoms (PDBFixer)...** opens a selective checkbox dialog (**missing heavy atoms**, **non-standard residues**, **altlocs**, and optional **missing internal loop residues** — left **unchecked** by default so unminimized loops are never silently grafted). Applying writes a single clean `*_repaired.pdb` copy (no repeated `_repaired` suffixes), logs exact counts/residues, and marks remaining notices acknowledged. Missing `PDBFixer` triggers an **`Install Now...`** popup.
 
 ### Step 4 — Ligands
 - **Add Files / Add Folder:** `.sdf`/`.sd`, `.mol`, `.mol2`, `.smi`/`.smiles`, `.csv`/`.tsv`, `.pdb`, `.pdbqt`, `.xyz`, `.cml`. Protein/macromolecular structures are automatically rejected.
 - **Paste SMILES Drawer:** Paste `SMILES [name]` (CSV/TSV/whitespace-tolerant) for live RDKit validation, canonical deduplication, chiral-center warnings, and optional stereoisomer enumeration (off by default; up to `4` isomers).
-- **Descriptors & Filtering:** Computes `MW`, `cLogP`, `HBD`, `HBA`, `TPSA`, `RotBonds`, `QED`, `Fsp³`, `PAINS`, `Brenk`, `unspecified_chiral_centers`, and Morgan `Tanimoto (Tc)` vs. the active reference ligand.
+- **Descriptors, Renaming & Filtering:** Computes `MW`, `cLogP`, `HBD`, `HBA`, `TPSA`, `RotBonds`, `QED`, `Fsp³`, `PAINS`, `Brenk`, `unspecified_chiral_centers`, and Morgan `Tanimoto (Tc)` vs. the active reference ligand. Click **`Rename...`** or double-click any **Name** cell to give ligands clean display labels — changes propagate immediately to cached PLIP/ProLIF reports, ranking tables, ADMET tables, and SAR charts.
 
 ### Step 5 — Preparation & QC
-- **Receptor Prep & Titration Log:** Altloc resolution, chain/cofactor/metal/water curation, **PDB2PQR + PROPKA** (`AMBER`, target pH; Open Babel fallback), and **Meeko** `mk_prepare_receptor` (or Open Babel `-xr` fallback) to `.pdbqt`. The resizable **Receptor Titration & PROPKA Log** panel surfaces predicted `pKa`, `model-pKa`, `ΔpKa`, folded `pI`, histidine tautomers (`HID`/`HIE`/`HIP`), non-canonical states (`ASH`/`GLH`/`CYM`/`LYN`/`TYM`), and borderline residues (`|pKa − pH| ≤ 1.0`), with **View Full Log…** and **Export CSV** actions.
+- **Receptor Prep & Titration Log:** Altloc resolution, chain/cofactor/metal/water curation, **PDB2PQR + PROPKA** (`AMBER`, target pH; Open Babel fallback), and **Meeko** `mk_prepare_receptor` (or Open Babel `-xr` fallback) to `.pdbqt`. The resizable **Receptor Titration & PROPKA Log** panel surfaces predicted `pKa`, `model-pKa`, `ΔpKa`, folded `pI`, histidine tautomers (`HID`/`HIE`/`HIP`), non-canonical states (`ASH`/`GLH`/`CYM`/`LYN`/`TYM`), borderline residues (`|pKa − pH| ≤ 1.0`), and log-note counts (hover for benign `BBN`/debump explanation), with **View Full Log…** (warning summary prepended at top) and **Export CSV** actions.
 - **Ligand Prep:** Salt stripping, tautomer canonicalization, **`Dimorphite-DL`** pH protonation (when `auto`/`dimorphite_dl` is installed; else Open Babel `-p`), RDKit 3D embedding, and **Meeko** PDBQT export with SMILES metadata.
 - Stores the **8-level molecular identity lineage** (`compound_id`, `original_smiles`, `standardized_smiles`, `inchikey`, `state_id`, `conformer_id`, `atom_map_id`, `pose_id`) inside `<project>.cdock` and refreshes `inchikey` from the prepared SDF.
 
@@ -215,7 +223,7 @@ Choose one box mode:
    - Generously sized, resizable **`BOILED-Egg` Permeability Map** (Daina & Zoete 2016) and **6-Axis Oral Bioavailability Radar** positioned **below** the tables (live-synced to the selected ligand, SVG exportable; scroll or click any chart / expand icon to open the full-size viewer).
    - Every chart and 2D diagram across CarbonDock (BOILED-Egg, Oral Radar, all 4 SAR charts, 2D Interactions, 2D Pocket, 2D Ligand Preview, and Basic Autopilot's 2D thumbnail) opens in the unified **Image Viewer** with vector SVG zoom (`+` / `−` / wheel / `Fit` / `100%`), drag-to-pan, clipboard copy, system viewer launch, and high-res **PNG / SVG** export.
 3. **`SAR & MedChem`:**
-   - Reorganized into 3 full-height sub-tabs: **`Charts & Distributions`** (2×2 resizable HiDPI SVG plots), **`Interaction Fingerprint (IFP)`** (full-height filterable residue matrix), and **`MedChem Analytics`** (**Pareto MPO**, **Activity Cliffs & MMPs**, **R-Group Series**, **Experimental Assays**).
+   - Reorganized into 3 full-height sub-tabs: **`Charts & Distributions`** (2×2 resizable HiDPI SVG plots with color-coded legends, favorable-zone shading, and a **Good vs. Caution** threshold strip), **`Interaction Fingerprint (IFP)`** (full-height filterable residue matrix), and **`MedChem Analytics`** (**Pareto MPO**, **Activity Cliffs & MMPs**, **R-Group Series**, **Experimental Assays**).
 4. **`Exports & Reproducibility`:**
    - Selectable artifacts via checkboxes / **Export Series...**:
      - **4-sheet Excel Workbook (`.xlsx`)** *(default: on when `XlsxWriter` installed)*: `Docking Results`, `Ligand Properties`, `Interaction Fingerprint`, `Detailed Interactions`.

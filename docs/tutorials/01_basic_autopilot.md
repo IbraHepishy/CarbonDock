@@ -29,13 +29,13 @@ Re-dock the co-crystallized inhibitor **sorafenib (`BAX`)** alongside five other
    - Review the read-only **Run Summary** card and live stage progress (Receptor Prep → Ligand Prep → Pocket Box → Docking → PLIP → Pose Audit).
 
 4. **Inspect Screen 3 (Results)**
-   - Confirm **`Redock Gate: PASS`** (`sorafenib_BAX` redocks near `0.51 Å` RMSD in the reference run).
-   - Check the **Pose Audit** column (`Evidence Consistent`, `Review Required`, or `QC Failed`). Extended Type II inhibitors often show `MMFF94s` gas-phase strain slightly above `10 kcal/mol` — CarbonDock marks them `Review Required` rather than auto-rejecting them.
+   - Confirm **`Redock Gate: PASS`** (`sorafenib_BAX` redocks near `0.72 Å` RMSD with `5.92 kcal/mol` strain in the `v1.4.0` reference run).
+   - Check the **Pose Audit** column (`Evidence Consistent`, `Review Required`, or `QC Failed`). With tethered in-pocket `MMFF94s` refinement enabled (`≤ 0.20 Å`), 5 of 6 inhibitors clear strain checks as `Evidence Consistent` (`cabozantinib` stays `Review Required` at `17.6 kcal/mol` strain rather than being auto-rejected).
    - Toggle **3D View** (`3Dmol.js`) and **2D View** (atom-linked interaction diagram with hydrophobic pocket contours) to verify key VEGFR-2 DFG-out contacts:
      - `CYS919` hinge H-bond
      - `GLU885` bidentate urea H-bonds
      - `ASP1046` DFG-out backbone H-bond
-     - `ILE1044` halogen bond
+     - `VAL899` halogen bond
 
 5. **Switch to Advanced mode anytime**
    - Click **Advanced** in the top header bar. Your current `4ASD` project and results stay loaded so you can jump straight into **ADMET & Developability**, **SAR & MedChem**, or **Exports & Reproducibility** without re-docking.

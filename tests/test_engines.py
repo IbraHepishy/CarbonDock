@@ -498,5 +498,85 @@ class TestEngines(unittest.TestCase):
             bib = format_citations_bibtex([get_citation("vina")])  # type: ignore[list-item]
             self.assertIn("@misc{", bib)
 
+    def test_ad4_parallel_lga_chunking_merges_and_sorts_poses(self) -> None:
+        from unittest.mock import patch
+
+        from carbondock.core.config import AD4Config
+        from carbondock.core.models import DockingBox, LigandItem, Project, Receptor
+        from carbondock.core.params import PARAMETER_REGISTRY
+        from carbondock.core.paths import ToolRegistry
+        from carbondock.core.project_io import create_project_dirs
+        from carbondock.core.runner import TaskResult
+        from carbondock.engines.ad4_engine import AD4Engine
+        from carbondock.engines.base import DockingJob
+
+        self.assertIn("ad4.cpu", PARAMETER_REGISTRY)
+        cfg = AD4Config(cpu=4, ga_run=20, seed=42)
+        self.assertEqual(cfg.cpu, 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            rec_qt = root / "rec.pdbqt"
+            rec_qt.write_text("ATOM      1  C   ALA A   1       0.000   0.000   0.000  1.00  0.00     0.000 C \n", encoding="utf-8")
+            lig_qt = root / "lig.pdbqt"
+            lig_qt.write_text("ATOM      1  C1  UNL     1       0.000   0.000   0.000  1.00  0.00     0.000 C \n", encoding="utf-8")
+            proj = Project(
+                name="AD4Par",
+                location=root,
+                target=Receptor(name="rec", source_path=rec_qt, prepared_pdbqt=rec_qt),
+                target_box=DockingBox(center=(0.0, 0.0, 0.0), size=(20.0, 20.0, 20.0)),
+            )
+            create_project_dirs(proj)
+            lig = LigandItem(id="lig_0001", name="L1", source_path=lig_qt, format="pdbqt", prepared_pdbqt=lig_qt)
+            proj.add_ligand(lig)
+            job = DockingJob(lig, proj.target, proj.target_box, proj.ligand_results_dir("lig_0001") / "target")
+
+            seen_seeds: list[str] = []
+            seen_runs: list[str] = []
+
+            def _fake_run(spec, **_kwargs):
+                if spec.command and "-p" in spec.command and spec.cwd:
+                    cmd_name = Path(spec.command[0]).name
+                    if "autodock4" in cmd_name:
+                        dpf = Path(spec.cwd) / spec.command[spec.command.index("-p") + 1]
+                        dlg = Path(spec.cwd) / spec.command[spec.command.index("-l") + 1]
+                        dpf_txt = dpf.read_text(encoding="utf-8")
+                        for ln in dpf_txt.splitlines():
+                            if ln.startswith("seed "):
+                                seen_seeds.append(ln.split()[1])
+                            if ln.startswith("ga_run "):
+                                seen_runs.append(ln.split()[1])
+                        c_idx = int(dpf.stem.split("_c")[-1])
+                        aff = -6.0 - c_idx * 0.5
+                        dlg.write_text(
+                            f"    1 |     {aff:.2f} |   1 |     {aff:.2f} |     0.00 | x\n"
+                            "DOCKED: MODEL        1\n"
+                            f"DOCKED: USER    Estimated Free Energy of Binding   =  {aff:.2f} kcal/mol\n"
+                            "DOCKED: ATOM      1  C1  UNL     1       0.000   0.000   0.000  0.00  0.00    +0.000 C \n"
+                            "DOCKED: ENDMDL\n",
+                            encoding="utf-8",
+                        )
+                return TaskResult(name=spec.name, returncode=0)
+
+            tools = ToolRegistry()
+            with (
+                patch.object(tools, "find_executable", side_effect=lambda name: Path(f"/usr/bin/{name}")),
+                patch("carbondock.engines.ad4_engine.TaskRunner.run", side_effect=_fake_run),
+            ):
+                eng = AD4Engine(config=cfg, tools=tools)
+                outs = eng.dock_batch([job], max_workers=1)
+
+            self.assertEqual(len(outs), 1)
+            self.assertTrue(outs[0].ok, outs[0].error)
+            self.assertEqual(sorted(seen_runs), ["5", "5", "5", "5"])
+            self.assertEqual(sorted(seen_seeds), ["1042", "2042", "3042", "42"])
+            self.assertEqual(len(outs[0].poses), 4)
+            self.assertEqual([p.pose_id for p in outs[0].poses], [1, 2, 3, 4])
+            self.assertAlmostEqual(outs[0].poses[0].affinity_kcal, -7.5, places=2)
+            assert outs[0].log_path is not None and outs[0].log_path.is_file()
+            self.assertIn("CHUNK 0", outs[0].log_path.read_text(encoding="utf-8"))
+            self.assertIn("CHUNK 3", outs[0].log_path.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

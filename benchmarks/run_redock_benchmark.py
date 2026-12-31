@@ -243,6 +243,7 @@ def run_benchmark_entry(
         cfg.vina.cpu = eff_cpu
         cfg.smina.cpu = eff_cpu
         cfg.gnina.cpu = eff_cpu
+        cfg.ad4.cpu = eff_cpu
     cfg.vina.exhaustiveness = exhaustiveness
     cfg.vina.seed = seed
     cfg.smina.exhaustiveness = exhaustiveness
@@ -513,6 +514,7 @@ def run_benchmark_entry(
             pose_rmsd_cutoff=rmsd_cutoff,
             run_plip=False,
             run_pose_audit=False,
+            adaptive_exhaustiveness=adaptive_exhaustiveness,
             save=False,
             record_tools=False,
         )

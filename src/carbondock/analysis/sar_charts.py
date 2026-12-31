@@ -312,7 +312,7 @@ def render_efficiency_scatter_svg(
         return _empty_svg(title, f"No data for {x_key} vs {y_key} yet.", theme, width, height)
 
     p = _palette(theme)
-    ml, mr, mt, mb = 60, 26, 42, 48
+    ml, mr, mt, mb = 60, 26, 56, 62
     pw = width - ml - mr
     ph = height - mt - mb
 
@@ -419,18 +419,44 @@ def render_efficiency_scatter_svg(
                 f'fill="{p["text"]}" text-anchor="{anchor}">{lbl}</text>'
             )
 
-    # Axis titles
+    # Axis titles & color-coded legend
     out.append(
-        f'<text x="{ml + pw / 2:.1f}" y="{height - 12}" font-family="sans-serif" font-size="11" '
+        f'<text x="{ml + pw / 2:.1f}" y="{height - 28}" font-family="sans-serif" font-size="11" '
         f'font-weight="bold" fill="{p["text"]}" text-anchor="middle">{html.escape(x_label)}</text>'
     )
     out.append(
         f'<text x="16" y="{mt + ph / 2:.1f}" font-family="sans-serif" font-size="11" font-weight="bold" '
         f'fill="{p["text"]}" text-anchor="middle" transform="rotate(-90 16,{mt + ph / 2:.1f})">{html.escape(y_label)}</text>'
     )
+    # Compact SVG swatch legend row under title
+    ly = 42
+    lx = 18.0
+    legend_items: list[tuple[str, str, str, str]] = [
+        ("circle", p["success"], p["bg"], "Pose Agree"),
+        ("circle", p["primary"], p["bg"], "QED ≥ 0.55"),
+        ("circle", p["secondary"], p["bg"], "Other"),
+        ("circle", p["panel"], p["accent"], "PAINS/Brenk"),
+    ]
+    if x_key == "logp" and y_key == "pki":
+        legend_items.append(("rect", p["sweet"], p["primary"], "Sweet Spot"))
+    for shape, fill_c, stroke_c, lbl_t in legend_items:
+        if shape == "rect":
+            out.append(f'<rect x="{lx:.1f}" y="{ly - 8:.1f}" width="10" height="9" rx="2" fill="{fill_c}" stroke="{stroke_c}" stroke-width="0.9"/>')
+        else:
+            sw_l = "1.8" if stroke_c == p["accent"] else "1.0"
+            out.append(f'<circle cx="{lx + 5:.1f}" cy="{ly - 3.5:.1f}" r="4.2" fill="{fill_c}" stroke="{stroke_c}" stroke-width="{sw_l}"/>')
+        out.append(f'<text x="{lx + 14:.1f}" y="{ly:.1f}" font-family="sans-serif" font-size="9" fill="{p["muted"]}">{html.escape(lbl_t)}</text>')
+        lx += 18 + len(lbl_t) * 5.6 + 10
+
+    if x_key == "logp" and y_key == "pki":
+        guide = "Good: top-left (high cLLE ≥ 5, cLogP 0–3) · Caution: bottom-right (high cLogP, low efficiency)"
+    elif y_key == "affinity_kcal":
+        guide = "Good: lower Y (more negative kcal/mol) with green Pose Agree · Caution: alert borders"
+    else:
+        guide = f"Good: higher {y_label} with green Pose Agree (≤ 2 Å) · Caution: alert borders (PAINS/Brenk)"
     out.append(
-        f'<text x="{width - mr}" y="25" font-family="sans-serif" font-size="9" fill="{p["muted"]}" text-anchor="end">'
-        f'● Pose Agree  ● QED≥0.55  ○ Alert border</text>'
+        f'<text x="{width / 2:.1f}" y="{height - 10}" font-family="sans-serif" font-size="8.8" '
+        f'fill="{p["muted"]}" text-anchor="middle">{html.escape(guide)}</text>'
     )
     out.append("</svg>")
     return "".join(out)
@@ -464,7 +490,7 @@ def render_engine_correlation_svg(
         if not pts:
             return _empty_svg(title, "No ligands completed on both selected engines.", theme, width, height)
 
-        ml, mr, mt, mb = 60, 26, 44, 48
+        ml, mr, mt, mb = 60, 26, 56, 62
         pw = width - ml - mr
         ph = height - mt - mb
         xs = [float(r["engine_affinities"][ex]) for r in pts]
@@ -533,10 +559,22 @@ def render_engine_correlation_svg(
             )
 
         out.append(
-            f'<text x="{ml + pw / 2:.1f}" y="{height - 12}" font-family="sans-serif" font-size="11" font-weight="bold" fill="{p["text"]}" text-anchor="middle">{html.escape(ex)} (kcal/mol)</text>'
+            f'<text x="{ml + pw / 2:.1f}" y="{height - 28}" font-family="sans-serif" font-size="11" font-weight="bold" fill="{p["text"]}" text-anchor="middle">{html.escape(ex)} (kcal/mol)</text>'
         )
         out.append(
             f'<text x="16" y="{mt + ph / 2:.1f}" font-family="sans-serif" font-size="11" font-weight="bold" fill="{p["text"]}" text-anchor="middle" transform="rotate(-90 16,{mt + ph / 2:.1f})">{html.escape(ey)} (kcal/mol)</text>'
+        )
+        out.append(
+            f'<circle cx="23" cy="39" r="4.2" fill="{p["success"]}"/>'
+            f'<text x="32" y="42" font-family="sans-serif" font-size="9" fill="{p["muted"]}">Pose Agree (≤ 2 Å)</text>'
+            f'<circle cx="136" cy="39" r="4.2" fill="{p["accent"]}"/>'
+            f'<text x="145" y="42" font-family="sans-serif" font-size="9" fill="{p["muted"]}">Disagree (&gt; 2 Å)</text>'
+            f'<line x1="238" y1="39" x2="256" y2="39" stroke="{p["primary"]}" stroke-width="1.5" stroke-dasharray="4,3"/>'
+            f'<text x="261" y="42" font-family="sans-serif" font-size="9" fill="{p["muted"]}">Linear fit</text>'
+        )
+        out.append(
+            f'<text x="{width / 2:.1f}" y="{height - 10}" font-family="sans-serif" font-size="8.8" fill="{p["muted"]}" text-anchor="middle">'
+            f'Good: bottom-left green (strong score + engines agree) · Caution: amber outliers (inspect pose)</text>'
         )
         out.append("</svg>")
         return "".join(out)
@@ -550,7 +588,7 @@ def render_engine_correlation_svg(
     if not scored:
         return _empty_svg(title, "Run docking to populate top-ligand ranking chart.", theme, width, height)
 
-    ml, mr, mt, mb = 128, 56, 44, 24
+    ml, mr, mt, mb = 128, 56, 54, 34
     pw = width - ml - mr
     ph = height - mt - mb
     vals = [float(r[metric_key]) if has_cnn else abs(float(r[metric_key])) for r in scored]
@@ -564,6 +602,10 @@ def render_engine_correlation_svg(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         f'<rect x="0" y="0" width="{width}" height="{height}" rx="8" fill="{p["bg"]}" stroke="{p["border"]}" stroke-width="1"/>',
         f'<text x="18" y="25" font-family="sans-serif" font-size="13" font-weight="bold" fill="{p["text"]}">{html.escape(title)}</text>',
+        f'<rect x="18" y="34" width="10" height="8" rx="2" fill="{p["primary"]}"/>'
+        f'<text x="32" y="42" font-family="sans-serif" font-size="9" fill="{p["muted"]}">Top 3</text>'
+        f'<rect x="74" y="34" width="10" height="8" rx="2" fill="{p["secondary"]}"/>'
+        f'<text x="88" y="42" font-family="sans-serif" font-size="9" fill="{p["muted"]}">Rank 4–12</text>',
     ]
     for idx, (r, mag) in enumerate(zip(scored, vals)):
         ry = mt + idx * row_h + (row_h - bar_h) / 2.0
@@ -582,6 +624,14 @@ def render_engine_correlation_svg(
         out.append(
             f'<text x="{ml + bw + 6:.1f}" y="{ry + bar_h * 0.72:.1f}" font-family="sans-serif" font-size="9.5" fill="{p["muted"]}">{raw_v:.2f}</text>'
         )
+    bar_guide = (
+        "Good: higher CNN_VS with Pose Audit PASS · Caution: high strain or failed contacts"
+        if has_cnn
+        else "Good: more negative kcal/mol with low strain &amp; Pose Audit PASS"
+    )
+    out.append(
+        f'<text x="{width / 2:.1f}" y="{height - 10}" font-family="sans-serif" font-size="8.8" fill="{p["muted"]}" text-anchor="middle">{bar_guide}</text>'
+    )
     out.append("</svg>")
     return "".join(out)
 
@@ -600,10 +650,10 @@ def render_descriptor_distribution_svg(
         return _empty_svg(title, "No ligand descriptors available yet.", theme, width, height)
 
     panels = [
-        ("mw", "MW (Da)", 500.0, (100.0, 700.0), p["secondary"]),
-        ("logp", "cLogP", 5.0, (-1.0, 7.0), p["primary"]),
-        ("qed", "QED", 0.50, (0.0, 1.0), p["success"]),
-        ("fsp3", "Fsp3", 0.30, (0.0, 1.0), p["accent"]),
+        ("mw", "MW (Da)", 500.0, (100.0, 700.0), p["secondary"], True),
+        ("logp", "cLogP", 5.0, (-1.0, 7.0), p["primary"], True),
+        ("qed", "QED", 0.50, (0.0, 1.0), p["success"], False),
+        ("fsp3", "Fsp3", 0.30, (0.0, 1.0), p["accent"], False),
     ]
 
     pains_total = sum(1 for r in records if (r.get("pains_count", 0) or 0) > 0)
@@ -617,13 +667,13 @@ def render_descriptor_distribution_svg(
         f'<text x="{width - 18}" y="25" font-family="sans-serif" font-size="9.5" fill="{p["accent"]}" text-anchor="end">PAINS: {pains_total}  |  Brenk: {brenk_total}</text>',
     ]
 
-    gap_x, gap_y = 22, 22
-    top_y, bot_pad, side_pad = 42, 16, 20
+    gap_x, gap_y = 22, 18
+    top_y, bot_pad, side_pad = 40, 28, 20
     cw = (width - side_pad * 2 - gap_x) / 2.0
     ch = (height - top_y - bot_pad - gap_y) / 2.0
     nbins = 8
 
-    for idx, (key, label, cutoff, (d_lo, d_hi), bar_color) in enumerate(panels):
+    for idx, (key, label, cutoff, (d_lo, d_hi), bar_color, lower_is_good) in enumerate(panels):
         col = idx % 2
         row = idx // 2
         ox = side_pad + col * (cw + gap_x)
@@ -648,8 +698,17 @@ def render_descriptor_distribution_svg(
         plot_x = ox + 12
         plot_y = oy + 24
         plot_w = cw - 24
-        plot_h = ch - 46
+        plot_h = ch - 44
         bw = plot_w / nbins
+
+        cut_x = plot_x + ((cutoff - lo) / span) * plot_w
+        if plot_x <= cut_x <= plot_x + plot_w:
+            fav_x = plot_x if lower_is_good else cut_x
+            fav_w = (cut_x - plot_x) if lower_is_good else (plot_x + plot_w - cut_x)
+            out.append(
+                f'<rect x="{fav_x:.1f}" y="{plot_y:.1f}" width="{max(0.0, fav_w):.1f}" height="{plot_h:.1f}" '
+                f'fill="{p["sweet"]}" fill-opacity="0.35"/>'
+            )
 
         for b_idx, cnt in enumerate(bins):
             bh = (cnt / max_b) * plot_h
@@ -662,17 +721,21 @@ def render_descriptor_distribution_svg(
                 )
 
         # Cutoff dashed vertical line
-        cut_x = plot_x + ((cutoff - lo) / span) * plot_w
         if plot_x <= cut_x <= plot_x + plot_w:
             out.append(
                 f'<line x1="{cut_x:.1f}" y1="{plot_y:.1f}" x2="{cut_x:.1f}" y2="{plot_y + plot_h:.1f}" '
                 f'stroke="{p["danger"]}" stroke-width="1.2" stroke-dasharray="3,3"/>'
             )
 
+        dir_sym = "≤" if lower_is_good else "≥"
         out.append(f'<text x="{plot_x:.1f}" y="{oy + ch - 7:.1f}" font-family="sans-serif" font-size="8.5" fill="{p["muted"]}">{_fmt_num(lo, span)}</text>')
         out.append(f'<text x="{plot_x + plot_w:.1f}" y="{oy + ch - 7:.1f}" font-family="sans-serif" font-size="8.5" fill="{p["muted"]}" text-anchor="end">{_fmt_num(hi, span)}</text>')
-        out.append(f'<text x="{ox + cw - 10:.1f}" y="{oy + 16:.1f}" font-family="sans-serif" font-size="9" fill="{p["muted"]}" text-anchor="end">cutoff {_fmt_num(cutoff, span)}</text>')
+        out.append(f'<text x="{ox + cw - 10:.1f}" y="{oy + 16:.1f}" font-family="sans-serif" font-size="8.8" fill="{p["success"]}" text-anchor="end">Good {dir_sym} {_fmt_num(cutoff, span)}</text>')
 
+    out.append(
+        f'<text x="{width / 2:.1f}" y="{height - 10}" font-family="sans-serif" font-size="8.8" fill="{p["muted"]}" text-anchor="middle">'
+        f'Red dashed = MedChem cutoff · Green zone = favorable (MW/cLogP left; QED/Fsp3 right)</text>'
+    )
     out.append("</svg>")
     return "".join(out)
 
@@ -693,7 +756,23 @@ def render_hotspot_bar_svg(
 
     p = _palette(theme)
     ic = INTERACTION_SVG_COLORS["dark" if str(theme).lower() == "dark" else "light"]
-    ml, mr, mt, mb = 148, 56, 44, 24
+    kind_labels = {
+        "hbond": "H-Bond",
+        "hydrophobic": "Hydrophobic",
+        "pi_stack": "π-Stack",
+        "pi_cation": "π-Cation",
+        "salt_bridge": "Salt Bridge",
+        "water_bridge": "Water Bridge",
+        "halogen": "Halogen",
+        "metal": "Metal",
+    }
+    present_kinds: list[str] = []
+    for row in freqs:
+        k = str(row["kind"])
+        if k not in present_kinds and k in ic:
+            present_kinds.append(k)
+
+    ml, mr, mt, mb = 148, 56, 54, 34
     pw = width - ml - mr
     ph = height - mt - mb
     row_h = ph / max(1, len(freqs))
@@ -706,6 +785,12 @@ def render_hotspot_bar_svg(
         f'<text x="18" y="25" font-family="sans-serif" font-size="13" font-weight="bold" fill="{p["text"]}">{html.escape(title)}</text>',
         f'<text x="{width - 18}" y="25" font-family="sans-serif" font-size="9.5" fill="{p["muted"]}" text-anchor="end">{len(reports)} PLIP report(s)</text>',
     ]
+    lx = 18.0
+    for k in present_kinds[:6]:
+        lbl_k = kind_labels.get(k, k)
+        out.append(f'<rect x="{lx:.1f}" y="34" width="10" height="8" rx="2" fill="{ic[k]}"/>')
+        out.append(f'<text x="{lx + 14:.1f}" y="42" font-family="sans-serif" font-size="8.8" fill="{p["muted"]}">{html.escape(lbl_k)}</text>')
+        lx += 16 + len(lbl_k) * 5.2 + 10
     for idx, row in enumerate(freqs):
         ry = mt + idx * row_h + (row_h - bar_h) / 2.0
         pct = float(row["frequency_pct"])
@@ -724,6 +809,10 @@ def render_hotspot_bar_svg(
         out.append(
             f'<text x="{ml + bw + 6:.1f}" y="{ry + bar_h * 0.72:.1f}" font-family="sans-serif" font-size="9.5" fill="{p["muted"]}">{pct:.0f}%</text>'
         )
+    out.append(
+        f'<text x="{width / 2:.1f}" y="{height - 10}" font-family="sans-serif" font-size="8.8" fill="{p["muted"]}" text-anchor="middle">'
+        f'Good: high % indicates a conserved binding-site anchor across the ligand series</text>'
+    )
     out.append("</svg>")
     return "".join(out)
 

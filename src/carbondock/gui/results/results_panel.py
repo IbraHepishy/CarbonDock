@@ -398,6 +398,26 @@ class ResultsTab(QWidget):
         elif self._current_ligand and prev_pose_id is not None:
             self._populate_poses(self._current_ligand, select_pose_id=prev_pose_id)
 
+    def sync_ligand_names(self, project: Project | None) -> None:
+        """Propagate renamed ligand labels into cached reports, ranking table, ADMET, and SAR views."""
+        if project is None:
+            return
+        for cache in (self._reports_cache, self._prolif_cache):
+            for (lig_id, _pid), rep in cache.items():
+                lig = project.get_ligand(lig_id)
+                if lig is not None:
+                    rep.ligand_name = lig.name
+        if self._current_report is not None:
+            cur_lig = project.get_ligand(self._current_report.ligand_id)
+            if cur_lig is not None:
+                self._current_report.ligand_name = cur_lig.name
+        if self._project is project:
+            sel_id = self._current_ligand.id if self._current_ligand is not None else None
+            self.refresh_ranking(select_ligand_id=sel_id, recompute_rmsd=False)
+            self.sar_panel.set_data(project, self._collect_all_interaction_reports())
+            if hasattr(self, "admet_panel"):
+                self.admet_panel.set_project(project)
+
     def refresh_ranking(
         self,
         select_ligand_id: str | None = None,

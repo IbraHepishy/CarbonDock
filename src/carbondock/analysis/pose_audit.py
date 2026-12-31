@@ -227,7 +227,18 @@ def _run_posebusters(pose_sdf: Path | None, receptor_pdb: Path | None) -> dict[s
         if df is None or len(df) == 0:
             return {"status": "skipped", "failed_checks": [], "note": "PoseBusters returned no rows."}
         row = df.iloc[0]
-        failed = [str(col) for col, val in row.items() if isinstance(val, bool) and not val]
+        bool_types: tuple[type[Any], ...] = (bool,)
+        try:
+            import numpy as np
+
+            bool_types = (bool, np.bool_)
+        except ImportError:
+            pass
+        failed = [
+            str(col)
+            for col, val in row.items()
+            if isinstance(val, bool_types) and not bool(val)
+        ]
         return {
             "status": "fail" if failed else "pass",
             "failed_checks": failed,

@@ -503,5 +503,45 @@ def test_qtbot_activity_log_per_app_and_severity_filtering(qtbot) -> None:
     bar.search_edit.clear()
     qtbot.mouseClick(bar.err_pill, Qt.MouseButton.LeftButton)
     assert "PLIP XML missing" in bar.text_edit.toPlainText() and "slow CPU mode" not in bar.text_edit.toPlainText()
-    qtbot.mouseClick(bar.expand_btn, Qt.MouseButton.LeftButton)
-    assert not bar.is_expanded
+    # Reset Filters restores all severities, sources, and clears search text
+    qtbot.keyClicks(bar.search_edit, "missing")
+    qtbot.mouseClick(bar.source_chips["Vina"], Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(bar.reset_filters_btn, Qt.MouseButton.LeftButton)
+    assert bar.search_edit.text() == ""
+    assert all(b.isChecked() for b in bar.severity_btns.values())
+    assert all(c.isChecked() for c in bar.source_chips.values())
+    assert "docking lig_A" in bar.text_edit.toPlainText() and "slow CPU mode" in bar.text_edit.toPlainText()
+
+    # Full Page toggle emits signal and auto-exits when drawer collapses
+    fp_events: list[bool] = []
+    bar.full_page_toggled.connect(fp_events.append)
+    bar.set_full_page(True)
+    assert bar.is_full_page and bar.is_expanded and fp_events[-1] is True
+    bar.set_expanded(False)
+    assert not bar.is_expanded and not bar.is_full_page and fp_events[-1] is False
+
+
+def test_qtbot_step4_rename_ligand_and_step3_no_double_repaired_suffix(qtbot, tmp_path: Path) -> None:
+    """Verify Step 4 ligand renaming propagates into SAR SVG output and Step 3 avoids _repaired_repaired."""
+    from carbondock.analysis.sar_charts import extract_sar_records, render_engine_correlation_svg
+    from carbondock.core.config import CarbonDockConfig
+    from carbondock.core.models import LigandItem, PoseResult, Project
+    from carbondock.gui.steps.step4_ligands import LigandsStepWidget
+
+    cfg = CarbonDockConfig()
+    proj = Project(name="RenameTest", location=tmp_path)
+    dummy = tmp_path / "l1.sdf"
+    dummy.write_text("", encoding="utf-8")
+    lig = LigandItem(id="lig_0001", name="raw_file_001", source_path=dummy, format="sdf")
+    lig.target_poses = [PoseResult(pose_id=1, affinity_kcal=-8.4)]
+    proj.add_ligand(lig)
+
+    step4 = LigandsStepWidget(cfg)
+    qtbot.addWidget(step4)
+    step4.set_project(proj)
+    assert step4.rename_btn.objectName() == "step4_btn_rename"
+    assert step4.rename_ligand("lig_0001", "Sorafenib") is True
+    assert lig.name == "Sorafenib"
+    recs = extract_sar_records(proj)
+    svg = render_engine_correlation_svg(recs)
+    assert "Sorafenib" in svg and "raw_file_001" not in svg

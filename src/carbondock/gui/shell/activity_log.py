@@ -111,6 +111,7 @@ class ActivityLogBar(QWidget):
     """Compact 32px bottom log bar paired with a Stitch-style dark monospace console drawer."""
 
     drawer_toggled = Signal(bool)
+    full_page_toggled = Signal(bool)
     animations_stopped = Signal()
 
     BAR_HEIGHT = 32
@@ -121,6 +122,7 @@ class ActivityLogBar(QWidget):
         self.setObjectName("activity_log_bar")
         self._theme = "light"
         self._expanded = False
+        self._full_page = False
         self._entries: list[LogEntry] = []
         self._sev_counts: dict[str, int] = {s: 0 for s in LOG_SEVERITIES}
         self._source_counts: dict[str, int] = {s: 0 for s in LOG_SOURCES}
@@ -179,6 +181,13 @@ class ActivityLogBar(QWidget):
         self.search_edit.setMaximumWidth(230)
         toolbar.addWidget(self.search_edit)
 
+        self.reset_filters_btn = QPushButton("Reset Filters", toolbar_frame)
+        self.reset_filters_btn.setObjectName("log_btn_reset_filters")
+        self.reset_filters_btn.setProperty("header_btn", "bordered")
+        self.reset_filters_btn.setToolTip("Clear search text and re-enable all severity & tool source filters")
+        self.reset_filters_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        toolbar.addWidget(self.reset_filters_btn)
+
         self.autoscroll_btn = QPushButton("Auto-scroll", toolbar_frame)
         self.autoscroll_btn.setObjectName("log_btn_autoscroll")
         self.autoscroll_btn.setProperty("sev_chip", "process")
@@ -198,6 +207,14 @@ class ActivityLogBar(QWidget):
         self.save_btn.setProperty("variant", "primary")
         self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         toolbar.addWidget(self.save_btn)
+
+        self.full_page_btn = QPushButton("Full Page", toolbar_frame)
+        self.full_page_btn.setObjectName("log_btn_full_page")
+        self.full_page_btn.setProperty("header_btn", "bordered")
+        self.full_page_btn.setCheckable(True)
+        self.full_page_btn.setToolTip("Toggle full-page view of the Activity Log")
+        self.full_page_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        toolbar.addWidget(self.full_page_btn)
 
         self.collapse_drawer_btn = QPushButton(toolbar_frame)
         self.collapse_drawer_btn.setObjectName("log_btn_collapse_drawer")
@@ -347,6 +364,8 @@ class ActivityLogBar(QWidget):
         self.warn_pill.clicked.connect(lambda: self._open_severity_filter({"warning", "error"}))
         self.err_pill.clicked.connect(lambda: self._open_severity_filter({"error"}))
         self.all_sources_btn.clicked.connect(self._enable_all_sources)
+        self.reset_filters_btn.clicked.connect(self.reset_filters)
+        self.full_page_btn.clicked.connect(lambda checked: self.set_full_page(bool(checked)))
         self.search_edit.textChanged.connect(self._rebuild_view)
         for btn in self.severity_btns.values():
             btn.toggled.connect(self._rebuild_view)
@@ -363,6 +382,10 @@ class ActivityLogBar(QWidget):
     @property
     def is_expanded(self) -> bool:
         return self._expanded
+
+    @property
+    def is_full_page(self) -> bool:
+        return self._full_page
 
     @property
     def warn_count(self) -> int:
@@ -398,6 +421,43 @@ class ActivityLogBar(QWidget):
         self._refresh_all_btn_state()
         self._rebuild_view()
 
+    def reset_filters(self) -> None:
+        """Clear search text and re-enable all severity and tool source filters."""
+        self.search_edit.blockSignals(True)
+        self.search_edit.clear()
+        self.search_edit.blockSignals(False)
+        for btn in self.severity_btns.values():
+            btn.blockSignals(True)
+            btn.setChecked(True)
+            btn.blockSignals(False)
+        for chip in self.source_chips.values():
+            chip.blockSignals(True)
+            chip.setChecked(True)
+            chip.blockSignals(False)
+        self._refresh_all_btn_state()
+        self._rebuild_view()
+
+    def set_full_page(self, enabled: bool) -> None:
+        """Expand or restore the Activity Log drawer to full main-window height."""
+        want = bool(enabled)
+        if want and not self._expanded:
+            self.set_expanded(True)
+        if self._full_page == want:
+            self.full_page_btn.blockSignals(True)
+            self.full_page_btn.setChecked(want)
+            self.full_page_btn.blockSignals(False)
+            return
+        self._full_page = want
+        p = get_palette(self._theme)
+        self.full_page_btn.blockSignals(True)
+        self.full_page_btn.setChecked(want)
+        self.full_page_btn.blockSignals(False)
+        self.full_page_btn.setText("Exit Full Page" if want else "Full Page")
+        self.full_page_btn.setIcon(
+            svg_icon("minimize" if want else "maximize", color=p["text"], size=13, theme=self._theme)
+        )
+        self.full_page_toggled.emit(want)
+
     def _open_severity_filter(self, allowed: set[str]) -> None:
         for sev, btn in self.severity_btns.items():
             btn.blockSignals(True)
@@ -407,7 +467,17 @@ class ActivityLogBar(QWidget):
         self.set_expanded(True)
 
     def set_expanded(self, expanded: bool) -> None:
-        self._expanded = bool(expanded)
+        new_exp = bool(expanded)
+        if not new_exp and self._full_page:
+            self._full_page = False
+            p_fp = get_palette(self._theme)
+            self.full_page_btn.blockSignals(True)
+            self.full_page_btn.setChecked(False)
+            self.full_page_btn.blockSignals(False)
+            self.full_page_btn.setText("Full Page")
+            self.full_page_btn.setIcon(svg_icon("maximize", color=p_fp["text"], size=13, theme=self._theme))
+            self.full_page_toggled.emit(False)
+        self._expanded = new_exp
         self.drawer.setVisible(self._expanded)
         p = get_palette(self._theme)
         if self._expanded:
@@ -584,7 +654,11 @@ class ActivityLogBar(QWidget):
         self.bar_icon_lbl.setPixmap(svg_icon("terminal", color=p["muted"], size=14, theme=self._theme).pixmap(14, 14))
         self.drawer_icon_lbl.setPixmap(svg_icon("terminal", color=p["primary"], size=15, theme=self._theme).pixmap(15, 15))
         self.autoscroll_btn.setIcon(svg_icon("arrow-down-to-line", color=p["primary"], size=13, theme=self._theme))
+        self.reset_filters_btn.setIcon(svg_icon("reset", color=p["text"], size=13, theme=self._theme))
         self.save_btn.setIcon(svg_icon("download", color=p["primary_text"], size=13, theme=self._theme))
+        self.full_page_btn.setIcon(
+            svg_icon("minimize" if self._full_page else "maximize", color=p["text"], size=13, theme=self._theme)
+        )
         self.collapse_drawer_btn.setIcon(svg_icon("chevron-down", color=p["muted"], size=14, theme=self._theme))
         chev = "chevron-down" if self._expanded else "chevron-up"
         self.expand_btn.setIcon(svg_icon(chev, color=p["primary"], size=13, theme=self._theme))

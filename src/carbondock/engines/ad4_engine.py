@@ -323,10 +323,14 @@ class AD4Engine(DockingEngine):
                     break
                 continue
 
+            eff_workers = max(1, min(int(max_workers), len(group_jobs)))
+            per_job_cpu = max(1, int(getattr(self.config, "cpu", 1) or 1) // eff_workers)
+
             def _run_one_ad4(
                 gj: DockingJob,
                 _shared_grid_dir: Path = shared_grid_dir,
                 _rec_in_grid: Path = rec_in_grid,
+                _per_job_cpu: int = per_job_cpu,
             ) -> DockingOutcome:
                 if self.cancel_event.is_set():
                     return DockingOutcome(
@@ -336,8 +340,9 @@ class AD4Engine(DockingEngine):
                         error="Docking cancelled",
                     )
                 gj.output_dir.mkdir(parents=True, exist_ok=True)
-                dlg_path = gj.output_dir / f"{gj.ligand.name}_{gj.receptor.name}_out.dlg"
-                dpf_path = gj.output_dir / f"{gj.ligand.name}_{gj.receptor.name}.dpf"
+                base_stem = f"{gj.ligand.name}_{gj.receptor.name}"
+                dlg_path = gj.output_dir / f"{base_stem}_out.dlg"
+                dpf_path = gj.output_dir / f"{base_stem}.dpf"
                 try:
                     if gj.ligand.prepared_pdbqt is None:
                         raise ValueError(f"Ligand '{gj.ligand.name}' has no prepared PDBQT")
@@ -355,38 +360,112 @@ class AD4Engine(DockingEngine):
 
                     lig_types = extract_pdbqt_atom_types(lig_copy)
                     param_file = self.parameter_file or (self.tools.find_ad4zn_dat() if self.is_zn else None)
-                    write_dpf(
-                        _rec_in_grid,
-                        lig_copy,
-                        lig_types,
-                        dpf_path,
-                        ga_run=self.config.ga_run,
-                        ga_num_evals=self.config.ga_num_eval,
-                        rmstol=self.config.rmstol,
-                        parameter_file=param_file,
-                        score_only=gj.score_only,
-                        seed=self.config.seed,
-                    )
-                    runner = TaskRunner(cancel_event=self.cancel_event)
-                    res = runner.run(
-                        TaskSpec(
-                            name=f"autodock4:{gj.ligand.id}:{gj.receptor.name}",
-                            command=[str(autodock), "-p", dpf_path.name, "-l", dlg_path.name],
-                            cwd=gj.output_dir,
-                        ),
-                        on_stdout=self.on_output,
-                        on_stderr=self.on_output,
-                    )
-                    if not res.ok:
-                        raise RuntimeError(res.error or res.stderr or "AutoDock4 execution failed")
-                    poses = parse_ad4_dlg(
-                        dlg_path,
-                        heavy_atoms=gj.ligand.descriptors.heavy_atoms,
-                        output_dir=gj.output_dir,
-                        prefix=f"{gj.ligand.name}_{gj.receptor.name}",
-                        score_only=gj.score_only,
-                        template_sdf=gj.ligand.prepared_sdf,
-                    )
+                    total_runs = max(1, int(self.config.ga_run))
+                    n_chunks = 1 if (gj.score_only or total_runs <= 1 or _per_job_cpu <= 1) else min(_per_job_cpu, total_runs)
+
+                    if n_chunks == 1:
+                        write_dpf(
+                            _rec_in_grid,
+                            lig_copy,
+                            lig_types,
+                            dpf_path,
+                            ga_run=self.config.ga_run,
+                            ga_num_evals=self.config.ga_num_eval,
+                            rmstol=self.config.rmstol,
+                            parameter_file=param_file,
+                            score_only=gj.score_only,
+                            seed=self.config.seed,
+                        )
+                        runner = TaskRunner(cancel_event=self.cancel_event)
+                        res = runner.run(
+                            TaskSpec(
+                                name=f"autodock4:{gj.ligand.id}:{gj.receptor.name}",
+                                command=[str(autodock), "-p", dpf_path.name, "-l", dlg_path.name],
+                                cwd=gj.output_dir,
+                            ),
+                            on_stdout=self.on_output,
+                            on_stderr=self.on_output,
+                        )
+                        if not res.ok:
+                            raise RuntimeError(res.error or res.stderr or "AutoDock4 execution failed")
+                        poses = parse_ad4_dlg(
+                            dlg_path,
+                            heavy_atoms=gj.ligand.descriptors.heavy_atoms,
+                            output_dir=gj.output_dir,
+                            prefix=base_stem,
+                            score_only=gj.score_only,
+                            template_sdf=gj.ligand.prepared_sdf,
+                        )
+                    else:
+                        base_r, rem = divmod(total_runs, n_chunks)
+                        chunk_runs_list = [base_r + (1 if i < rem else 0) for i in range(n_chunks)]
+                        base_seed = int(self.config.seed) if (self.config.seed is not None and int(self.config.seed) > 0) else None
+
+                        def _run_chunk(c_idx: int, c_runs: int) -> tuple[int, Path, str]:
+                            if self.cancel_event.is_set():
+                                raise RuntimeError("Docking cancelled")
+                            c_dpf = gj.output_dir / f"{base_stem}_c{c_idx}.dpf"
+                            c_dlg = gj.output_dir / f"{base_stem}_c{c_idx}_out.dlg"
+                            c_seed = (base_seed + c_idx * 1000) if base_seed is not None else None
+                            write_dpf(
+                                _rec_in_grid,
+                                lig_copy,
+                                lig_types,
+                                c_dpf,
+                                ga_run=c_runs,
+                                ga_num_evals=self.config.ga_num_eval,
+                                rmstol=self.config.rmstol,
+                                parameter_file=param_file,
+                                score_only=False,
+                                seed=c_seed,
+                            )
+                            c_runner = TaskRunner(cancel_event=self.cancel_event)
+                            c_res = c_runner.run(
+                                TaskSpec(
+                                    name=f"autodock4:{gj.ligand.id}:{gj.receptor.name}:c{c_idx}",
+                                    command=[str(autodock), "-p", c_dpf.name, "-l", c_dlg.name],
+                                    cwd=gj.output_dir,
+                                ),
+                                on_stdout=self.on_output,
+                                on_stderr=self.on_output,
+                            )
+                            if not c_res.ok:
+                                raise RuntimeError(c_res.error or c_res.stderr or f"AutoDock4 chunk {c_idx} failed")
+                            return c_idx, c_dlg, f"{base_stem}_c{c_idx}"
+
+                        chunk_results: list[tuple[int, Path, str]] = []
+                        with ThreadPoolExecutor(max_workers=n_chunks) as chunk_pool:
+                            c_futs = [
+                                chunk_pool.submit(_run_chunk, c_idx, c_runs)
+                                for c_idx, c_runs in enumerate(chunk_runs_list)
+                            ]
+                            for fut in as_completed(c_futs):
+                                chunk_results.append(fut.result())
+
+                        chunk_results.sort(key=lambda t: t[0])
+                        merged_dlg_parts: list[str] = []
+                        poses = []
+                        for c_idx, c_dlg, c_prefix in chunk_results:
+                            if c_dlg.is_file():
+                                merged_dlg_parts.append(
+                                    f"===== CARBON_DOCK AD4 CHUNK {c_idx} ({c_dlg.name}) =====\n"
+                                    + c_dlg.read_text(encoding="utf-8", errors="replace")
+                                )
+                                poses.extend(
+                                    parse_ad4_dlg(
+                                        c_dlg,
+                                        heavy_atoms=gj.ligand.descriptors.heavy_atoms,
+                                        output_dir=gj.output_dir,
+                                        prefix=c_prefix,
+                                        score_only=False,
+                                        template_sdf=gj.ligand.prepared_sdf,
+                                    )
+                                )
+                        dlg_path.write_text("\n".join(merged_dlg_parts), encoding="utf-8")
+                        poses.sort(key=lambda p: p.affinity_kcal)
+                        for p_rank, pose_obj in enumerate(poses, start=1):
+                            pose_obj.pose_id = p_rank
+
                     return DockingOutcome(
                         ligand_id=gj.ligand.id,
                         receptor_name=gj.receptor.name,
@@ -404,7 +483,6 @@ class AD4Engine(DockingEngine):
                         error=str(exc),
                     )
 
-            eff_workers = max(1, min(int(max_workers), len(group_jobs)))
             if eff_workers == 1:
                 for gj in group_jobs:
                     if self.cancel_event.is_set():

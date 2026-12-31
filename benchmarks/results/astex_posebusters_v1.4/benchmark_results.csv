@@ -1,66 +1,91 @@
 pdb_id,benchmark_set,het,engine,status,rmsd_top1,rmsd_best,redock_pass,audit_status,posebusters_status,bond_order_preserved,strain_kcal,runtime_s
-4ASD,Bundled / Kinase,A:BAX:1500,AutoDock Vina,ok,0.51,0.51,True,Review Required,skipped,True,11.22,115.78
-4ASD,Bundled / Kinase,A:BAX:1500,Smina,ok,0.853,0.853,True,Evidence Consistent,skipped,True,3.78,133.71
-4ASD,Bundled / Kinase,A:BAX:1500,GNINA,ok,0.833,0.833,True,Evidence Consistent,skipped,True,4.15,105.23
-4ASD,Bundled / Kinase,A:BAX:1500,AutoDock4,ok,0.598,0.484,True,Evidence Consistent,skipped,True,2.34,814.79
-4ASD,Bundled / Kinase,A:BAX:1500,Consensus ECR,ok,0.853,0.484,True,Evidence Consistent,skipped,True,3.78,1169.94
-4UWH,Bundled / Kinase,A:JXM:1876,AutoDock Vina,ok,5.26,3.091,False,Review Required,skipped,True,20.52,86.1
-4UWH,Bundled / Kinase,A:JXM:1876,Smina,ok,6.837,6.083,False,Review Required,skipped,True,11.85,103.17
-4UWH,Bundled / Kinase,A:JXM:1876,GNINA,ok,1.603,1.603,True,Review Required,skipped,True,10.41,80.42
-4UWH,Bundled / Kinase,A:JXM:1876,AutoDock4,ok,5.236,1.667,False,Review Required,skipped,True,12.4,553.02
-4UWH,Bundled / Kinase,A:JXM:1876,Consensus ECR,ok,1.603,1.603,True,Review Required,skipped,True,10.41,823.558
-1M17,Astex Diverse,A:AQ4:999,AutoDock Vina,ok,5.839,1.329,False,Review Required,skipped,True,16.99,99.96
-1M17,Astex Diverse,A:AQ4:999,Smina,ok,5.878,1.617,False,Review Required,skipped,True,20.11,110.75
-1M17,Astex Diverse,A:AQ4:999,GNINA,ok,1.969,1.318,True,Review Required,skipped,True,41.13,103.02
-1M17,Astex Diverse,A:AQ4:999,AutoDock4,ok,2.526,1.397,False,Review Required,skipped,True,11.96,577.9
-1M17,Astex Diverse,A:AQ4:999,Consensus ECR,ok,5.878,1.318,False,Review Required,skipped,True,20.11,892.232
-1HSG,Astex Diverse,B:MK1:902,AutoDock Vina,ok,0.873,0.873,True,Review Required,skipped,True,43.35,405.07
-1HSG,Astex Diverse,B:MK1:902,Smina,ok,0.896,0.896,True,Review Required,skipped,True,52.23,342.85
-1HSG,Astex Diverse,B:MK1:902,GNINA,ok,1.197,1.197,True,Review Required,skipped,True,41.99,214.82
-1HSG,Astex Diverse,B:MK1:902,AutoDock4,ok,4.395,4.395,False,Review Required,skipped,True,40.4,1459.21
-1HSG,Astex Diverse,B:MK1:902,Consensus ECR,ok,1.197,0.873,True,Review Required,skipped,True,41.99,2423.048
-1KE5,Astex Diverse,A:LS1:299,AutoDock Vina,ok,3.188,1.466,False,Review Required,skipped,True,18.99,20.98
-1KE5,Astex Diverse,A:LS1:299,Smina,ok,0.77,0.77,True,Review Required,skipped,True,21.82,37.54
-1KE5,Astex Diverse,A:LS1:299,GNINA,ok,1.042,1.042,True,Review Required,skipped,True,20.55,40.41
-1KE5,Astex Diverse,A:LS1:299,AutoDock4,ok,1.389,0.569,True,Review Required,skipped,True,22.46,421.77
-1KE5,Astex Diverse,A:LS1:299,Consensus ECR,ok,1.389,0.569,True,Review Required,skipped,True,22.46,521.02
-1SJ0,Astex Diverse,A:E4D:600,AutoDock Vina,ok,5.498,1.039,False,Review Required,skipped,True,43.22,89.41
-1SJ0,Astex Diverse,A:E4D:600,Smina,ok,5.493,1.696,False,Review Required,skipped,True,74.19,73.72
-1SJ0,Astex Diverse,A:E4D:600,GNINA,ok,5.666,1.137,False,Review Required,skipped,True,60.44,69.97
-1SJ0,Astex Diverse,A:E4D:600,AutoDock4,ok,1.447,0.877,True,Review Required,skipped,True,79.62,736.18
-1SJ0,Astex Diverse,A:E4D:600,Consensus ECR,ok,5.493,0.877,False,Review Required,skipped,True,74.19,969.727
-1UNL,Astex Diverse,A:RRC:1293,AutoDock Vina,ok,1.573,0.529,True,Review Required,skipped,True,21.59,57.55
-1UNL,Astex Diverse,A:RRC:1293,Smina,ok,0.603,0.603,True,Review Required,skipped,True,12.32,74.49
-1UNL,Astex Diverse,A:RRC:1293,GNINA,ok,0.489,0.489,True,Review Required,skipped,True,11.69,71.43
-1UNL,Astex Diverse,A:RRC:1293,AutoDock4,failed,,,False,QC Failed,skipped,False,,0.06
-1UNL,Astex Diverse,A:RRC:1293,Consensus ECR,ok,0.603,0.489,True,Review Required,skipped,True,12.32,204.077
-1V48,Astex Diverse,A:HA1:290,AutoDock Vina,ok,0.843,0.843,True,Review Required,skipped,True,12.67,61.37
-1V48,Astex Diverse,A:HA1:290,Smina,ok,1.082,1.082,True,Review Required,skipped,True,12.98,62.52
-1V48,Astex Diverse,A:HA1:290,GNINA,ok,1.088,1.088,True,Evidence Consistent,skipped,True,8.93,51.52
-1V48,Astex Diverse,A:HA1:290,AutoDock4,ok,1.474,0.675,True,Review Required,skipped,True,10.18,466.91
-1V48,Astex Diverse,A:HA1:290,Consensus ECR,ok,1.082,0.675,True,Review Required,skipped,True,12.98,642.563
-1Z95,Astex Diverse,A:198:501,AutoDock Vina,ok,0.61,0.61,True,Review Required,skipped,True,10.48,75.98
-1Z95,Astex Diverse,A:198:501,Smina,ok,0.707,0.707,True,Review Required,skipped,True,11.87,95.08
-1Z95,Astex Diverse,A:198:501,GNINA,ok,0.392,0.392,True,Evidence Consistent,skipped,True,4.96,71.36
-1Z95,Astex Diverse,A:198:501,AutoDock4,ok,0.587,0.587,True,Evidence Consistent,skipped,True,9.44,639.52
-1Z95,Astex Diverse,A:198:501,Consensus ECR,ok,0.392,0.392,True,Evidence Consistent,skipped,True,4.96,882.476
-2BR1,Astex Diverse,A:PFP:1277,AutoDock Vina,ok,7.428,1.275,False,Review Required,skipped,True,16.99,63.1
-2BR1,Astex Diverse,A:PFP:1277,Smina,ok,6.392,1.01,False,Review Required,skipped,True,5.93,74.85
-2BR1,Astex Diverse,A:PFP:1277,GNINA,ok,1.484,1.484,True,Evidence Consistent,skipped,True,7.05,76.17
-2BR1,Astex Diverse,A:PFP:1277,AutoDock4,failed,,,False,QC Failed,skipped,False,,0.06
-2BR1,Astex Diverse,A:PFP:1277,Consensus ECR,ok,6.392,1.01,False,Review Required,skipped,True,5.93,214.504
-7L11,PoseBusters,A:XF1:400,AutoDock Vina,ok,1.9,1.9,True,Review Required,skipped,True,15.26,72.51
-7L11,PoseBusters,A:XF1:400,Smina,ok,1.894,1.808,True,Review Required,skipped,True,11.35,95.02
-7L11,PoseBusters,A:XF1:400,GNINA,ok,5.047,1.939,False,Review Required,skipped,True,14.19,79.44
-7L11,PoseBusters,A:XF1:400,AutoDock4,ok,1.076,0.644,True,Review Required,skipped,True,15.25,528.5
-7L11,PoseBusters,A:XF1:400,Consensus ECR,ok,1.076,0.644,True,Review Required,skipped,True,15.25,775.876
-7QPP,PoseBusters,A:VDX:501,AutoDock Vina,ok,0.907,0.907,True,Review Required,skipped,True,15.09,89.15
-7QPP,PoseBusters,A:VDX:501,Smina,ok,0.631,0.631,True,Evidence Consistent,skipped,True,6.67,65.07
-7QPP,PoseBusters,A:VDX:501,GNINA,ok,0.716,0.716,True,Review Required,skipped,True,10.85,87.46
-7QPP,PoseBusters,A:VDX:501,AutoDockZn,ok,1.195,1.121,True,Review Required,skipped,True,14.19,551.76
-7QPP,PoseBusters,A:VDX:501,Consensus ECR,ok,0.631,0.631,True,Evidence Consistent,skipped,True,6.67,794.012
-7VNR,PoseBusters,A:7YV:1101,AutoDock Vina,ok,7.138,4.13,False,Review Required,skipped,True,6.55,21.59
-7VNR,PoseBusters,A:7YV:1101,Smina,ok,7.099,4.744,False,Review Required,skipped,True,6.99,22.54
-7VNR,PoseBusters,A:7YV:1101,GNINA,ok,3.809,1.663,False,Review Required,skipped,True,6.98,37.31
-7VNR,PoseBusters,A:7YV:1101,AutoDock4,ok,7.269,7.204,False,Review Required,skipped,True,3.14,251.87
-7VNR,PoseBusters,A:7YV:1101,Consensus ECR,ok,7.138,1.663,False,Review Required,skipped,True,6.55,333.642
+4ASD,Bundled / Kinase,A:BAX:1500,AutoDock Vina,ok,0.799,0.799,True,Review Required,passed,True,10.8,50.68
+4ASD,Bundled / Kinase,A:BAX:1500,Smina,ok,0.852,0.852,True,Evidence Consistent,passed,True,5.38,57.54
+4ASD,Bundled / Kinase,A:BAX:1500,GNINA,ok,0.908,0.745,True,Evidence Consistent,passed,True,4.29,67.54
+4ASD,Bundled / Kinase,A:BAX:1500,AutoDock4,ok,0.876,0.691,True,Evidence Consistent,passed,True,7.34,317.15
+4ASD,Bundled / Kinase,A:BAX:1500,Consensus ECR,ok,0.852,0.691,True,Evidence Consistent,passed,True,5.38,497.157
+4ASD,Bundled / Kinase,A:BAX:1500,Tier-Higher (CNN+Refine),ok,0.906,0.691,True,Evidence Consistent,passed,True,1.69,510.78
+4UWH,Bundled / Kinase,A:JXM:1876,AutoDock Vina,ok,0.447,0.447,True,Evidence Consistent,passed,True,7.23,38.64
+4UWH,Bundled / Kinase,A:JXM:1876,Smina,ok,0.656,0.656,True,Evidence Consistent,passed,True,8.96,40.81
+4UWH,Bundled / Kinase,A:JXM:1876,GNINA,ok,0.449,0.449,True,Evidence Consistent,passed,True,8.36,48.99
+4UWH,Bundled / Kinase,A:JXM:1876,AutoDock4,ok,1.182,0.839,True,Review Required,passed,True,23.29,270.33
+4UWH,Bundled / Kinase,A:JXM:1876,Consensus ECR,ok,0.656,0.447,True,Evidence Consistent,passed,True,8.96,403.908
+4UWH,Bundled / Kinase,A:JXM:1876,Tier-Higher (CNN+Refine),ok,0.402,0.447,True,Evidence Consistent,passed,True,4.47,419.52
+1M17,Astex Diverse,A:AQ4:999,AutoDock Vina,ok,1.413,1.413,True,Evidence Consistent,passed,True,7.45,77.37
+1M17,Astex Diverse,A:AQ4:999,Smina,ok,1.44,1.44,True,Review Required,passed,True,11.14,105.51
+1M17,Astex Diverse,A:AQ4:999,GNINA,ok,1.794,1.179,True,Review Required,passed,True,11.76,103.85
+1M17,Astex Diverse,A:AQ4:999,AutoDock4,ok,2.861,1.568,False,Review Required,passed,True,19.26,259.26
+1M17,Astex Diverse,A:AQ4:999,Consensus ECR,ok,1.44,1.179,True,Review Required,passed,True,11.14,549.934
+1M17,Astex Diverse,A:AQ4:999,Tier-Higher (CNN+Refine),ok,1.433,1.179,True,Evidence Consistent,passed,True,1.83,566.44
+1HSG,Astex Diverse,B:MK1:902,AutoDock Vina,ok,10.541,0.723,False,Review Required,passed,True,22.49,614.1
+1HSG,Astex Diverse,B:MK1:902,Smina,ok,11.911,0.739,False,Review Required,passed,True,9.19,734.52
+1HSG,Astex Diverse,B:MK1:902,GNINA,ok,1.083,1.083,True,Review Required,passed,True,18.35,329.85
+1HSG,Astex Diverse,B:MK1:902,AutoDock4,ok,8.842,2.702,False,Review Required,passed,True,28.54,472.35
+1HSG,Astex Diverse,B:MK1:902,Consensus ECR,ok,1.083,0.723,True,Review Required,passed,True,18.35,2162.984
+1HSG,Astex Diverse,B:MK1:902,Tier-Higher (CNN+Refine),ok,0.757,0.723,True,Evidence Consistent,passed,True,3.07,2195.0
+1KE5,Astex Diverse,A:LS1:299,AutoDock Vina,ok,1.508,0.822,True,Evidence Consistent,passed,True,5.89,18.48
+1KE5,Astex Diverse,A:LS1:299,Smina,ok,1.502,1.502,True,Evidence Consistent,passed,True,6.01,26.24
+1KE5,Astex Diverse,A:LS1:299,GNINA,ok,1.412,1.412,True,Evidence Consistent,passed,True,3.98,34.66
+1KE5,Astex Diverse,A:LS1:299,AutoDock4,ok,1.494,0.579,True,Evidence Consistent,passed,True,4.55,170.98
+1KE5,Astex Diverse,A:LS1:299,Consensus ECR,ok,1.412,0.579,True,Evidence Consistent,passed,True,3.98,252.751
+1KE5,Astex Diverse,A:LS1:299,Tier-Higher (CNN+Refine),ok,1.516,0.579,True,Evidence Consistent,passed,True,4.12,265.89
+1LPZ,Astex Diverse,B:CMB:301,AutoDock Vina,ok,0.696,0.696,True,Evidence Consistent,passed,True,5.77,50.35
+1LPZ,Astex Diverse,B:CMB:301,Smina,ok,0.679,0.679,True,Evidence Consistent,passed,True,5.26,67.62
+1LPZ,Astex Diverse,B:CMB:301,GNINA,ok,0.813,0.813,True,Evidence Consistent,passed,True,8.4,63.51
+1LPZ,Astex Diverse,B:CMB:301,AutoDock4,ok,0.847,0.847,True,Evidence Consistent,passed,True,9.03,258.53
+1LPZ,Astex Diverse,B:CMB:301,Consensus ECR,ok,0.679,0.679,True,Evidence Consistent,passed,True,5.26,444.045
+1LPZ,Astex Diverse,B:CMB:301,Tier-Higher (CNN+Refine),ok,0.782,0.679,True,Evidence Consistent,passed,True,6.13,457.94
+1SJ0,Astex Diverse,A:E4D:600,AutoDock Vina,ok,0.685,0.685,True,Review Required,passed,True,10.64,51.22
+1SJ0,Astex Diverse,A:E4D:600,Smina,ok,0.636,0.636,True,Review Required,passed,True,10.34,62.61
+1SJ0,Astex Diverse,A:E4D:600,GNINA,ok,0.675,0.675,True,Evidence Consistent,passed,True,9.9,53.72
+1SJ0,Astex Diverse,A:E4D:600,AutoDock4,ok,0.876,0.718,True,Evidence Consistent,passed,True,9.16,271.18
+1SJ0,Astex Diverse,A:E4D:600,Consensus ECR,ok,0.685,0.636,True,Review Required,passed,True,10.64,444.396
+1SJ0,Astex Diverse,A:E4D:600,Tier-Higher (CNN+Refine),ok,0.715,0.636,True,Evidence Consistent,passed,True,6.82,456.81
+1UNL,Astex Diverse,A:RRC:1293,AutoDock Vina,ok,1.653,0.588,True,Evidence Consistent,passed,True,9.09,69.51
+1UNL,Astex Diverse,A:RRC:1293,Smina,ok,0.62,0.62,True,Evidence Consistent,passed,True,7.03,91.09
+1UNL,Astex Diverse,A:RRC:1293,GNINA,ok,0.589,0.589,True,Evidence Consistent,passed,True,5.96,79.98
+1UNL,Astex Diverse,A:RRC:1293,AutoDock4,ok,6.732,1.111,False,Review Required,passed,True,13.04,218.97
+1UNL,Astex Diverse,A:RRC:1293,Consensus ECR,ok,0.62,0.588,True,Evidence Consistent,passed,True,7.03,463.333
+1UNL,Astex Diverse,A:RRC:1293,Tier-Higher (CNN+Refine),ok,0.633,0.588,True,Evidence Consistent,passed,True,3.17,478.01
+1V48,Astex Diverse,A:HA1:290,AutoDock Vina,ok,0.813,0.813,True,Evidence Consistent,passed,True,9.97,27.12
+1V48,Astex Diverse,A:HA1:290,Smina,ok,0.737,0.737,True,Review Required,passed,True,21.23,29.9
+1V48,Astex Diverse,A:HA1:290,GNINA,ok,0.902,0.902,True,Evidence Consistent,passed,True,8.7,35.59
+1V48,Astex Diverse,A:HA1:290,AutoDock4,ok,1.117,1.117,True,Evidence Consistent,passed,True,7.2,156.53
+1V48,Astex Diverse,A:HA1:290,Consensus ECR,ok,0.813,0.737,True,Evidence Consistent,passed,True,9.97,251.076
+1V48,Astex Diverse,A:HA1:290,Tier-Higher (CNN+Refine),ok,0.882,0.737,True,Evidence Consistent,passed,True,3.1,263.14
+1Z95,Astex Diverse,A:198:501,AutoDock Vina,ok,0.578,0.578,True,Evidence Consistent,passed,True,9.99,28.71
+1Z95,Astex Diverse,A:198:501,Smina,ok,0.552,0.552,True,Evidence Consistent,passed,True,9.9,37.62
+1Z95,Astex Diverse,A:198:501,GNINA,ok,0.39,0.39,True,Evidence Consistent,passed,True,7.75,53.63
+1Z95,Astex Diverse,A:198:501,AutoDock4,ok,0.589,0.589,True,Evidence Consistent,passed,True,6.74,225.76
+1Z95,Astex Diverse,A:198:501,Consensus ECR,ok,0.578,0.39,True,Evidence Consistent,passed,True,9.99,348.408
+1Z95,Astex Diverse,A:198:501,Tier-Higher (CNN+Refine),ok,0.34,0.39,True,Evidence Consistent,passed,True,6.13,354.15
+2BR1,Astex Diverse,A:PFP:1277,AutoDock Vina,ok,7.395,1.463,False,Review Required,passed,True,8.86,70.2
+2BR1,Astex Diverse,A:PFP:1277,Smina,ok,6.367,1.013,False,Review Required,passed,True,9.69,98.0
+2BR1,Astex Diverse,A:PFP:1277,GNINA,ok,1.43,1.43,True,Review Required,passed,True,11.59,87.84
+2BR1,Astex Diverse,A:PFP:1277,AutoDock4,ok,6.338,0.772,False,Review Required,passed,True,13.96,212.59
+2BR1,Astex Diverse,A:PFP:1277,Consensus ECR,ok,6.367,0.772,False,Review Required,passed,True,9.69,471.924
+2BR1,Astex Diverse,A:PFP:1277,Tier-Higher (CNN+Refine),ok,1.592,0.772,True,Evidence Consistent,passed,True,1.03,488.03
+7L11,PoseBusters,A:XF1:400,AutoDock Vina,ok,1.716,1.716,True,Review Required,passed,True,13.43,47.02
+7L11,PoseBusters,A:XF1:400,Smina,ok,1.861,1.861,True,Review Required,passed,True,11.52,60.91
+7L11,PoseBusters,A:XF1:400,GNINA,ok,1.718,1.718,True,Review Required,passed,True,13.36,49.18
+7L11,PoseBusters,A:XF1:400,AutoDock4,ok,1.208,0.64,True,Review Required,passed,True,21.19,218.1
+7L11,PoseBusters,A:XF1:400,Consensus ECR,ok,1.718,0.64,True,Review Required,passed,True,13.36,380.387
+7L11,PoseBusters,A:XF1:400,Tier-Higher (CNN+Refine),ok,0.682,0.64,True,Evidence Consistent,passed,True,5.97,397.47
+7PRI,PoseBusters,A:7TI:404,AutoDock Vina,ok,5.063,2.096,False,Review Required,passed,True,0.9,20.82
+7PRI,PoseBusters,A:7TI:404,Smina,ok,3.657,1.396,False,Review Required,passed,True,0.5,21.44
+7PRI,PoseBusters,A:7TI:404,GNINA,ok,5.045,2.137,False,Review Required,passed,True,0.95,26.11
+7PRI,PoseBusters,A:7TI:404,AutoDockZn,ok,5.039,1.135,False,Review Required,passed,True,4.63,160.87
+7PRI,PoseBusters,A:7TI:404,Consensus ECR,ok,5.045,1.135,False,Review Required,passed,True,0.95,230.356
+7PRI,PoseBusters,A:7TI:404,Tier-Higher (CNN+Refine),ok,5.071,1.135,False,Review Required,passed,True,3.1,240.58
+7QPP,PoseBusters,A:VDX:501,AutoDock Vina,ok,0.855,0.855,True,Evidence Consistent,passed,True,5.5,41.01
+7QPP,PoseBusters,A:VDX:501,Smina,ok,0.713,0.713,True,Review Required,passed,True,14.98,42.99
+7QPP,PoseBusters,A:VDX:501,GNINA,ok,0.847,0.847,True,Review Required,passed,True,11.67,47.84
+7QPP,PoseBusters,A:VDX:501,AutoDockZn,ok,1.517,0.91,True,Review Required,passed,True,23.86,243.42
+7QPP,PoseBusters,A:VDX:501,Consensus ECR,ok,0.855,0.713,True,Evidence Consistent,passed,True,5.5,384.005
+7QPP,PoseBusters,A:VDX:501,Tier-Higher (CNN+Refine),ok,0.714,0.713,True,Review Required,passed,True,11.1,395.65
+7VNR,PoseBusters,A:7YV:1101,AutoDock Vina,ok,0.775,0.775,True,Evidence Consistent,passed,True,4.92,14.9
+7VNR,PoseBusters,A:7YV:1101,Smina,ok,4.06,0.734,False,Review Required,passed,True,7.85,17.93
+7VNR,PoseBusters,A:7YV:1101,GNINA,ok,4.123,1.411,False,Review Required,passed,True,7.78,27.5
+7VNR,PoseBusters,A:7YV:1101,AutoDock4,ok,1.571,1.463,True,Evidence Consistent,passed,True,4.19,153.31
+7VNR,PoseBusters,A:7YV:1101,Consensus ECR,ok,4.123,0.734,False,Review Required,passed,True,7.78,220.736
+7VNR,PoseBusters,A:7YV:1101,Tier-Higher (CNN+Refine),ok,1.426,0.734,True,Evidence Consistent,passed,True,0.55,233.76

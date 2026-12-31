@@ -68,7 +68,9 @@ class TestConfigPathsInstaller(unittest.TestCase):
             self.assertEqual(missing.pdb2pqr.forcefield, "AMBER")
             self.assertEqual(missing.vina.exhaustiveness, 8)
             self.assertEqual(missing.vina.seed, 42)
-            self.assertEqual(missing.ad4.ga_run, 10)
+            self.assertEqual(missing.ad4.ga_run, 20)
+            self.assertEqual(missing.ad4.seed, 42)
+            self.assertLessEqual(missing.vina.cpu, 8)
             self.assertTrue(missing.protonation.enabled)
             self.assertEqual(missing.protonation.program, "auto")
 

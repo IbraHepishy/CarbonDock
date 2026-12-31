@@ -303,12 +303,19 @@ export CARBONDOCK_LOG_LEVEL=INFO
 export CARBONDOCK_BIN_DIR=/opt/docking-tools/bin
 ```
 
-### Gate 1.5 Redocking Benchmarks
-Evaluate redocking accuracy (`RMSD ≤ 2.0 Å` success rate) and 5-layer Pose Audit statistics across a JSON manifest of targets:
+### Redocking, PoseBusters & Consensus Benchmark Suite
+Run the curated 15-complex **Astex Diverse & PoseBusters** subset (comparing **AutoDock Vina**, **Smina**, **GNINA**, **AutoDock4/4Zn**, and **Consensus ECR** on redock success `≤ 2.0 Å`, 5-layer Pose Audit, PoseBusters pass rate, 2×2 cross-engine agreement vs. accuracy, and cold-vs-warm SHA-256 cache speedup):
 ```bash
-python benchmarks/run_redock_benchmark.py --manifest benchmarks/targets.json --out benchmarks/out
+# Offline smoke run on the bundled 4ASD & 4UWH complexes:
+python benchmarks/run_redock_benchmark.py --offline-only --out benchmarks/out
+
+# Full 15-complex Astex Diverse + PoseBusters manifest (auto-fetches RCSB PDBs):
+python benchmarks/run_redock_benchmark.py \
+  --manifest benchmarks/manifests/astex_posebusters_subset.json \
+  --engines "AutoDock Vina,Smina,GNINA,AutoDock4" \
+  --out benchmarks/out
 ```
-Outputs both a structured JSON summary and a flat CSV table.
+Exports `benchmark_results.csv`, `benchmark_summary.json`, manuscript-ready `benchmark_summary.md`, LaTeX booktabs `benchmark_table.tex`, and 3 vector SVG figures (`fig_redock_success_and_audit.svg`, `fig_rmsd_distribution.svg`, `fig_agreement_vs_accuracy.svg`).
 
 ### Running Tests, Linting & Type Checks (Maintainers)
 ```bash

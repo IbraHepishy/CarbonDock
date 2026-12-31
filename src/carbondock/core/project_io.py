@@ -111,6 +111,7 @@ def _serialize_receptor(rec: Receptor | None) -> dict[str, Any] | None:
         "water_distance_cutoff": rec.water_distance_cutoff,
         "water_reference_selection": rec.water_reference_selection,
         "health_warnings": list(rec.health_warnings),
+        "titration_log": dict(rec.titration_log),
     }
 
 
@@ -138,6 +139,7 @@ def _deserialize_receptor(data: dict[str, Any] | None) -> Receptor | None:
         water_distance_cutoff=float(data.get("water_distance_cutoff", 4.5)),
         water_reference_selection=str(data.get("water_reference_selection", "")),
         health_warnings=[str(w) for w in data.get("health_warnings", [])],
+        titration_log=dict(data.get("titration_log") or {}),
     )
 
 

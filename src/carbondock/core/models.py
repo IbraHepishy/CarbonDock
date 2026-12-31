@@ -138,6 +138,7 @@ class Receptor:
     water_distance_cutoff: float = 4.5
     water_reference_selection: str = ""
     health_warnings: list[str] = field(default_factory=list)
+    titration_log: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

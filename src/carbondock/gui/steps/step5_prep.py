@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import os
 from pathlib import Path
 
@@ -11,16 +12,20 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QTableWidget,
     QVBoxLayout,
     QWidget,
@@ -127,8 +132,13 @@ class PrepQCStepWidget(QWidget):
         rq_lay.addWidget(self.rec_qc_lbl, 1)
         root.addWidget(self.rec_qc_frame)
 
-        # Ligand QC table
-        qc_box = QGroupBox("Ligand Preparation && QC Details", self)
+        # Resizable vertical splitter: Ligand QC + Receptor Titration & PROPKA Log
+        self.qc_splitter = QSplitter(Qt.Orientation.Vertical, self)
+        self.qc_splitter.setObjectName("step5_qc_splitter")
+        self.qc_splitter.setChildrenCollapsible(False)
+        self.qc_splitter.setHandleWidth(6)
+
+        qc_box = QGroupBox("Ligand Preparation && QC Details", self.qc_splitter)
         qc_lay = QVBoxLayout(qc_box)
         self.qc_table = QTableWidget(0, 9, qc_box)
         self.qc_table.setObjectName("step5_table_qc")
@@ -144,7 +154,52 @@ class PrepQCStepWidget(QWidget):
         self.qc_table.verticalHeader().setVisible(False)
         self.qc_table.setSortingEnabled(True)
         qc_lay.addWidget(self.qc_table)
-        root.addWidget(qc_box, 1)
+
+        # Receptor Titration & PROPKA Log panel
+        self.titration_box = QGroupBox("Receptor Titration && PROPKA Log", self.qc_splitter)
+        self.titration_box.setObjectName("step5_titration_box")
+        tit_lay = QVBoxLayout(self.titration_box)
+        tit_lay.setContentsMargins(10, 8, 10, 8)
+        tit_lay.setSpacing(6)
+        tit_bar = QHBoxLayout()
+        self.titration_pill = QLabel("Pending", self.titration_box)
+        self.titration_pill.setObjectName("step5_titration_pill")
+        self.titration_pill.setProperty("pill", "neutral")
+        self.titration_shifted_cb = QCheckBox("Show Histidines, Non-Canonical && Borderline Only", self.titration_box)
+        self.titration_shifted_cb.setObjectName("step5_chk_titration_shifted")
+        self.titration_shifted_cb.setChecked(True)
+        self.view_propka_btn = QPushButton("View Full Log…", self.titration_box)
+        self.view_propka_btn.setObjectName("step5_btn_view_propka_log")
+        self.export_titration_btn = QPushButton("Export CSV", self.titration_box)
+        self.export_titration_btn.setObjectName("step5_btn_export_titration")
+        tit_bar.addWidget(self.titration_pill)
+        tit_bar.addStretch(1)
+        tit_bar.addWidget(self.titration_shifted_cb)
+        tit_bar.addWidget(self.view_propka_btn)
+        tit_bar.addWidget(self.export_titration_btn)
+        tit_lay.addLayout(tit_bar)
+
+        self.titration_table = QTableWidget(0, 7, self.titration_box)
+        self.titration_table.setObjectName("step5_table_titration")
+        self.titration_table.setHorizontalHeaderLabels(
+            ["Residue", "Chain", "State", "pKa", "Model pKa", "ΔpKa", "Note"]
+        )
+        t_hdr = self.titration_table.horizontalHeader()
+        for col in range(6):
+            t_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        t_hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        self.titration_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.titration_table.setAlternatingRowColors(True)
+        self.titration_table.verticalHeader().setVisible(False)
+        self.titration_table.setSortingEnabled(True)
+        self.titration_table.setMinimumHeight(110)
+        tit_lay.addWidget(self.titration_table, 1)
+
+        self.qc_splitter.addWidget(qc_box)
+        self.qc_splitter.addWidget(self.titration_box)
+        self.qc_splitter.setStretchFactor(0, 3)
+        self.qc_splitter.setStretchFactor(1, 2)
+        root.addWidget(self.qc_splitter, 1)
 
         # Step Settings
         self.settings_panel = CollapsibleSettingsPanel("Step 5 Settings — Preparation Parameters", self)
@@ -181,6 +236,9 @@ class PrepQCStepWidget(QWidget):
         self.prepare_btn.clicked.connect(self.prepare_requested.emit)
         self.reprep_btn.clicked.connect(self.reprepare_failed_requested.emit)
         self.qc_table.itemSelectionChanged.connect(self._on_qc_row_selected)
+        self.titration_shifted_cb.toggled.connect(lambda _c: self._refresh_titration_table())
+        self.view_propka_btn.clicked.connect(self._open_full_propka_log)
+        self.export_titration_btn.clicked.connect(self._export_titration_csv)
         self.settings_panel.save_as_default_requested.connect(self._save_as_default)
         self.settings_panel.reset_to_default_requested.connect(lambda: self.apply_config(self._config))
 
@@ -250,6 +308,7 @@ class PrepQCStepWidget(QWidget):
             repolish(self.rec_qc_badge)
             self.rec_qc_lbl.setText("No receptor loaded.")
             self.qc_table.setRowCount(0)
+            self._refresh_titration_table()
             return
 
         # Receptor QC
@@ -324,6 +383,141 @@ class PrepQCStepWidget(QWidget):
                     self.qc_table.setItem(row, col, item)
         finally:
             self.qc_table.setSortingEnabled(was_sort)
+        self._refresh_titration_table()
+
+    def _refresh_titration_table(self) -> None:
+        p = get_palette(self._theme)
+        tlog = (self._project.target.titration_log or {}) if (self._project and self._project.target) else {}
+        backend = str(tlog.get("backend") or "")
+        all_rows: list[dict[str, object]] = list(tlog.get("residues") or [])
+        if backend == "PDB2PQR + PROPKA":
+            sc = tlog.get("summary_counts") or {}
+            pi_part = f" • pI {tlog['folded_pi']:.2f}" if tlog.get("folded_pi") is not None else ""
+            ver_part = f" v{tlog['propka_version']}" if tlog.get("propka_version") else ""
+            self.titration_pill.setText(
+                f"PROPKA{ver_part} pH {float(tlog.get('ph', 7.4)):.1f}{pi_part} | "
+                f"HID={sc.get('HID', 0)} HIE={sc.get('HIE', 0)} HIP={sc.get('HIP', 0)} "
+                f"ASH={sc.get('ASH', 0)} GLH={sc.get('GLH', 0)} • "
+                f"{int(tlog.get('borderline_count') or 0)} borderline"
+            )
+            self.titration_pill.setProperty("pill", "warn" if int(tlog.get("borderline_count") or 0) > 0 else "ok")
+        elif backend == "Open Babel fallback":
+            self.titration_pill.setText(f"Open Babel fallback (pH {float(tlog.get('ph', 7.4)):.1f})")
+            self.titration_pill.setProperty("pill", "warn")
+        elif backend == "prebuilt PDBQT":
+            self.titration_pill.setText("Prebuilt PDBQT — skipped titration")
+            self.titration_pill.setProperty("pill", "info")
+        else:
+            self.titration_pill.setText("Pending")
+            self.titration_pill.setProperty("pill", "neutral")
+        repolish(self.titration_pill)
+
+        only_shifted = self.titration_shifted_cb.isChecked()
+        shown = [
+            r for r in all_rows
+            if (not only_shifted) or bool(r.get("non_canonical")) or bool(r.get("borderline"))
+        ]
+        self.view_propka_btn.setEnabled(bool(tlog))
+        self.export_titration_btn.setEnabled(bool(all_rows))
+
+        was_sort = self.titration_table.isSortingEnabled()
+        self.titration_table.setSortingEnabled(False)
+        try:
+            self.titration_table.setRowCount(len(shown))
+            for row, r in enumerate(shown):
+                res_lbl = f"{r.get('res_name', '')}{r.get('res_seq', '')}"
+                chain = str(r.get("chain", ""))
+                state = str(r.get("assigned_state", ""))
+                pka_val = float(r.get("pka", 0.0))  # type: ignore[arg-type]
+                mpka_val = float(r.get("model_pka", 0.0))  # type: ignore[arg-type]
+                dpka_val = float(r.get("delta_pka", 0.0))  # type: ignore[arg-type]
+                notes: list[str] = []
+                if state in {"HIP", "ASH", "GLH", "CYM", "LYN", "TYM"}:
+                    notes.append("Non-canonical")
+                elif str(r.get("res_name", "")) in {"HIS", "HID", "HIE", "HIP"}:
+                    notes.append("His tautomer")
+                if bool(r.get("borderline")):
+                    notes.append("Borderline (|pKa−pH| ≤ 1.0)")
+                note_txt = " · ".join(notes) or "Standard"
+                cells: list[tuple[str, object]] = [
+                    (res_lbl, (int("".join(ch for ch in str(r.get("res_seq", "0")) if ch.isdigit()) or 0), res_lbl)),
+                    (chain, chain),
+                    (state, state),
+                    (f"{pka_val:.2f}", pka_val),
+                    (f"{mpka_val:.2f}", mpka_val),
+                    (f"{dpka_val:+.2f}", dpka_val),
+                    (note_txt, note_txt),
+                ]
+                for col, (txt, sval) in enumerate(cells):
+                    item = SortableTableWidgetItem(txt, sort_value=sval)
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    if col != 6:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if col == 2 and state in {"HIP", "ASH", "GLH", "CYM", "LYN", "TYM"}:
+                        item.setForeground(QColor(p["primary"]))
+                    elif col == 6 and bool(r.get("borderline")):
+                        item.setForeground(QColor(p["warning"]))
+                    self.titration_table.setItem(row, col, item)
+        finally:
+            self.titration_table.setSortingEnabled(was_sort)
+
+    def _open_full_propka_log(self) -> None:
+        tlog = (self._project.target.titration_log or {}) if (self._project and self._project.target) else {}
+        log_path_s = str(tlog.get("log_path") or "")
+        log_p = Path(log_path_s) if log_path_s else None
+        if log_p is not None and log_p.is_file():
+            text = log_p.read_text(encoding="utf-8", errors="replace")
+            title = f"PDB2PQR / PROPKA Log — {log_p.name}"
+        else:
+            lines = [f"Backend: {tlog.get('backend', 'Unknown')}", f"pH: {tlog.get('ph', '')}"]
+            if tlog.get("note"):
+                lines.append(f"Note: {tlog['note']}")
+            for w in (tlog.get("warnings") or []):
+                lines.append(f"WARNING: {w}")
+            text = "\n".join(lines)
+            title = "Receptor Titration Summary"
+
+        dlg = QDialog(self)
+        dlg.setObjectName("propka_log_dialog")
+        dlg.setWindowTitle(title)
+        dlg.resize(780, 520)
+        lay = QVBoxLayout(dlg)
+        editor = QPlainTextEdit(dlg)
+        editor.setReadOnly(True)
+        editor.setProperty("mono", True)
+        editor.setPlainText(text)
+        lay.addWidget(editor, 1)
+        close_btn = QPushButton("Close", dlg)
+        close_btn.clicked.connect(dlg.accept)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+        dlg.exec()
+
+    def _export_titration_csv(self) -> None:
+        tlog = (self._project.target.titration_log or {}) if (self._project and self._project.target) else {}
+        rows = list(tlog.get("residues") or [])
+        if not rows:
+            return
+        default_dir = str(self._project.results_dir) if self._project else str(Path.home())
+        default_name = f"{self._project.target.name}_titration.csv" if (self._project and self._project.target) else "titration.csv"
+        out_str, _ = QFileDialog.getSaveFileName(self, "Export Titrated Residues CSV", str(Path(default_dir) / default_name), "CSV Files (*.csv)")
+        if not out_str:
+            return
+        self.export_titration_to_path(Path(out_str))
+
+    def export_titration_to_path(self, out_path: Path) -> Path:
+        tlog = (self._project.target.titration_log or {}) if (self._project and self._project.target) else {}
+        rows = list(tlog.get("residues") or [])
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        cols = ["res_name", "res_seq", "chain", "assigned_state", "pka", "model_pka", "delta_pka", "non_canonical", "borderline"]
+        with open(out_path, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=cols)
+            writer.writeheader()
+            for r in rows:
+                writer.writerow({k: r.get(k, "") for k in cols})
+        return out_path
 
     def _save_as_default(self) -> None:
         self._config.pdb2pqr.forcefield = self.ff_combo.currentText()

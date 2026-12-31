@@ -246,10 +246,15 @@ class EnginesStepWidget(QWidget):
                 self.ad4_rmstol.setObjectName("step2_ad4_rmstol")
                 self.ad4_rmstol.setRange(0.5, 5.0)
                 self.ad4_rmstol.setSingleStep(0.5)
+                self.ad4_seed = QSpinBox(p_body)
+                self.ad4_seed.setObjectName("step2_ad4_seed")
+                self.ad4_seed.setRange(0, 2147483647)
+                self.ad4_seed.setSpecialValueText("Random")
                 for lbl_t, w in (
                     ("GA Evals:", self.ad4_eval),
                     ("GA Runs:", self.ad4_runs),
                     ("RMSD Tol (Å):", self.ad4_rmstol),
+                    ("Seed:", self.ad4_seed),
                 ):
                     p_form.addWidget(QLabel(lbl_t, p_body))
                     p_form.addWidget(w)
@@ -354,6 +359,7 @@ class EnginesStepWidget(QWidget):
         self.ad4_eval.setValue(cfg.ad4.ga_num_eval)
         self.ad4_runs.setValue(cfg.ad4.ga_run)
         self.ad4_rmstol.setValue(cfg.ad4.rmstol)
+        self.ad4_seed.setValue(int(cfg.ad4.seed) if cfg.ad4.seed else 0)
 
         idx = self.consensus_method_combo.findData(cfg.consensus.method)
         self.consensus_method_combo.setCurrentIndex(idx if idx >= 0 else 0)
@@ -453,6 +459,7 @@ class EnginesStepWidget(QWidget):
             ga_num_eval=self.ad4_eval.value(),
             ga_run=self.ad4_runs.value(),
             rmstol=self.ad4_rmstol.value(),
+            seed=self.ad4_seed.value() or None,
         )
 
     def export_step_settings(self) -> dict[str, Any]:
@@ -489,6 +496,7 @@ class EnginesStepWidget(QWidget):
                 "ga_num_eval": self.ad4_eval.value(),
                 "ga_run": self.ad4_runs.value(),
                 "rmstol": self.ad4_rmstol.value(),
+                "seed": self.ad4_seed.value() or None,
             },
         }
 

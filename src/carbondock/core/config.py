@@ -22,7 +22,7 @@ def _filter_dataclass_kwargs(cls: type[_DC], raw: dict[str, Any] | None) -> dict
 
 def _default_cpu_count() -> int:
     count = os.cpu_count() or 1
-    return max(1, count)
+    return min(8, max(1, count))
 
 
 def get_default_config_path() -> Path:
@@ -83,8 +83,9 @@ class VinaConfig:
 @dataclass
 class AD4Config:
     ga_num_eval: int = 2500000
-    ga_run: int = 10
+    ga_run: int = 20
     rmstol: float = 2.0
+    seed: int | None = 42
 
 
 @dataclass

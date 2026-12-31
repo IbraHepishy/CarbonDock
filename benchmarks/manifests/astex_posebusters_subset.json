@@ -1,0 +1,164 @@
+{
+  "manifest_name": "CarbonDock Curated Astex Diverse & PoseBusters Benchmark Subset",
+  "version": "1.0",
+  "description": "15 public drug-like protein-ligand complexes spanning kinases, proteases, nuclear receptors, HSP90, and a zinc metalloenzyme (2 bundled local complexes + 9 Astex Diverse + 4 post-2021 PoseBusters entries).",
+  "references": [
+    "Hartshorn MJ et al. Diverse, high-quality test set for the validation of protein-ligand docking performance. J. Med. Chem. 2007, 50(4), 726-741.",
+    "Buttenschoen M, Morris GM, Deane CM. PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences. Chem. Sci. 2024, 15, 3130-3139.",
+    "McTigue M et al. Molecular conformations, interactions, and properties associated with drug efficiency and clinical performance among VEGFR TK inhibitors. PNAS 2012, 109(45), 18281-18289."
+  ],
+  "entries": [
+    {
+      "pdb_id": "4ASD",
+      "local_path": "docs/examples/4asd_vegfr2_example/4asd.pdb",
+      "het": "A:BAX:1500",
+      "het_resname": "BAX",
+      "chains": ["A"],
+      "ligand_name": "Sorafenib",
+      "target_class": "Kinase (VEGFR-2, DFG-out)",
+      "benchmark_set": "Bundled / Kinase",
+      "offline_local": true
+    },
+    {
+      "pdb_id": "4UWH",
+      "local_path": "docs/tutorials/datasets/4uwh.pdb",
+      "het": "A:JXM:1876",
+      "het_resname": "JXM",
+      "chains": ["A"],
+      "ligand_name": "JXM (Vps34 inhibitor)",
+      "target_class": "Lipid Kinase (Vps34)",
+      "benchmark_set": "Bundled / Kinase",
+      "offline_local": true
+    },
+    {
+      "pdb_id": "1M17",
+      "het": "A:AQ4:1010",
+      "het_resname": "AQ4",
+      "chains": ["A"],
+      "ligand_name": "Erlotinib",
+      "target_class": "Kinase (EGFR)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "1HSG",
+      "het": "B:MK1:902",
+      "het_resname": "MK1",
+      "ligand_name": "Indinavir",
+      "target_class": "Protease (HIV-1)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "1KE5",
+      "het": "A:LS1:299",
+      "het_resname": "LS1",
+      "chains": ["A"],
+      "ligand_name": "LS1",
+      "target_class": "Kinase (CDK2)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "1LPZ",
+      "het": "A:CMB:501",
+      "het_resname": "CMB",
+      "chains": ["A"],
+      "ligand_name": "CMB",
+      "target_class": "Protease (Factor Xa)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "1SJ0",
+      "het": "A:E4D:600",
+      "het_resname": "E4D",
+      "chains": ["A"],
+      "ligand_name": "E4D",
+      "target_class": "Nuclear Receptor (ER-alpha)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "1UNL",
+      "het": "A:RRC:1299",
+      "het_resname": "RRC",
+      "chains": ["A"],
+      "ligand_name": "Roscovitine",
+      "target_class": "Kinase (CDK5)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "1V48",
+      "het": "A:MRK:500",
+      "het_resname": "MRK",
+      "chains": ["A"],
+      "ligand_name": "MRK",
+      "target_class": "Kinase (Glucokinase)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "1Z95",
+      "het": "A:198:500",
+      "het_resname": "198",
+      "chains": ["A"],
+      "ligand_name": "Bicalutamide",
+      "target_class": "Nuclear Receptor (AR)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "2BR1",
+      "het": "A:PFP:1278",
+      "het_resname": "PFP",
+      "chains": ["A"],
+      "ligand_name": "PFP",
+      "target_class": "Kinase (CHK1)",
+      "benchmark_set": "Astex Diverse",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "7L11",
+      "het": "A:XF1:401",
+      "het_resname": "XF1",
+      "chains": ["A"],
+      "ligand_name": "XF1",
+      "target_class": "Protease (SARS-CoV-2 Mpro)",
+      "benchmark_set": "PoseBusters",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "7PRI",
+      "het": "A:7J2:301",
+      "het_resname": "7J2",
+      "chains": ["A"],
+      "ligand_name": "7J2",
+      "target_class": "Chaperone (HSP90)",
+      "benchmark_set": "PoseBusters",
+      "offline_local": false
+    },
+    {
+      "pdb_id": "7QPP",
+      "het": "A:E6I:302",
+      "het_resname": "E6I",
+      "chains": ["A"],
+      "ligand_name": "E6I",
+      "target_class": "Metalloprotein (CA-II, Zn)",
+      "benchmark_set": "PoseBusters",
+      "use_zn": true,
+      "offline_local": false
+    },
+    {
+      "pdb_id": "7VNR",
+      "het": "A:7JI:1201",
+      "het_resname": "7JI",
+      "chains": ["A"],
+      "ligand_name": "7JI",
+      "target_class": "Kinase (TYK2)",
+      "benchmark_set": "PoseBusters",
+      "offline_local": false
+    }
+  ]
+}

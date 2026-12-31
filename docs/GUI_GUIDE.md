@@ -75,7 +75,7 @@ A visual **3-stage pipeline readiness banner** sits at the top, followed by a 7:
 - **Card 4 — Docking Preset:** Choose one of three framed-icon preset cards (hover any card for exact parameters):
   - **`Quick Screen`:** Single-engine Vina (`exhaustiveness = 4`, `5` poses, `seed = 42`, PLIP off) for fast triage.
   - **`Balanced`:** Default reproducible setup (`exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, pH `7.4`, consensus when ≥ 2 engines installed, PLIP top `3`).
-  - **`Protocol-Validated`:** Multi-engine (`exhaustiveness = 12`) unlocked only after co-crystal redocking passes the **Redock Gate** (`RMSD ≤ 2.0 Å`).
+  - **`Protocol-Validated`:** Multi-engine (`exhaustiveness = 16`) unlocked only after co-crystal redocking passes the **Redock Gate** (`RMSD ≤ 2.0 Å`).
 - **Right Column — Readiness Pills & Auditable Run Summary:** Shows receptor/ligand/pocket readiness status badges (`readiness_ok` when ready) and a human-readable **Run Summary** listing the exact parameters Autopilot will apply. Click **Run Autopilot** when ready.
 
 ### Screen 2 — Run Autopilot
@@ -146,7 +146,7 @@ Features: **Browse...** custom binary paths, **Install... / Reinstall** with res
 ### Global Defaults vs. Per-Project `Step Settings`
 - **Global Default Settings** (header **Settings**, 7 sidebar categories) writes `~/.config/carbondock/config.json` and applies to **new** projects only.
 - **Collapsible `Step Settings`** on each Advanced step displays the parameters active for the **current** project (stored inside `project.carbondock.json` and `<project>.cdock`) so changing defaults never silently mutates existing projects. Click **`Save as Default`** to promote a step's settings to `config.json`.
-- **Key Out-of-the-Box Defaults:** `exhaustiveness = 8`, `num_poses = 9`, `seed = 42`, `protonation.program = "auto"` (`Dimorphite-DL` if installed, else Open Babel), `PDB2PQR forcefield = AMBER`, `pH = 7.4`, `consensus.method = "ecr"`, `pose_rmsd_cutoff = 2.0 Å`.
+- **Key Out-of-the-Box Defaults:** `exhaustiveness = 8`, `num_poses = 9`, `seed = 42` across Vina/Smina/GNINA/AD4 (`AD4 ga_run = 20`, CPU threads capped at `min(8, host CPUs)`), `protonation.program = "auto"` (`Dimorphite-DL` if installed, else Open Babel), `PDB2PQR forcefield = AMBER`, `pH = 7.4`, `consensus.method = "ecr"`, `pose_rmsd_cutoff = 2.0 Å`.
 
 ---
 
@@ -180,7 +180,7 @@ Create a new project folder (`project.carbondock.json` + `<project>.cdock` SQLit
 - **Descriptors & Filtering:** Computes `MW`, `cLogP`, `HBD`, `HBA`, `TPSA`, `RotBonds`, `QED`, `Fsp³`, `PAINS`, `Brenk`, `unspecified_chiral_centers`, and Morgan `Tanimoto (Tc)` vs. the active reference ligand.
 
 ### Step 5 — Preparation & QC
-- **Receptor Prep:** Altloc resolution, chain/cofactor/metal/water curation, **PDB2PQR + PROPKA** (`AMBER`, target pH; Open Babel fallback), and **Meeko** `mk_prepare_receptor` (or Open Babel `-xr` fallback) to `.pdbqt`.
+- **Receptor Prep & Titration Log:** Altloc resolution, chain/cofactor/metal/water curation, **PDB2PQR + PROPKA** (`AMBER`, target pH; Open Babel fallback), and **Meeko** `mk_prepare_receptor` (or Open Babel `-xr` fallback) to `.pdbqt`. The resizable **Receptor Titration & PROPKA Log** panel surfaces predicted `pKa`, `model-pKa`, `ΔpKa`, folded `pI`, histidine tautomers (`HID`/`HIE`/`HIP`), non-canonical states (`ASH`/`GLH`/`CYM`/`LYN`/`TYM`), and borderline residues (`|pKa − pH| ≤ 1.0`), with **View Full Log…** and **Export CSV** actions.
 - **Ligand Prep:** Salt stripping, tautomer canonicalization, **`Dimorphite-DL`** pH protonation (when `auto`/`dimorphite_dl` is installed; else Open Babel `-p`), RDKit 3D embedding, and **Meeko** PDBQT export with SMILES metadata.
 - Stores the **8-level molecular identity lineage** (`compound_id`, `original_smiles`, `standardized_smiles`, `inchikey`, `state_id`, `conformer_id`, `atom_map_id`, `pose_id`) inside `<project>.cdock` and refreshes `inchikey` from the prepared SDF.
 

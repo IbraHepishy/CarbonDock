@@ -41,7 +41,7 @@ AUTOPILOT_PRESETS: dict[str, dict[str, Any]] = {
         "id": "protocol_validated",
         "title": "Protocol-Validated",
         "subtitle": "Multi-engine protocol unlocked only after co-crystal Redock Gate passes (RMSD ≤ 2.0 Å).",
-        "exhaustiveness": 12,
+        "exhaustiveness": 16,
         "num_poses": 9,
         "use_cache": True,
         "auto_plip": True,

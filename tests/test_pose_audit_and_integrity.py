@@ -263,7 +263,7 @@ class TestPoseAuditAndIntegrity(unittest.TestCase):
             pose_sdf = _write_minimal_benzene_sdf(root / "pose.sdf", shift_x=0.0)
             far_rec = root / "far_rec.pdb"
             far_rec.write_text(
-                "ATOM      1  CA  ALA A   1      20.000  20.000  20.000  1.00 20.00           C  \nEND\n",
+                "ATOM      1  CA  ALA A   1       4.500   0.000   0.000  1.00 20.00           C  \nEND\n",
                 encoding="utf-8",
             )
             box = DockingBox(mode=BoxMode.CUSTOM, center=(0.0, 0.0, 0.0), size=(20.0, 20.0, 20.0))

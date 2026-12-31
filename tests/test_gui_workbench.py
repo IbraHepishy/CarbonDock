@@ -151,6 +151,33 @@ class TestGuiWorkbench(unittest.TestCase):
                 win.step5_prep.refresh_from_project(proj)
                 self.assertEqual(win.step5_prep.kpi_rec.text(), "Ready")
                 self.assertEqual(win.step5_prep.qc_table.item(0, 8).text(), "rec_h.pdbqt")
+                # Step 5 titration & PROPKA log widgets present & filterable
+                self.assertIsNotNone(win.step5_prep.findChild(object, "step5_titration_box"))
+                self.assertIsNotNone(win.step5_prep.findChild(object, "step5_table_titration"))
+                self.assertIsNotNone(win.step5_prep.findChild(object, "step5_chk_titration_shifted"))
+                self.assertIsNotNone(win.step5_prep.findChild(object, "step5_btn_view_propka_log"))
+                self.assertIsNotNone(win.step5_prep.findChild(object, "step5_btn_export_titration"))
+                self.assertIsNotNone(win.step2_engines.findChild(object, "step2_ad4_seed"))
+                proj.target.titration_log = {
+                    "backend": "PDB2PQR + PROPKA",
+                    "ph": 7.4,
+                    "forcefield": "AMBER",
+                    "propka_version": "3.5.1",
+                    "folded_pi": 7.32,
+                    "summary_counts": {"HID": 1, "HIE": 0, "HIP": 0, "ASH": 1, "GLH": 0},
+                    "borderline_count": 1,
+                    "residues": [
+                        {"res_name": "ASP", "res_seq": "1046", "chain": "A", "assigned_state": "ASH", "pka": 7.55, "model_pka": 3.80, "delta_pka": 3.75, "non_canonical": True, "borderline": True},
+                        {"res_name": "ASP", "res_seq": "809", "chain": "A", "assigned_state": "ASP", "pka": 3.82, "model_pka": 3.80, "delta_pka": 0.02, "non_canonical": False, "borderline": False},
+                    ],
+                }
+                win.step5_prep.refresh_from_project(proj)
+                self.assertEqual(win.step5_prep.titration_table.rowCount(), 1)
+                win.step5_prep.titration_shifted_cb.setChecked(False)
+                self.assertEqual(win.step5_prep.titration_table.rowCount(), 2)
+                win.step5_prep.titration_shifted_cb.setChecked(True)
+                t_csv = win.step5_prep.export_titration_to_path(tp / "t_out.csv")
+                self.assertTrue(t_csv.is_file() and "ASH" in t_csv.read_text(encoding="utf-8"))
 
                 win.results_tab.set_project(proj)
                 headers = [
@@ -532,6 +559,8 @@ class TestGuiWorkbench(unittest.TestCase):
             self.assertEqual(st.vina_exh.value(), 8)
             self.assertEqual(st.smina_exh.value(), 8)
             self.assertEqual(st.gnina_exh.value(), 8)
+            self.assertEqual(st.ad4_runs.value(), 20)
+            self.assertEqual(st.ad4_seed.value(), 42)
             self.assertEqual(st.prot_prog.currentText(), "auto")
         finally:
             st.close()

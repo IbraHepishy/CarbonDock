@@ -19,7 +19,7 @@ from carbondock.analysis.plip_models import PLIPReport
 from carbondock.analysis.plip_service import PLIPService
 from carbondock.analysis.pose_audit import PoseAuditResult, audit_project_poses
 from carbondock.analysis.rmsd import annotate_poses_with_ref_rmsd
-from carbondock.chemistry.binding_site import compute_series_box
+from carbondock.chemistry.binding_site import compute_series_box, optimal_box_dimension
 from carbondock.chemistry.pockets import detect_and_rank_pockets
 from carbondock.chemistry.structure import StructureInfo
 from carbondock.core.cache import DockingCache, compute_docking_cache_key
@@ -136,11 +136,20 @@ def resolve_project_box(
     box: DockingBox | None = None
     if chosen_het_sel:
         cx, cy, cz = info.selection_center(chosen_het_sel)
+        max_rg = max(
+            (lig.descriptors.radius_of_gyration for lig in project.ligands if lig.descriptors.radius_of_gyration > 0),
+            default=0.0,
+        )
+        edge = (
+            float(min(30, max(int(round(eff_default_size)), optimal_box_dimension(max_rg))))
+            if max_rg > 0
+            else eff_default_size
+        )
         box = DockingBox(
             mode=BoxMode.HETERO,
             selection=chosen_het_sel,
             center=(cx, cy, cz),
-            size=(eff_default_size, eff_default_size, eff_default_size),
+            size=(edge, edge, edge),
         )
         label = chosen_het_sel
     else:
@@ -276,11 +285,13 @@ def run_docking_pipeline(
     total_ops = len(eff_candidates) * len(eff_engine_impls) * (2 if has_offtarget else 1)
     done_ops = 0
     cache_hits = 0
+    engine_runtimes_s: dict[str, float] = {}
     cache = DockingCache(project.db_path) if use_cache else None
 
     for eng_idx, (eng, engine_impl) in enumerate(eff_engine_impls):
         if ev.is_set():
             break
+        _t_eng = time.perf_counter()
         eng_key = eng.value
         eng_tag = engine_dir_tag(eng)
         if record_tools:
@@ -444,13 +455,21 @@ def run_docking_pipeline(
                     lig.engine_statuses[eng_key] = "failed"
                     lig.engine_errors[eng_key] = out.error or "error"
 
+        engine_runtimes_s[eng_key] = round(time.perf_counter() - _t_eng, 3)
+
         if progress_span > 0:
             pct = progress_base + int(progress_span * (eng_idx + 1) / max(1, len(eff_engine_impls)))
             cb.progress(pct, 100, f"Finished {eng_key}")
 
     if ev.is_set():
         _log.info("Docking cancelled after %.2fs (cache_hits=%d)", time.perf_counter() - _t_dock, cache_hits)
-        return PipelineResult(project=project, cancelled=True, cache_hits=cache_hits, target_boxes=dict(t_boxes))
+        return PipelineResult(
+            project=project,
+            cancelled=True,
+            cache_hits=cache_hits,
+            target_boxes=dict(t_boxes),
+            engine_runtimes_s=engine_runtimes_s,
+        )
 
     completed_n = 0
     for lig in eff_candidates:
@@ -501,6 +520,7 @@ def run_docking_pipeline(
             completed_ligands=completed_n,
             cache_hits=cache_hits,
             target_boxes=dict(t_boxes),
+            engine_runtimes_s=engine_runtimes_s,
         )
 
     audits: dict[str, PoseAuditResult] = {}
@@ -533,6 +553,7 @@ def run_docking_pipeline(
         completed_ligands=completed_n,
         cache_hits=cache_hits,
         target_boxes=dict(t_boxes),
+        engine_runtimes_s=engine_runtimes_s,
     )
 
 

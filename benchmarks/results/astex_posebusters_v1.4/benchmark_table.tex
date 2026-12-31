@@ -1,0 +1,17 @@
+\begin{table}[htbp]
+\centering
+\caption{Multi-engine redocking accuracy (heavy-atom RMSD $\leq 2.0\,\text{\AA}$), 5-layer Pose Audit, and PoseBusters pass rates.}
+\label{tab:carbondock-benchmark}
+\begin{tabular}{lccccccc}
+\toprule
+Engine & $n$ & Top-1 (\%) & Best-of-$N$ (\%) & Med.\ RMSD (\AA) & Audit OK (\%) & PoseBusters (\%) & Mean $t$ (s) \\
+\midrule
+AutoDock Vina & 13 & 53.8 & 84.6 & 1.90 & 100.0 & — & 96.8 \\
+Smina & 13 & 61.5 & 84.6 & 1.08 & 100.0 & — & 99.3 \\
+GNINA & 13 & 76.9 & 100.0 & 1.20 & 100.0 & — & 83.7 \\
+AutoDock4 & 10 & 60.0 & 80.0 & 1.46 & 100.0 & — & 645.0 \\
+AutoDockZn & 1 & 100.0 & 100.0 & 1.20 & 100.0 & — & 551.8 \\
+Consensus ECR & 13 & 69.2 & 100.0 & 1.20 & 100.0 & — & 819.0 \\
+\bottomrule
+\end{tabular}
+\end{table}

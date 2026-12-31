@@ -11,9 +11,10 @@ CarbonDock's Basic Autopilot applies a fixed, auditable parameter set from [`cor
 | Parameter | `Quick Screen` | `Balanced` (Default) | `Protocol-Validated` |
 | :--- | :---: | :---: | :---: |
 | **Engine selection** | AutoDock Vina only | Consensus if ≥ 2 engines installed, else Vina | Consensus if ≥ 2 engines installed, else Vina |
-| **Exhaustiveness** | `4` | `8` | `12` |
+| **Exhaustiveness** | `4` | `8` | `16` |
 | **Poses per ligand** | `5` | `9` | `9` |
 | **Random seed** | `42` | `42` | `42` |
+| **AutoDock4 defaults** | `ga_run = 20`, `seed = 42` | `ga_run = 20`, `seed = 42` | `ga_run = 20`, `seed = 42` |
 | **Ligand pH (protonation)** | `7.4` | `7.4` | `7.4` |
 | **Reuse cached poses** | Yes | Yes | Yes |
 | **5-layer Pose Audit** | Yes | Yes | Yes |
@@ -21,9 +22,9 @@ CarbonDock's Basic Autopilot applies a fixed, auditable parameter set from [`cor
 | **Unlock condition** | Always available | Always available | Co-crystal redock RMSD ≤ `2.0 Å` |
 
 **Why these defaults?**
-- **Exhaustiveness 4 / 8 / 12 & 9 poses:** AutoDock Vina's default is `exhaustiveness = 8` and `num_modes = 9` (Trott & Olson 2010; Eberhardt et al. 2021). Lowering to `4` speeds up initial library triage; raising to `12` provides tighter sampling once a protocol has actually recovered a known crystal binding mode.
-- **Box sizing around co-crystal ligands:** When a co-crystallized ligand is present, CarbonDock centers the search box on it and sizes it relative to ligand dimensions with padding (consistent with the optimal box-size scaling study of Feinstein & Brylinski 2015). On apo structures without a bound ligand, it falls back to cavity detection (`pyKVFinder` + `fpocket` consensus when both are installed, else single detector or built-in cavity search).
-- **Protonation at pH 7.4:** Uses `Dimorphite-DL` (Ropp et al. 2019) when installed (falling back to Open Babel `-p`), approximating physiological ionization states before Meeko PDBQT preparation.
+- **Exhaustiveness 4 / 8 / 16 & 9 poses:** AutoDock Vina's default is `exhaustiveness = 8` and `num_modes = 9` (Trott & Olson 2010; Eberhardt et al. 2021). Lowering to `4` speeds up initial library triage; raising to `16` provides publication-grade sampling once a protocol has recovered a known crystal binding mode. Default CPU threads are capped at `min(8, host CPUs)` to prevent oversubscription during parallel batch runs.
+- **Box sizing around co-crystal ligands:** When a co-crystallized ligand is present, CarbonDock centers the search box on it and sizes it adaptively from ligand radius of gyration (Feinstein & Brylinski 2015, floor `22 Å`, cap `30 Å`). On apo structures without a bound ligand, it falls back to cavity detection (`pyKVFinder` + `fpocket` consensus when both are installed, else single detector or built-in cavity search).
+- **Transparent titration at pH 7.4:** Receptor protonation via `PDB2PQR/PROPKA` (with `AMBER` force field) records every predicted `pKa`, folded `pI`, histidine tautomer (`HID`/`HIE`/`HIP`), non-canonical state (`ASH`/`GLH`/`CYM`/`LYN`/`TYM`), and borderline residue (`|pKa − pH| ≤ 1.0`) in Step 5, `Methods`, and `.carbondock.zip` bundles. Ligand protonation uses `Dimorphite-DL` (Ropp et al. 2019) when installed (falling back to Open Babel `-p`).
 - **Why `Protocol-Validated` is locked at first:** Higher exhaustiveness does not fix a bad receptor setup, wrong protonation state, or poorly centered box. Requiring a co-crystal redock (`RMSD ≤ 2.0 Å`) before unlocking that preset encourages verifying the setup against an experimental pose first.
 - **Fixed seed (`42`):** Makes re-runs reproducible by default. You can randomize or change the seed in Advanced mode or `workflow.json`.
 

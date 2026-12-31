@@ -246,6 +246,159 @@ def repair_receptor_with_pdbfixer(
     return out, actions
 
 
+_PROPKA_SUMMARY_RE = re.compile(
+    r"^\s*([A-Z]{3}|N\+|C\-)\s*(-?\d+[A-Za-z]?)\s+([A-Za-z0-9_])\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)"
+)
+_PROPKA_PI_RE = re.compile(
+    r"The pI is\s+(-?\d+\.\d+)\s+\(folded\)\s+and\s+(-?\d+\.\d+)\s+\(unfolded\)"
+)
+_PROPKA_VER_RE = re.compile(r"\bpropka\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)
+
+
+def _infer_applied_state(res_name: str, atom_names: set[str], pka: float, ph: float) -> str:
+    """Infer protonation/tautomer state applied by PDB2PQR from PQR atom names."""
+    rn = res_name.strip().upper()
+    if rn in {"HIS", "HID", "HIE", "HIP"}:
+        has_hd1 = "HD1" in atom_names
+        has_he2 = "HE2" in atom_names
+        if has_hd1 and has_he2:
+            return "HIP"
+        if has_hd1:
+            return "HID"
+        if has_he2:
+            return "HIE"
+        return rn
+    if rn in {"ASP", "ASH"}:
+        return "ASH" if ("HD1" in atom_names or "HD2" in atom_names) else "ASP"
+    if rn in {"GLU", "GLH"}:
+        return "GLH" if ("HE1" in atom_names or "HE2" in atom_names) else "GLU"
+    if rn in {"CYS", "CYM", "CYX"}:
+        if "HG" in atom_names:
+            return "CYS"
+        return "CYM" if pka < ph else "CYX"
+    if rn in {"LYS", "LYN"}:
+        hz = {a for a in atom_names if a.startswith("HZ")}
+        return "LYN" if (hz and len(hz) < 3) else "LYS"
+    if rn in {"TYR", "TYM"}:
+        if atom_names and "HH" not in atom_names:
+            return "TYM"
+        return "TYR"
+    return rn
+
+
+def parse_pdb2pqr_titration_log(
+    pqr_path: Path | str,
+    log_path: Path | str | None = None,
+    *,
+    ph: float = 7.4,
+    forcefield: str = "AMBER",
+) -> dict[str, Any]:
+    """Parse PDB2PQR/PROPKA .log and output .pqr into a structured titration summary."""
+    pp = Path(pqr_path)
+    lp = Path(log_path) if log_path is not None else pp.with_suffix(".log")
+
+    # Collect applied atom names per (chain, res_seq) from output PQR
+    pqr_atoms: dict[tuple[str, str], set[str]] = {}
+    if pp.is_file():
+        for ln in pp.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.startswith(("ATOM  ", "HETATM")):
+                continue
+            atom_name = ln[12:16].strip().upper()
+            chain = ln[21:22].strip()
+            res_seq = ln[22:27].strip()
+            if atom_name and res_seq:
+                pqr_atoms.setdefault((chain, res_seq), set()).add(atom_name)
+                # Also index digits-only key in case insertion code formatting varies
+                digits = re.match(r"^-?\d+", res_seq)
+                if digits and digits.group(0) != res_seq:
+                    pqr_atoms.setdefault((chain, digits.group(0)), set()).add(atom_name)
+
+    propka_version = ""
+    folded_pi: float | None = None
+    unfolded_pi: float | None = None
+    warnings: list[str] = []
+    seen_warn: set[str] = set()
+    residues: list[dict[str, Any]] = []
+    summary_counts: dict[str, int] = {
+        "HID": 0, "HIE": 0, "HIP": 0, "ASH": 0, "GLH": 0, "CYM": 0, "CYX": 0, "LYN": 0, "TYM": 0,
+    }
+    in_summary = False
+    if lp.is_file():
+        for raw in lp.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not propka_version:
+                vm = _PROPKA_VER_RE.search(raw)
+                if vm:
+                    propka_version = vm.group(1)
+            pm = _PROPKA_PI_RE.search(raw)
+            if pm:
+                folded_pi = float(pm.group(1))
+                unfolded_pi = float(pm.group(2))
+            if "WARNING:" in raw and len(warnings) < 25:
+                wtxt = raw.split("WARNING:", 1)[1].strip()
+                # Drop trailing Python module:lineno:func prefix if present
+                wtxt = re.sub(r"^[A-Za-z0-9_]+\.py:\d+:[A-Za-z0-9_]+:", "", wtxt).strip()
+                if wtxt and wtxt not in seen_warn:
+                    seen_warn.add(wtxt)
+                    warnings.append(wtxt)
+            if "SUMMARY OF THIS PREDICTION" in raw:
+                in_summary = True
+                continue
+            if in_summary:
+                if raw.strip().startswith("---") or "Free energy of" in raw or "The pI is" in raw:
+                    if residues:
+                        in_summary = False
+                    continue
+                if "model-pKa" in raw:
+                    continue
+                rm = _PROPKA_SUMMARY_RE.match(raw)
+                if not rm:
+                    continue
+                rname, rseq, chain, pka_s, mpka_s = rm.groups()
+                pka_val = float(pka_s)
+                mpka_val = float(mpka_s)
+                rname_u = rname.strip().upper()
+                # Skip heteroatom ligand entries (not titratable protein states)
+                if rname_u not in {"ASP", "GLU", "HIS", "CYS", "LYS", "TYR", "ARG", "N+", "C-", "ASH", "GLH", "HID", "HIE", "HIP", "CYM", "CYX", "LYN", "TYM"}:
+                    continue
+                atoms = pqr_atoms.get((chain, rseq), set())
+                state = _infer_applied_state(rname_u, atoms, pka_val, ph)
+                if state in summary_counts:
+                    summary_counts[state] += 1
+                non_canon = state in {"HIP", "ASH", "GLH", "CYM", "LYN", "TYM"} or rname_u in {"HIS", "HID", "HIE", "HIP"}
+                borderline = abs(pka_val - ph) <= 1.0
+                residues.append(
+                    {
+                        "res_name": rname_u,
+                        "res_seq": rseq,
+                        "chain": chain,
+                        "assigned_state": state,
+                        "pka": round(pka_val, 2),
+                        "model_pka": round(mpka_val, 2),
+                        "delta_pka": round(pka_val - mpka_val, 2),
+                        "non_canonical": non_canon,
+                        "borderline": borderline,
+                    }
+                )
+
+    non_canonical_count = sum(1 for r in residues if r["non_canonical"])
+    borderline_count = sum(1 for r in residues if r["borderline"])
+    return {
+        "backend": "PDB2PQR + PROPKA",
+        "ph": round(float(ph), 2),
+        "forcefield": forcefield,
+        "propka_version": propka_version,
+        "log_path": str(lp) if lp.is_file() else "",
+        "folded_pi": folded_pi,
+        "unfolded_pi": unfolded_pi,
+        "total_titrated": len(residues),
+        "summary_counts": summary_counts,
+        "non_canonical_count": non_canonical_count,
+        "borderline_count": borderline_count,
+        "residues": residues,
+        "warnings": warnings,
+    }
+
+
 def prepare_receptor(
     receptor: Receptor,
     output_dir: Path | str,
@@ -285,6 +438,17 @@ def prepare_receptor(
         info.save_as_pdb(target_pdb)
         receptor.prepared_pdbqt = target_pdbqt
         receptor.prepared_pdb = target_pdb
+        receptor.titration_log = {
+            "backend": "prebuilt PDBQT",
+            "ph": round(float(ph), 2),
+            "note": "Skipped protonation (prebuilt PDBQT input)",
+            "total_titrated": 0,
+            "summary_counts": {},
+            "non_canonical_count": 0,
+            "borderline_count": 0,
+            "residues": [],
+            "warnings": [],
+        }
         _log("info", f"Receptor '{receptor.name}': using prebuilt PDBQT (skipped protonation).")
         return receptor
 
@@ -344,8 +508,15 @@ def prepare_receptor(
                 selected_chains=selected_chains,
             )
             receptor.pqr_path = pqr_path
+            receptor.titration_log = parse_pdb2pqr_titration_log(pqr_path, ph=ph, forcefield=forcefield)
             used_pdb2pqr = True
-            _log("process", f"Receptor '{receptor.name}' protonation: PDB2PQR + PROPKA ({forcefield}, pH {ph:.2f})")
+            sc = receptor.titration_log.get("summary_counts", {})
+            _log(
+                "process",
+                f"Receptor '{receptor.name}' protonation: PDB2PQR + PROPKA ({forcefield}, pH {ph:.2f})"
+                f" | HID={sc.get('HID', 0)} HIE={sc.get('HIE', 0)} HIP={sc.get('HIP', 0)} "
+                f"ASH={sc.get('ASH', 0)} GLH={sc.get('GLH', 0)} borderline={receptor.titration_log.get('borderline_count', 0)}",
+            )
             if project is not None:
                 project.record_tool("pdb2pqr")
         else:
@@ -367,6 +538,18 @@ def prepare_receptor(
             res = runner.run(TaskSpec(name=f"obabel_rec_h:{receptor.name}", command=cmd, cwd=out_dir, env=obabel_env))
             if not res.ok or not prepared_pdb.is_file() or prepared_pdb.stat().st_size == 0:
                 raise RuntimeError(res.stderr or res.error or "Receptor protonation via obabel failed")
+            receptor.titration_log = {
+                "backend": "Open Babel fallback",
+                "ph": round(float(ph), 2),
+                "forcefield": forcefield,
+                "note": pdb2pqr_err,
+                "total_titrated": 0,
+                "summary_counts": {},
+                "non_canonical_count": 0,
+                "borderline_count": 0,
+                "residues": [],
+                "warnings": [],
+            }
             _log(
                 "warning",
                 f"Receptor '{receptor.name}' protonation: Open Babel fallback (pH {ph:.2f}; PDB2PQR: {pdb2pqr_err})",

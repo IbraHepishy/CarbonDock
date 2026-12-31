@@ -212,10 +212,18 @@ class TestEngines(unittest.TestCase):
             huge_gpf = write_gpf(tz_pdbqt, lig_types, huge_box, tdir / "huge.gpf")
             self.assertIn("npts 126 126 126", huge_gpf.read_text(encoding="utf-8"))
 
-            dpf = write_dpf(tz_pdbqt, lig_pdbqt, lig_types, tdir / "lig_hFTase.dpf", ga_run=5)
+            dpf = write_dpf(tz_pdbqt, lig_pdbqt, lig_types, tdir / "lig_hFTase.dpf", ga_run=5, seed=42)
             dpf_txt = dpf.read_text(encoding="utf-8")
+            self.assertIn("set_ga", dpf_txt)
+            self.assertIn("set_psw1", dpf_txt)
+            self.assertIn("unbound_model bound", dpf_txt)
+            self.assertLess(dpf_txt.index("set_ga"), dpf_txt.index("ga_run 5"))
+            self.assertLess(dpf_txt.index("set_psw1"), dpf_txt.index("ga_run 5"))
             self.assertIn("ga_run 5", dpf_txt)
+            self.assertIn("seed 42", dpf_txt)
             self.assertIn("analysis", dpf_txt)
+            dpf_rand = write_dpf(tz_pdbqt, lig_pdbqt, lig_types, tdir / "lig_rand.dpf", ga_run=5, seed=None)
+            self.assertIn("seed pid time", dpf_rand.read_text(encoding="utf-8"))
 
     def test_smina_and_gnina_command_builder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

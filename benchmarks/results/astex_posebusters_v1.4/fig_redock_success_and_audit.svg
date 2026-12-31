@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 390" width="860" height="390">
+<rect width="860" height="390" fill="#FFFFFF"/>
+<text x="28" y="30" fill="#181C1E" font-family="IBM Plex Sans, sans-serif" font-size="15" font-weight="700">Redocking Success, 5-Layer Pose Audit &amp; PoseBusters Pass Rate</text>
+<text x="28" y="48" fill="#55606B" font-family="IBM Plex Sans, sans-serif" font-size="11">Heavy-atom symmetry-corrected RMSD threshold ≤ 2.0 Å · Higher is better</text>
+<rect x="28" y="60" width="11" height="11" rx="2" fill="#167E73"/>
+<text x="44" y="70" fill="#55606B" font-family="IBM Plex Sans, sans-serif" font-size="10.5">Top-1 ≤ 2.0 Å</text>
+<rect x="193" y="60" width="11" height="11" rx="2" fill="#3EAEDE"/>
+<text x="209" y="70" fill="#55606B" font-family="IBM Plex Sans, sans-serif" font-size="10.5">Best-of-N ≤ 2.0 Å</text>
+<rect x="358" y="60" width="11" height="11" rx="2" fill="#0284C7"/>
+<text x="374" y="70" fill="#55606B" font-family="IBM Plex Sans, sans-serif" font-size="10.5">Audit Non-Failed</text>
+<rect x="523" y="60" width="11" height="11" rx="2" fill="#D97706"/>
+<text x="539" y="70" fill="#55606B" font-family="IBM Plex Sans, sans-serif" font-size="10.5">PoseBusters Pass</text>
+<line x1="58" y1="312.0" x2="832" y2="312.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="50" y="316.0" text-anchor="end" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="10">0%</text>
+<line x1="58" y1="255.0" x2="832" y2="255.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="50" y="259.0" text-anchor="end" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="10">25%</text>
+<line x1="58" y1="198.0" x2="832" y2="198.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="50" y="202.0" text-anchor="end" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="10">50%</text>
+<line x1="58" y1="141.0" x2="832" y2="141.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="50" y="145.0" text-anchor="end" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="10">75%</text>
+<line x1="58" y1="84.0" x2="832" y2="84.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="50" y="88.0" text-anchor="end" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="10">100%</text>
+<line x1="58" y1="312" x2="832" y2="312" stroke="#94A3B8" stroke-width="1.2"/>
+<rect x="70.1" y="189.3" width="23.2" height="122.7" rx="2" fill="#167E73"/>
+<text x="81.7" y="185.3" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">54</text>
+<rect x="97.3" y="119.1" width="23.2" height="192.9" rx="2" fill="#3EAEDE"/>
+<text x="108.9" y="115.1" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">85</text>
+<rect x="124.5" y="84.0" width="23.2" height="228.0" rx="2" fill="#0284C7"/>
+<text x="136.1" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<text x="163.3" y="308.0" text-anchor="end" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="8.5" transform="rotate(-90 163.3 308.0)">n/a</text>
+<text x="122.5" y="330.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">AutoDock Vina</text>
+<text x="122.5" y="345.0" text-anchor="middle" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="9.5">n=13</text>
+<rect x="199.1" y="171.8" width="23.2" height="140.2" rx="2" fill="#167E73"/>
+<text x="210.7" y="167.8" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">62</text>
+<rect x="226.3" y="119.1" width="23.2" height="192.9" rx="2" fill="#3EAEDE"/>
+<text x="237.9" y="115.1" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">85</text>
+<rect x="253.5" y="84.0" width="23.2" height="228.0" rx="2" fill="#0284C7"/>
+<text x="265.1" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<text x="292.3" y="308.0" text-anchor="end" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="8.5" transform="rotate(-90 292.3 308.0)">n/a</text>
+<text x="251.5" y="330.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">Smina</text>
+<text x="251.5" y="345.0" text-anchor="middle" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="9.5">n=13</text>
+<rect x="328.1" y="136.7" width="23.2" height="175.3" rx="2" fill="#167E73"/>
+<text x="339.7" y="132.7" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">77</text>
+<rect x="355.3" y="84.0" width="23.2" height="228.0" rx="2" fill="#3EAEDE"/>
+<text x="366.9" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<rect x="382.5" y="84.0" width="23.2" height="228.0" rx="2" fill="#0284C7"/>
+<text x="394.1" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<text x="421.3" y="308.0" text-anchor="end" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="8.5" transform="rotate(-90 421.3 308.0)">n/a</text>
+<text x="380.5" y="330.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">GNINA</text>
+<text x="380.5" y="345.0" text-anchor="middle" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="9.5">n=13</text>
+<rect x="457.1" y="175.2" width="23.2" height="136.8" rx="2" fill="#167E73"/>
+<text x="468.7" y="171.2" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">60</text>
+<rect x="484.3" y="129.6" width="23.2" height="182.4" rx="2" fill="#3EAEDE"/>
+<text x="495.9" y="125.6" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">80</text>
+<rect x="511.5" y="84.0" width="23.2" height="228.0" rx="2" fill="#0284C7"/>
+<text x="523.1" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<text x="550.3" y="308.0" text-anchor="end" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="8.5" transform="rotate(-90 550.3 308.0)">n/a</text>
+<text x="509.5" y="330.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">AutoDock4</text>
+<text x="509.5" y="345.0" text-anchor="middle" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="9.5">n=10</text>
+<rect x="586.1" y="84.0" width="23.2" height="228.0" rx="2" fill="#167E73"/>
+<text x="597.7" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<rect x="613.3" y="84.0" width="23.2" height="228.0" rx="2" fill="#3EAEDE"/>
+<text x="624.9" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<rect x="640.5" y="84.0" width="23.2" height="228.0" rx="2" fill="#0284C7"/>
+<text x="652.1" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<text x="679.3" y="308.0" text-anchor="end" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="8.5" transform="rotate(-90 679.3 308.0)">n/a</text>
+<text x="638.5" y="330.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">AutoDockZn</text>
+<text x="638.5" y="345.0" text-anchor="middle" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="9.5">n=1</text>
+<rect x="715.1" y="154.2" width="23.2" height="157.8" rx="2" fill="#167E73"/>
+<text x="726.7" y="150.2" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">69</text>
+<rect x="742.3" y="84.0" width="23.2" height="228.0" rx="2" fill="#3EAEDE"/>
+<text x="753.9" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<rect x="769.5" y="84.0" width="23.2" height="228.0" rx="2" fill="#0284C7"/>
+<text x="781.1" y="80.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Mono, monospace" font-size="8.5">100</text>
+<text x="808.3" y="308.0" text-anchor="end" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="8.5" transform="rotate(-90 808.3 308.0)">n/a</text>
+<text x="767.5" y="330.0" text-anchor="middle" fill="#181C1E" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">Consensus ECR</text>
+<text x="767.5" y="345.0" text-anchor="middle" fill="#55606B" font-family="IBM Plex Mono, monospace" font-size="9.5">n=13</text>
+</svg>

@@ -188,3 +188,77 @@ def test_sequence_and_pocket_residue_extraction(tmp_path: Path) -> None:
     assert pocket_res[0]["distance"] == 1.0
     assert any(r["resn"] == "ASP" and r["role"] == "charged_neg" for r in pocket_res)
 
+
+def test_parse_pdb2pqr_titration_log_and_methods_transparency(tmp_path: Path) -> None:
+    """Verify PROPKA titration parsing (incl. abutting ASP1046 A, His tautomers, ASH/GLH/LYN, pI) and Methods output."""
+    import zipfile
+    from carbondock.chemistry.receptor_prep import parse_pdb2pqr_titration_log
+    from carbondock.core.config import CarbonDockConfig
+    from carbondock.core.models import Project
+    from carbondock.core.project_io import create_project_dirs, load_project, save_project
+    from carbondock.core.repro import export_reproducibility_bundle, generate_methods_paragraph
+
+    pqr = tmp_path / "rec_h.pqr"
+    pqr.write_text(
+        "ATOM      1  HD1 HIS A 100       0.000   0.000   0.000  0.30 1.00\n"
+        "ATOM      2  HE2 HIS A 100       1.000   0.000   0.000  0.30 1.00\n"
+        "ATOM      3  HD1 HIS A 101       2.000   0.000   0.000  0.30 1.00\n"
+        "ATOM      4  HE2 HIS A 102       3.000   0.000   0.000  0.30 1.00\n"
+        "ATOM      5  HD2 ASP A1046       4.000   0.000   0.000  0.40 1.00\n"
+        "ATOM      6  HE2 GLU A 885       5.000   0.000   0.000  0.40 1.00\n"
+        "ATOM      7  HZ1 LYS A 868       6.000   0.000   0.000  0.30 1.00\n"
+        "ATOM      8  HZ2 LYS A 868       6.500   0.000   0.000  0.30 1.00\n"
+        "ATOM      9  CG  ASP A 809       7.000   0.000   0.000  0.10 1.70\n",
+        encoding="utf-8",
+    )
+    log_p = tmp_path / "rec_h.log"
+    log_p.write_text(
+        "propka3.5.1 2026-12-30\n"
+        "WARNING:biomolecule.py:624:update_bonds:Gap in backbone detected between TYR A 938 and TYR A 996!\n"
+        "SUMMARY OF THIS PREDICTION\n"
+        "       Group      pKa  model-pKa   ligand atom-type\n"
+        "   HIS 100 A     7.80       6.50\n"
+        "   HIS 101 A     6.10       6.50\n"
+        "   HIS 102 A     5.80       6.50\n"
+        "   ASP1046 A     7.55       3.80\n"
+        "   GLU 885 A     7.90       4.50\n"
+        "   LYS 868 A     7.10      10.50\n"
+        "   ASP 809 A     3.82       3.80\n"
+        "   BAX1500 A     2.50       2.50\n"
+        "The pI is  7.32 (folded) and  7.31 (unfolded)\n",
+        encoding="utf-8",
+    )
+    parsed = parse_pdb2pqr_titration_log(pqr, log_p, ph=7.4, forcefield="AMBER")
+    assert parsed["backend"] == "PDB2PQR + PROPKA"
+    assert parsed["propka_version"] == "3.5.1"
+    assert parsed["folded_pi"] == 7.32
+    assert parsed["total_titrated"] == 7  # BAX ligand excluded
+    sc = parsed["summary_counts"]
+    assert sc["HIP"] == 1 and sc["HID"] == 1 and sc["HIE"] == 1
+    assert sc["ASH"] == 1 and sc["GLH"] == 1 and sc["LYN"] == 1
+    assert parsed["borderline_count"] == 4  # HIS100, ASP1046, GLU885, LYS868 within +-1.0 of 7.4
+    assert any("Gap in backbone" in w for w in parsed["warnings"])
+
+    proj = Project(
+        name="TitrationProj",
+        location=tmp_path,
+        target=Receptor(name="4asd", source_path=pqr, pqr_path=pqr, titration_log=parsed),
+    )
+    create_project_dirs(proj)
+    save_project(proj)
+    reloaded = load_project(proj.manifest_path)
+    assert reloaded.target is not None
+    assert reloaded.target.titration_log["summary_counts"]["ASH"] == 1
+
+    methods = generate_methods_paragraph(reloaded, config=CarbonDockConfig())
+    assert "PROPKA v3.5.1" in methods
+    assert "folded pI = 7.32" in methods
+    assert "HID=1, HIE=1, HIP=1" in methods
+    assert "ASH A:1046" in methods
+    assert "4 borderline residue(s)" in methods
+
+    bundle = export_reproducibility_bundle(reloaded, tmp_path / "tit.carbondock.zip", config=CarbonDockConfig())
+    with zipfile.ZipFile(bundle) as zf:
+        assert "structures/receptor/rec_h.log" in zf.namelist()
+
+

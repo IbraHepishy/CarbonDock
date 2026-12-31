@@ -102,11 +102,12 @@ def write_dpf(
     ligand_pdbqt: Path | str,
     ligand_types: list[str],
     output_dpf: Path | str,
-    ga_run: int = 10,
+    ga_run: int = 20,
     ga_num_evals: int = 2500000,
     rmstol: float = 2.0,
     parameter_file: Path | str | None = None,
     score_only: bool = False,
+    seed: int | None = 42,
 ) -> Path:
     """Write an AutoDock4 .dpf file without MGLTools."""
     rec_stem = Path(receptor_pdbqt).stem
@@ -117,11 +118,16 @@ def write_dpf(
     lines: list[str] = ["autodock_parameter_version 4.2       # used by autodock to validate parameter set\n"]
     if parameter_file is not None:
         lines.append(f"parameter_file {Path(parameter_file).name}\n")
+    seed_line = (
+        f"seed {int(seed)}                         # fixed reproducible seed\n"
+        if (seed is not None and int(seed) > 0)
+        else "seed pid time                        # seeds for random generator\n"
+    )
     lines.extend(
         [
             "outlev 1                             # diagnostic output level\n",
             "intelec                              # calculate internal electrostatics\n",
-            "seed pid time                        # seeds for random generator\n",
+            seed_line,
             f"ligand_types {' '.join(ligand_types)}        # atoms types in ligand\n",
             f"fld {rec_stem}.maps.fld              # grid_data_file\n",
         ]
@@ -145,7 +151,24 @@ def write_dpf(
                 "quaternion0 random                   # initial orientation\n",
                 "dihe0 random                         # initial dihedrals (relative) or random\n",
                 f"rmstol {rmstol:.2f}                         # cluster_tolerance/A\n",
+                "ga_pop_size 150                      # number of individuals in population\n",
                 f"ga_num_evals {ga_num_evals}                 # maximum number of energy evaluations\n",
+                "ga_num_generations 27000             # maximum number of generations\n",
+                "ga_elitism 1                         # number of top individuals to survive\n",
+                "ga_mutation_rate 0.02                # rate of gene mutation\n",
+                "ga_crossover_rate 0.8                # rate of crossover\n",
+                "ga_window_size 10                    # window size for linear ranking\n",
+                "ga_cauchy_alpha 0.0                  # Alpha parameter of Cauchy distribution\n",
+                "ga_cauchy_beta 1.0                   # Beta parameter of Cauchy distribution\n",
+                "set_ga                               # set the above parameters for GA or LGA\n",
+                "sw_max_its 300                       # iterations of Solis & Wets local search\n",
+                "sw_max_succ 4                        # consecutive successes before changing rho\n",
+                "sw_max_fail 4                        # consecutive failures before changing rho\n",
+                "sw_rho 1.0                           # size of local search space to sample\n",
+                "sw_lb_rho 0.01                       # lower bound on rho\n",
+                "ls_search_freq 0.06                  # probability of performing local search\n",
+                "set_psw1                             # set the above pseudo-Solis & Wets parameters\n",
+                "unbound_model bound                  # state of unbound ligand\n",
                 f"ga_run {ga_run}                             # do this many hybrid GA-LS runs\n",
                 "analysis                             # perform a ranked cluster analysis\n",
             ]
@@ -342,6 +365,7 @@ class AD4Engine(DockingEngine):
                         rmstol=self.config.rmstol,
                         parameter_file=param_file,
                         score_only=gj.score_only,
+                        seed=self.config.seed,
                     )
                     runner = TaskRunner(cancel_event=self.cancel_event)
                     res = runner.run(

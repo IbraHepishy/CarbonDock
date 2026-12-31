@@ -89,6 +89,7 @@ class PipelineResult:
     completed_ligands: int = 0
     cache_hits: int = 0
     target_boxes: dict[str, DockingBox] = field(default_factory=dict)
+    engine_runtimes_s: dict[str, float] = field(default_factory=dict)
 
 
 def build_docking_engine(

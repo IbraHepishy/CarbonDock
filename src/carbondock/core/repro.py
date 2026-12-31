@@ -74,15 +74,54 @@ def generate_methods_paragraph(project: Project, config: CarbonDockConfig | None
     prot_str = ", ".join(prot_backends) if prot_backends else cfg.protonation.program
     prep_str = ", ".join(prep_backends) if prep_backends else "Meeko / Open Babel"
 
+    tlog = (project.target.titration_log or {}) if project.target else {}
+    t_backend = str(tlog.get("backend") or "")
+    if t_backend == "PDB2PQR + PROPKA":
+        pv = f" v{tlog['propka_version']}" if tlog.get("propka_version") else ""
+        ff_used = str(tlog.get("forcefield") or cfg.pdb2pqr.forcefield)
+        pi_txt = f" (folded pI = {tlog['folded_pi']:.2f})" if tlog.get("folded_pi") is not None else ""
+        sc = tlog.get("summary_counts") or {}
+        his_txt = f"HID={sc.get('HID', 0)}, HIE={sc.get('HIE', 0)}, HIP={sc.get('HIP', 0)}"
+        non_std_items = [
+            f"{r.get('assigned_state')} {r.get('chain')}:{r.get('res_seq')}"
+            for r in (tlog.get("residues") or [])
+            if r.get("assigned_state") in {"HIP", "ASH", "GLH", "CYM", "LYN", "TYM"}
+        ]
+        non_std_txt = (
+            f"; non-canonical states ({len(non_std_items)}): {', '.join(non_std_items[:10])}"
+            + ("…" if len(non_std_items) > 10 else "")
+            if non_std_items
+            else "; no non-canonical protonation states assigned"
+        )
+        borderline_n = int(tlog.get("borderline_count") or 0)
+        rec_sentence = (
+            f"Receptor structure {rec_name} ({chains}) was curated and titrated at pH {project.ph:.1f} "
+            f"using PDB2PQR/PROPKA{pv} ({ff_used}){pi_txt}: histidines {his_txt}{non_std_txt}, "
+            f"with {borderline_n} borderline residue(s) (|pKa − pH| ≤ 1.0)."
+        )
+    elif t_backend == "Open Babel fallback":
+        rec_sentence = (
+            f"Receptor structure {rec_name} ({chains}) was curated and protonated at pH {project.ph:.1f} "
+            "using Open Babel fallback (PDB2PQR/PROPKA unavailable)."
+        )
+    elif t_backend == "prebuilt PDBQT":
+        rec_sentence = f"Receptor structure {rec_name} ({chains}) was supplied as a prebuilt PDBQT without re-titration."
+    else:
+        rec_sentence = (
+            f"Receptor structure {rec_name} ({chains}) was curated and prepared at pH {project.ph:.1f} "
+            f"using force field {cfg.pdb2pqr.forcefield} (PDB2PQR/PROPKA when available, with Open Babel fallback)."
+        )
+
+    seed_parts = [f"Vina exhaustiveness = {cfg.vina.exhaustiveness}, seed = {cfg.vina.seed or 'random'}"]
+    if any(e in {"AutoDock4", "AutoDockZn"} for e in engines):
+        seed_parts.append(f"AD4 ga_run = {cfg.ad4.ga_run}, seed = {cfg.ad4.seed or 'random'}")
     parts = [
         f"Molecular docking studies were performed using CarbonDock v{__version__} "
         f"(Python {sys.version.split()[0]}, {platform.system()} {platform.machine()}).",
-        f"Receptor structure {rec_name} ({chains}) was curated and prepared at pH {project.ph:.1f} "
-        f"using force field {cfg.pdb2pqr.forcefield} (PDB2PQR/PROPKA when available, with Open Babel fallback).",
+        rec_sentence,
         f"The ligand series (n = {len(project.ligands)}) was standardized (salt stripping, tautomer canonicalization), "
         f"protonated at pH {project.ph:.1f} via {prot_str}, and parameterized into PDBQT via {prep_str}.",
-        f"Docking was executed with {eng_text} using {box_desc} "
-        f"(Vina exhaustiveness = {cfg.vina.exhaustiveness}, seed = {cfg.vina.seed or 'random'}).",
+        f"Docking was executed with {eng_text} using {box_desc} ({'; '.join(seed_parts)}).",
     ]
     if len(engines) >= 2:
         parts.append(
@@ -209,6 +248,11 @@ def export_reproducibility_bundle(
     if project.target is not None:
         _add_file(project.target.source_path, "structures/receptor")
         _add_file(project.target.prepared_pdb, "structures/receptor")
+        tlog_path = (project.target.titration_log or {}).get("log_path")
+        if tlog_path:
+            _add_file(Path(str(tlog_path)), "structures/receptor")
+        elif project.target.pqr_path is not None:
+            _add_file(Path(project.target.pqr_path).with_suffix(".log"), "structures/receptor")
     if project.reference_ligand is not None:
         _add_file(project.reference_ligand, "structures/reference")
     for lig in project.ligands:
@@ -230,6 +274,7 @@ def export_reproducibility_bundle(
             "vina": cfg.vina.seed,
             "smina": cfg.smina.seed,
             "gnina": cfg.gnina.seed,
+            "ad4": cfg.ad4.seed,
         },
         "python_dependencies": check_python_dependencies(),
         "files_sha256": hashes,

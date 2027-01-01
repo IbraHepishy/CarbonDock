@@ -1,7 +1,7 @@
 {
   "manifest_name": "CarbonDock Curated Astex Diverse & PoseBusters Benchmark Subset",
   "version": "1.0",
-  "description": "15 public drug-like protein-ligand complexes spanning kinases, proteases, nuclear receptors, HSP90, and a zinc metalloenzyme (2 bundled local complexes + 9 Astex Diverse + 4 post-2021 PoseBusters entries).",
+  "description": "15 public drug-like protein-ligand complexes spanning kinases, proteases, nuclear receptors, two zinc metalloenzymes, and a membrane ion channel (2 bundled local kinase examples + 9 Astex Diverse + 4 post-2021 PoseBusters entries).",
   "references": [
     "Hartshorn MJ et al. Diverse, high-quality test set for the validation of protein-ligand docking performance. J. Med. Chem. 2007, 50(4), 726-741.",
     "Buttenschoen M, Morris GM, Deane CM. PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences. Chem. Sci. 2024, 15, 3130-3139.",

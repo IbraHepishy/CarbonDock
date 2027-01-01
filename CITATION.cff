@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+title: CarbonDock
+message: "If you use CarbonDock in your research, please cite it using the metadata from this file."
+type: software
+authors:
+  - given-names: Ibrahim Mohammed
+    family-names: Hepishy
+    orcid: "https://orcid.org/0009-0006-2175-3409"
+    affiliation: "Department of Medicinal Chemistry, Faculty of Pharmacy, Galala University, New Galala, 43713, Egypt"
+version: "1.4.0"
+date-released: "2026-12-31"
+license: GPL-3.0-or-later
+repository-code: "https://github.com/IbraHepishy/CarbonDock"
+url: "https://github.com/IbraHepishy/CarbonDock"
+abstract: "Local-first desktop and command-line molecular docking and analysis workbench supporting AutoDock Vina, AutoDock4/AutoDock4Zn, Smina, and GNINA with bond-order-preserving pose reconstruction, pose auditing, PLIP/ProLIF interaction profiling, ADMET, and SAR analytics."
+keywords:
+  - molecular-docking
+  - autodock-vina
+  - autodock4
+  - smina
+  - gnina
+  - plip
+  - cheminformatics
+  - medicinal-chemistry

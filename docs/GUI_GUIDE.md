@@ -44,6 +44,9 @@ CarbonDock emits structured startup timing, Qt/WebEngine probe, and project life
 CARBONDOCK_LOG_LEVEL=DEBUG carbondock
 ```
 
+### Local-First Network Behavior
+User structures and docking results are never uploaded. Outbound read-only GET requests are limited to user-requested RCSB PDB / AlphaFold downloads, async RCSB CCD 3-letter code-to-name lookups when loading PDBs with HET ligands, user-initiated tool installs, and the optional startup GitHub version check (toggleable in **Settings → General & Project**; disabled in CLI).
+
 ---
 
 ## 2. Start Lobby & Switching Modes

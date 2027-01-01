@@ -104,7 +104,7 @@ _SVG_PATHS: dict[str, str] = {
 
 
 def _render_svg_bytes(svg_bytes: bytes, w: int, h: int, *, opacity: float = 1.0) -> QPixmap:
-    """Render SVG bytes via QSvgRenderer, falling back to QPixmap.loadFromData('SVG')."""
+    """Render SVG bytes via QSvgRenderer, falling back to QPixmap.loadFromData."""
     if _HAS_QT_SVG and QSvgRenderer is not None:
         renderer = QSvgRenderer(QByteArray(svg_bytes))
         if renderer.isValid():
@@ -118,7 +118,7 @@ def _render_svg_bytes(svg_bytes: bytes, w: int, h: int, *, opacity: float = 1.0)
             painter.end()
             return pm
     raw_pm = QPixmap()
-    if raw_pm.loadFromData(svg_bytes, b"SVG") and not raw_pm.isNull():
+    if raw_pm.loadFromData(QByteArray(svg_bytes)) and not raw_pm.isNull():
         scaled = raw_pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         if opacity < 1.0:
             faded = QPixmap(scaled.size())

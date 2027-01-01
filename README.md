@@ -13,55 +13,80 @@
 </p>
 
 <p>
-  <a href="#features">Features</a> &middot;
-  <a href="#workflows">Workflows</a> &middot;
-  <a href="#benchmark">Benchmark</a> &middot;
   <a href="#installation">Installation</a> &middot;
+  <a href="#quick-start">Quick Start</a> &middot;
+  <a href="#features">Features</a> &middot;
+  <a href="#benchmark">Benchmark</a> &middot;
   <a href="#limitations">Limitations</a> &middot;
   <a href="#documentation">Docs</a>
 </p>
 
 </div>
 
-CarbonDock runs AutoDock Vina, AutoDock4/AutoDock4Zn, Smina and GNINA from a PySide6 desktop app or the headless `carbondock-cli`. Each project is stored in a local SQLite file (`.cdock`). Structures are not sent to external servers; PDB and AlphaFold downloads happen only when you request them.
+CarbonDock docks ligand series with AutoDock Vina, AutoDock4/AutoDock4Zn, Smina and GNINA, from a desktop app or `carbondock-cli`. It prepares, docks, audits every pose, then analyzes interactions, ADMET and SAR. Each project is one local `.cdock` file that stores everything.
+
+Structures are never uploaded. Network use is limited to GET requests for RCSB/AlphaFold downloads, ligand-name lookups, tool installs and an optional update check.
 
 ![4ASD VEGFR-2 docking results with pose audit, 3D view and 2D interaction diagram](docs/images/workbench_results_3d_2d.png)
 
+## Installation
+
+### Native installers
+
+Download `.exe`, `.pkg` or `.sh` from [GitHub Releases](https://github.com/IbraHepishy/CarbonDock/releases). See [Build and Verify Installers](docs/BUILD_INSTALLER.md) for checksums, provenance and building from source.
+
+### From source (micromamba)
+
+```bash
+git clone https://github.com/IbraHepishy/CarbonDock.git && cd CarbonDock
+micromamba env create -f environment-linux-macos.yml  # Windows: environment.yml
+micromamba activate carbondock && carbondock
+```
+
+### From source (pip)
+
+```bash
+python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -e ".[all]" && carbondock
+```
+
+### Included tools and add-ons
+
+Shared Python core: `RDKit`, `Meeko`, `Open Babel`, `PDB2PQR`, `PLIP`, `pyKVFinder`. See [full matrix](docs/README.md#3-managing-external-engines--plugins).
+
+| Route | Vina | AutoDock4 | fpocket | PyMOL |
+| :--- | :---: | :---: | :---: | :---: |
+| Installers | yes | if CI build succeeds | Linux/macOS | no |
+| `environment-linux-macos.yml` | yes | yes | yes | yes |
+| `environment.yml` (Windows) | no | no | no | yes |
+| `pip install -e ".[all]"` | Linux/macOS | no | no | no |
+
+Add extra tools via Setup Guide, **Environment**, or `carbondock-cli install-tool <name>`:
+
+- **Recommended:** `vina` (`vina.exe` 1.2.7 on Windows), `gnina` (Linux/WSL2; no native macOS), `smina`, `autodock4`, `autogrid4`, `fpocket` (WSL2 on Windows), `posebusters`, `spyrmsd`, `pdbfixer`.
+- **Optional:** `prolif`, `admet-ai` (RDKit fallback), `p2rank` (Java 11+), `pymol`.
+
+## Quick Start
+
+- **GUI:** click **Launch Walkthrough** for the bundled `4ASD` example.
+- **CLI** (repo root; writes `./runs`): `carbondock-cli run docs/examples/4asd_vegfr2_example/workflow.json`.
+
 ## Features
 
-- **Bond orders:** docked PDBQT coordinates are mapped back onto the prepared SDF before analysis. Output PDB files include `CONECT` records.
-- **Pose Audit:** checks connectivity, box fit and receptor clashes, `PoseBusters` validity (optional), `MMFF94s` strain, and redocking RMSD with contact recovery.
-- **Consensus:** Exponential Consensus Ranking (ECR). Poses within 2.0 Å RMSD across engines are labeled High Pose Agreement.
-- **Analysis:** ADMET and developability (BOILED-Egg, bioavailability radar, drug-likeness rules) and SAR views.
-- **Caching:** completed jobs are reused when receptor, ligand, box, engine and parameters are unchanged.
-- **Reproducibility:** exports include reports, parameters, citations for the tools used, and `.carbondock.zip` bundles.
-- **CLI:** `carbondock-cli` exposes 19 subcommands running the same pipeline headless.
-
-Thresholds, formulas and preset values are in [Methodology and Validation Rules](docs/METHODOLOGY_AND_RULES.md).
-
-## Workflows
-
-Both modes use the same pipeline, and you can switch between them within a project. A `4ASD` VEGFR-2 example is included and opens from the start screen.
-
-### Basic Autopilot
-
-Select a receptor, ligands, pocket and preset (`Quick Screen`, `Balanced` or `Protocol-Validated`). `Protocol-Validated` requires a passing redocking check.
+- **Bond-order fidelity:** maps PDBQT coordinates back onto the prepared SDF before analysis and writes `CONECT` records.
+- **Pose Audit:** checks connectivity, clashes, optional `PoseBusters` validity, `MMFF94s` strain, and redocking RMSD.
+- **Consensus:** ranks via ECR; cross-engine poses within `2.0 Å` RMSD are labeled High Pose Agreement.
+- **Analysis:** ADMET (BOILED-Egg, bioavailability radar, drug-likeness rules) and SAR views.
+- **Caching & reproducibility:** reuses unchanged jobs by SHA-256 key; exports reports, `citations.txt`, BibTeX and `.carbondock.zip` bundles.
+- **Dual UI & CLI:** switch between **Basic Autopilot** (`Quick Screen`, `Balanced`, `Protocol-Validated` — unlocks after a passing redock) and the **Advanced 8-Step Workbench**, or run the same 19-subcommand pipeline headless via `carbondock-cli`.
 
 ![Basic Autopilot workflow](docs/images/workflow_basic_autopilot.gif)
 
-### Advanced Workbench
-
-Eight steps with control over engines, chains, metals, waters, ligand preparation, search box and consensus ranking.
-
-![Advanced Workbench workflow](docs/images/workflow_advanced_workbench.gif)
-
-| Pocket and search box | ADMET | SAR |
-| :---: | :---: | :---: |
-| ![Pocket and search box](docs/images/pocket_3d_2d.png) | ![ADMET panel](docs/images/admet_developability.png) | ![SAR panel](docs/images/sar_medchem_dark.png) |
+For the Advanced Workbench GIF, pocket/ADMET/SAR screenshots, and all thresholds and formulas, see [GUI Guide](docs/GUI_GUIDE.md) and [Methodology](docs/METHODOLOGY_AND_RULES.md).
 
 ## Benchmark
 
-CarbonDock **1.4.0** self-redocking on 15 holo complexes from the Astex Diverse and PoseBusters sets (`benchmarks/manifests/astex_posebusters_subset.json`; `exhaustiveness = 8`, `seed = 42`, `gnina_cnn = fast` on CPU, `ad4_runs = 20`, PoseBusters 0.7.1, `RMSD ≤ 2.0 Å`; 13 non-zinc complexes used `AutoDock4` and 2 zinc complexes used `AutoDock4Zn`).
+CarbonDock **1.4.0** self-redocking on 15 holo complexes: 9 Astex Diverse, 4 post-2021 PoseBusters (`7L11`, `7PRI`, `7QPP`, `7VNR`), and 2 bundled examples (`4ASD`, `4UWH`) — 5 protein kinases, 1 lipid kinase, 1 glucokinase, 3 proteases, 2 nuclear receptors, 2 zinc metalloenzymes (`AutoDock4Zn`), and 1 ion channel. Settings: `exhaustiveness = 8`, `seed = 42`, `gnina_cnn = fast` (CPU), `ad4_runs = 20`, PoseBusters 0.7.1, `RMSD ≤ 2.0 Å`.
 
 | Engine | n | Top-1 ≤ 2 Å | Best-of-N ≤ 2 Å | Median RMSD (IQR), Å | PoseBusters pass | Median strain, kcal/mol | Mean time, s |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -73,12 +98,10 @@ CarbonDock **1.4.0** self-redocking on 15 holo complexes from the Astex Diverse 
 | Consensus ECR | 15 | 80.0% | 100.0% | 0.85 (0.90) | 15/15 | 9.0 | 500.4 |
 | Tier-Higher (CNN + refinement) | 15 | 93.3% | 100.0% | 0.78 (0.73) | 15/15 | 3.2 | 514.9 |
 
-- **Tier-Higher:** combines adaptive exhaustiveness (`16` for 7–10 torsions, `24` for >10), pooled GNINA CNN + strain-gated reranking (`10.0 kcal/mol`), and `≤ 0.20 Å` in-pocket `MMFF94s` (`ε = 4r`) relaxation. Run it via Advanced Step 2, Settings, `workflow.json` (`adaptive_exhaustiveness`, `cnn_rescore_pooled`, `refine_poses`), or `--tier-higher`; `Protocol-Validated` enables adaptive exhaustiveness and refinement.
-- **Strain:** every row uses the same `MMFF94s` (`ε = 4r`, `0.05 Å` heavy-atom tether) check. Single engines and Consensus ECR were measured on unrefined poses; Tier-Higher ran `≤ 0.20 Å` in-pocket relaxation first.
-- **Pose agreement (`61 of 66`):** of 90 unordered engine pairs (6 pairs × 15 complexes), 66 had top-1 poses within `≤ 2.0 Å` of each other (High Pose Agreement). In 61 of those 66 (92.4%), both engines were also `≤ 2.0 Å` from the crystal pose; 5 (7.6%) were false consensus. Consensus ECR matched Vina Top-1 (80.0%) and trailed GNINA (86.7%).
-- **Cache and caveats:** re-running 60 cached jobs took `3.0 s` instead of `7,505.4 s` (100% hits). These results cover self-redocking into holo structures only. Cross-docking and apo structures are harder. With `n = 15`, one complex changes a success rate by 6.7 points.
-
-[Full benchmark report](benchmarks/results/astex_posebusters_v1.4/benchmark_summary.md). Reproduce:
+- **Tier-Higher:** enables `adaptive_exhaustiveness` (16 for 7–10 torsions; 24 for >10), `cnn_rescore_pooled` (10.0 kcal/mol strain gate) and `refine_poses` (≤ 0.20 Å `MMFF94s`, `ε = 4r`) via Step 2, Settings, `workflow.json`, or benchmark-only `--tier-higher`. `Protocol-Validated` uses `exhaustiveness = 16`, adaptive scaling and refinement, without pooled CNN reranking.
+- **Strain & cache:** `MMFF94s` (`ε = 4r`, 0.05 Å tether) on all rows; only Tier-Higher relaxed poses first. Warm cache: `3.0 s` vs. `7,505.4 s`.
+- **Pose agreement:** 61/66 agreeing pairs (92.4%; 90 total) were both ≤ 2.0 Å from crystal (5 false consensus); ECR tied Vina (80.0%) and trailed GNINA (86.7%).
+- **Scope:** holo self-redocking (`n = 15`; 1 = 6.7%). GNINA solved 11/11 pre-2021 and 2/4 PoseBusters complexes (misses: zinc site `7PRI`, channel `7VNR`). Tier-Higher uses GNINA CNN; training overlap was not checked. [Full report](benchmarks/results/astex_posebusters_v1.4/benchmark_summary.md).
 
 ```bash
 python benchmarks/run_redock_benchmark.py \
@@ -89,87 +112,21 @@ python benchmarks/run_redock_benchmark.py \
   --out benchmarks/results/astex_posebusters_v1.4
 ```
 
-## Installation
-
-### Installers
-
-Download `.exe`, `.pkg` or `.sh` installers from [GitHub Releases](https://github.com/IbraHepishy/CarbonDock/releases). To verify checksums and build provenance, or to build the installers yourself, see [Build and Verify Installers](docs/BUILD_INSTALLER.md).
-
-### From source with micromamba
-
-```bash
-git clone https://github.com/IbraHepishy/CarbonDock.git
-cd CarbonDock
-```
-
-On Linux or macOS (includes Vina, AutoDock4, AutoGrid4 and fpocket):
-
-```bash
-micromamba env create -f environment-linux-macos.yml
-```
-
-On Windows:
-
-```bash
-micromamba env create -f environment.yml
-```
-
-Then:
-
-```bash
-micromamba activate carbondock
-carbondock
-```
-
-### From source with pip
-
-From the cloned directory:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -e ".[all]"
-carbondock
-```
-
-### Included tools by route and platform
-
-Full table in [docs/README.md](docs/README.md#3-managing-external-engines--plugins).
-
-- **Installers (`.exe` / `.sh` / `.pkg`):** core stack + Vina (`vina.exe` 1.2.7 on Windows; conda `vina` on Unix) + CI-built `autodock4`/`autogrid4` when that step succeeds; `fpocket` on Linux and macOS only.
-- **`environment-linux-macos.yml`:** core stack + `vina`, `autodock4`, `autogrid4`, `fpocket` and PyMOL.
-- **`environment.yml`:** core stack + PyMOL (no docking binaries).
-- **`pip install -e ".[all]"`:** core stack + Python `vina` on Linux/macOS (no `autodock4`, `fpocket` or PyMOL).
-
-### Additional engines and tools
-
-Install via the first-start Setup Guide, the **Environment** manager, or `carbondock-cli install-tool <name>`:
-
-- **Recommended engines & validation:** `gnina` (Linux binary or private WSL2 runtime on Windows; no native macOS binary), `smina`, `autodock4`, `autogrid4`, `fpocket` (WSL2 on Windows), `posebusters`, `spyrmsd`, `pdbfixer`.
-- **Optional plugins:** `prolif`, `admet-ai` (RDKit fallback built in), `p2rank` (Java 11+), `pymol`.
-
 ## Limitations
 
-- The receptor is rigid. Induced fit, cryptic pockets and loop movements are not modeled.
-- Covalent docking and QM treatment of metal coordination are not supported.
-- ML plugins (ADMET-AI, P2Rank, GNINA) are trained on typical drug-like small-molecule complexes and are less reliable on unusual chemotypes such as macrocycles, peptides or organometallics.
-- Protein–ligand co-folding is not yet supported.
+- Docking scores are not binding affinities (typical error ~2–3 kcal/mol).
+- Rigid receptor; induced fit, cryptic pockets and loop movement are not modeled.
+- No covalent docking, QM metal treatment or protein–ligand co-folding.
+- ML plugins (ADMET-AI, P2Rank, GNINA) are less reliable outside drug-like small-molecule training domains.
 
 ## Documentation
 
-- [Methodology and Validation Rules](docs/METHODOLOGY_AND_RULES.md)
-- [Tutorials](docs/tutorials/README.md)
-- [Desktop GUI Guide](docs/GUI_GUIDE.md)
-- [CLI Guide](docs/CLI_GUIDE.md)
-- [4ASD VEGFR-2 worked example](docs/examples/4asd_vegfr2_example/README.md)
-- [Changelog](CHANGELOG.md)
+[Methodology](docs/METHODOLOGY_AND_RULES.md) · [Tutorials](docs/tutorials/README.md) · [GUI Guide](docs/GUI_GUIDE.md) · [CLI Guide](docs/CLI_GUIDE.md) · [4ASD Example](docs/examples/4asd_vegfr2_example/README.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
 GPLv3 ([LICENSE.txt](LICENSE.txt)). Third-party tools keep their own [licenses](docs/LICENCES/README.txt).
 
-Cite CarbonDock as: `Ibrahim Hepishy. CarbonDock (version 1.4.0). https://github.com/IbraHepishy/CarbonDock`
+Cite CarbonDock as: `Ibrahim Mohammed Hepishy. CarbonDock (version 1.4.0). https://github.com/IbraHepishy/CarbonDock`
 
-Each run exports `citations.txt` for the tools it used; BibTeX (`citations.bib`) exports from the GUI Exports panel and inside `.carbondock.zip` bundles.
-
-Author: [Ibrahim Hepishy](https://github.com/IbraHepishy/CarbonDock)
+Author: [Ibrahim Mohammed Hepishy](https://github.com/IbraHepishy)

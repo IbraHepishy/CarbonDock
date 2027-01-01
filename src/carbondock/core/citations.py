@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
 
+from carbondock import __version__
 from carbondock.core.models import DockingProgram
 
 if TYPE_CHECKING:
@@ -30,8 +31,11 @@ CITATIONS: dict[str, CitationEntry] = {
     "carbondock": CitationEntry(
         key="carbondock",
         name="CarbonDock",
-        short_ref="Hepishy (CarbonDock)",
-        citation="Hepishy I. CarbonDock: Cross-Platform Molecular Docking & Interaction Profiling Suite.",
+        short_ref=f"Hepishy (CarbonDock {__version__})",
+        citation=(
+            f"Hepishy IM. CarbonDock (version {__version__}): "
+            "Local-First Medicinal Chemistry Docking & Analysis Workbench."
+        ),
         url="https://github.com/IbraHepishy/CarbonDock",
         is_paper=False,
     ),
@@ -484,7 +488,11 @@ def collect_used_citations(
             keys.add("prolif")
 
         if any(
-            isinstance(lig.admet_profile, dict) and lig.admet_profile.get("basis") == "admet_ai"
+            isinstance(lig.admet_profile, dict)
+            and (
+                lig.admet_profile.get("backend") == "admet-ai"
+                or lig.admet_profile.get("basis") == "admet_ai"
+            )
             for lig in project.ligands
         ):
             keys.add("admet_ai")
@@ -506,13 +514,16 @@ def collect_used_citations(
         if canon in CITATIONS:
             keys.add(canon)
 
+    def _include_entry(key: str) -> bool:
+        return key in CITATIONS and (not papers_only or key == "carbondock" or CITATIONS[key].is_paper)
+
     ordered: list[CitationEntry] = [
         CITATIONS[k]
         for k in _DISPLAY_ORDER
-        if k in keys and k in CITATIONS and (not papers_only or CITATIONS[k].is_paper)
+        if k in keys and _include_entry(k)
     ]
     for k in sorted(keys):
-        if k in CITATIONS and CITATIONS[k] not in ordered and (not papers_only or CITATIONS[k].is_paper):
+        if _include_entry(k) and CITATIONS[k] not in ordered:
             ordered.append(CITATIONS[k])
     return ordered
 

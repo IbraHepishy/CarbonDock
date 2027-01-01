@@ -13,9 +13,25 @@
 | **Smina** | 15 | 73.3% | 100.0% | 0.85 (2.09) Å | 100.0% | 100.0% (15/15) | 100.0% | 9.2 kcal/mol | 99.7 s |
 | **GNINA** | 15 | 86.7% | 93.3% | 0.91 (0.83) Å | 100.0% | 100.0% (15/15) | 100.0% | 8.4 kcal/mol | 74.0 s |
 | **AutoDock4** | 13 | 69.2% | 92.3% | 1.21 (1.99) Å | 100.0% | 100.0% (13/13) | 100.0% | 9.2 kcal/mol | 246.5 s |
-| **AutoDockZn** | 2 | 50.0% | 100.0% | 3.28 (1.76) Å | 100.0% | 100.0% (2/2) | 100.0% | 14.2 kcal/mol | 202.1 s |
+| **AutoDock4Zn** | 2 | 50.0% | 100.0% | 3.28 (1.76) Å | 100.0% | 100.0% (2/2) | 100.0% | 14.2 kcal/mol | 202.1 s |
 | **Consensus ECR** | 15 | 80.0% | 100.0% | 0.85 (0.90) Å | 100.0% | 100.0% (15/15) | 100.0% | 9.0 kcal/mol | 500.4 s |
 | **Tier-Higher (CNN+Refine)** | 15 | 93.3% | 100.0% | 0.78 (0.73) Å | 100.0% | 100.0% (15/15) | 100.0% | 3.2 kcal/mol | 514.9 s |
+
+### Dataset Breakdown & GNINA Temporal Split
+
+The 15 complexes comprise **9 Astex Diverse** entries, **4 post-2021 PoseBusters** holdouts (`7L11`, `7PRI`, `7QPP`, `7VNR`), and **2 bundled kinase examples** (`4ASD`, `4UWH`). Note that the GUI `Protocol-Validated` preset uses `exhaustiveness = 16`, adaptive exhaustiveness, and `≤ 0.20 Å` refinement with `cnn_rescore_pooled = False`, whereas the benchmark's **Tier-Higher** row used base `exhaustiveness = 8` with `cnn_rescore_pooled = True`.
+
+GNINA solved 11/11 complexes released before 2021 and 2/4 post-2021 PoseBusters complexes; the misses are a zinc site (`7PRI`) and a membrane channel (`7VNR`). Tier-Higher also uses the GNINA CNN. Direct overlap between GNINA's training lists and these complexes was not checked:
+
+| Engine | Pre-2021 (`n = 11`) Top-1 ≤ 2 Å (Med RMSD) | Post-2021 PoseBusters (`n = 4`) Top-1 ≤ 2 Å (Med RMSD) |
+| :--- | :---: | :---: |
+| **AutoDock Vina** | 9/11 — 81.8% (0.81 Å) | 3/4 — 75.0% (1.29 Å) |
+| **Smina (`vinardo`)** | 9/11 — 81.8% (0.74 Å) | 2/4 — 50.0% (2.76 Å) |
+| **GNINA (`fast`)** | 11/11 — 100.0% (0.90 Å) | 2/4 — 50.0% (2.92 Å) |
+| **AutoDock4** | 7/11 — 63.6% (1.18 Å) | 2/2 — 100.0% (1.39 Å) |
+| **AutoDock4Zn** | — | 1/2 — 50.0% (3.28 Å) |
+| **Consensus ECR** | 10/11 — 90.9% (0.81 Å) | 2/4 — 50.0% (2.92 Å) |
+| **Tier-Higher (CNN+Refine)** | 11/11 — 100.0% (0.78 Å) | 3/4 — 75.0% (1.07 Å) |
 
 ## 2. Cross-Engine Pose Agreement vs. Accuracy
 

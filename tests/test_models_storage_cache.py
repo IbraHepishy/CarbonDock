@@ -278,13 +278,16 @@ class TestModelsStorageCache(unittest.TestCase):
                 ],
             )
             keys = [e.key for e in collect_used_citations(proj)]
+            self.assertEqual(keys[0], "carbondock")
             self.assertIn("vina", keys)
-            # Website-only entries like carbondock are excluded from papers_only exports
-            self.assertNotIn("carbondock", keys)
+            # Website-only third-party utilities remain excluded from papers_only exports
             all_keys = [e.key for e in collect_used_citations(proj, papers_only=False)]
             self.assertIn("carbondock", all_keys)
             for unused in ("smina", "gnina", "autodock4", "autodock4zn", "plip", "fpocket", "pdb2pqr", "xlsxwriter"):
                 self.assertNotIn(unused, keys)
+            # admet_ai fallback detects backend == "admet-ai" even without record_tool
+            proj.ligands[0].admet_profile = {"basis": "ml_prediction", "backend": "admet-ai"}
+            self.assertIn("admet_ai", [e.key for e in collect_used_citations(proj)])
 
     def test_collect_and_export_citations_gnina_plip_xlsx(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -309,10 +312,11 @@ class TestModelsStorageCache(unittest.TestCase):
             entries = collect_used_citations(proj, reports=[rep], include_xlsx=True)
             keys = [e.key for e in entries]
             self.assertEqual(len(keys), len(set(keys)))
-            for expected in ("gnina", "pdb2pqr", "pykvfinder", "plip", "obabel"):
+            self.assertEqual(keys[0], "carbondock")
+            for expected in ("carbondock", "gnina", "pdb2pqr", "pykvfinder", "plip", "obabel"):
                 self.assertIn(expected, keys)
-            # Unused engines/tools AND website-only packages must be excluded from paper citations export
-            for excluded in ("carbondock", "vina", "smina", "autodock4", "fpocket", "pymol", "rdkit", "meeko", "lxml", "xlsxwriter", "pandas", "pyside6"):
+            # Unused engines/tools AND website-only third-party packages must be excluded
+            for excluded in ("vina", "smina", "autodock4", "fpocket", "pymol", "rdkit", "meeko", "lxml", "xlsxwriter", "pandas", "pyside6"):
                 self.assertNotIn(excluded, keys)
 
             cit_file = export_citations_txt(
@@ -324,6 +328,7 @@ class TestModelsStorageCache(unittest.TestCase):
             self.assertTrue(cit_file.is_file())
             txt = cit_file.read_text(encoding="utf-8")
             self.assertIn("CarbonDock — Citations for Used Scientific Tools", txt)
+            self.assertIn("Hepishy IM. CarbonDock", txt)
             self.assertIn("GNINA", txt)
             self.assertIn("https://doi.org/10.1186/s13321-021-00522-2", txt)
             self.assertIn("PLIP", txt)

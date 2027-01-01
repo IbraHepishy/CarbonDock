@@ -1,0 +1,97 @@
+[project]
+site_name = "CarbonDock Docs"
+site_url = "https://ibrahepishy.github.io/CarbonDock/docs/"
+site_description = "Documentation and tutorials for CarbonDock — local-first medicinal chemistry docking, pose validation, ADMET, and SAR analysis workbench."
+site_author = "Ibrahim Mohammed Hepishy"
+repo_url = "https://github.com/IbraHepishy/CarbonDock"
+repo_name = "IbraHepishy/CarbonDock"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+site_dir = "site"
+exclude_docs = "/README.md"
+extra_css = ["stylesheets/extra.css"]
+
+nav = [
+  { "Start Here" = [
+    { "Overview & Quick Install" = "index.md" },
+    { "Engines & Plugins" = "guides/engines-and-plugins.md" },
+    { "Build & Verify Installers" = "BUILD_INSTALLER.md" },
+  ]},
+  { "Desktop Workbench" = [
+    { "Basic Mode (Autopilot)" = "interfaces/basic-mode.md" },
+    { "Advanced Mode (8-Step)" = "interfaces/advanced-mode.md" },
+    { "Results, 3D/2D & Analytics" = "interfaces/results-and-viewers.md" },
+    { "Complete GUI Manual" = "GUI_GUIDE.md" },
+  ]},
+  { "Hands-On Tutorials" = [
+    { "Tutorial Index & Datasets" = "tutorials/README.md" },
+    { "01 · Basic Autopilot (4ASD)" = "tutorials/01_basic_autopilot.md" },
+    { "02 · Pockets & Advanced Setup" = "tutorials/02_advanced_workbench_pockets.md" },
+    { "03 · Consensus & Selectivity" = "tutorials/03_consensus_and_selectivity.md" },
+    { "04 · ADMET, SAR & CLI" = "tutorials/04_admet_sar_and_cli.md" },
+    { "4ASD VEGFR-2 Worked Example" = "examples/4asd_vegfr2_example/README.md" },
+  ]},
+  { "Scientific Validation" = [
+    { "Methodology & Validation Rules" = "METHODOLOGY_AND_RULES.md" },
+    { "v1.4.0 Redocking Benchmark" = "guides/benchmark.md" },
+  ]},
+  { "CLI & Reproducibility" = [
+    { "Headless CLI Guide" = "CLI_GUIDE.md" },
+    { "Storage, Cache & Bundles" = "guides/storage-and-reproducibility.md" },
+  ]},
+]
+
+[project.markdown_extensions.toc]
+permalink = true
+toc_depth = 3
+
+[project.markdown_extensions.admonition]
+
+[project.markdown_extensions.pymdownx.details]
+
+[project.markdown_extensions.pymdownx.superfences]
+
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true
+
+[project.extra]
+homepage = "https://ibrahepishy.github.io/CarbonDock/"
+
+[project.theme]
+variant = "modern"
+logo = "images/carbondock_icon.png"
+favicon = "images/carbondock_icon.png"
+features = [
+  "navigation.instant",
+  "navigation.instant.progress",
+  "navigation.instant.prefetch",
+  "navigation.expand",
+  "navigation.sections",
+  "navigation.indexes",
+  "navigation.path",
+  "navigation.top",
+  "navigation.footer",
+  "toc.follow",
+  "content.code.copy",
+  "content.tabs.link",
+  "content.action.edit",
+  "content.action.view",
+]
+
+[project.theme.font]
+text = "IBM Plex Sans"
+code = "IBM Plex Mono"
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "custom"
+accent = "teal"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "teal"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"

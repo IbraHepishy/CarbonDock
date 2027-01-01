@@ -1,3 +1,7 @@
+---
+icon: lucide/shield-check
+---
+
 # Methodology, Autopilot Presets, Validation Rules & Metrics
 
 This document explains what CarbonDock runs under the hood, why the default parameters were chosen, which checks are configurable, and where each metric comes from in the literature.

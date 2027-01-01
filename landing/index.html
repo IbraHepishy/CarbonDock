@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CarbonDock — Local-First Medicinal Chemistry Docking &amp; Analysis Workbench</title>
+  <meta name="description" content="Dock, audit, and analyze ligand series locally with AutoDock Vina, AutoDock4/AutoDock4Zn, Smina, and GNINA from one desktop app or carbondock-cli." />
+  <meta property="og:title" content="CarbonDock — Medicinal Chemistry Docking &amp; Analysis Workbench" />
+  <meta property="og:description" content="Open-source GPLv3 desktop &amp; CLI molecular docking with bond-order-safe pose auditing, PLIP/ProLIF interactions, ADMET, and SAR analytics." />
+  <meta property="og:image" content="./assets/workbench_results_3d_2d.png" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/png" href="./assets/carbondock_icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="navbar" id="top">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="CarbonDock home">
+        <img src="./assets/carbondock_icon.png" alt="CarbonDock logo" width="28" height="28" />
+        <span class="brand-text">CarbonDock</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#dual-ui">Dual UI</a>
+        <a href="#features">Features</a>
+        <a href="./docs/">Docs</a>
+        <a href="#cite">Cite</a>
+        <a href="#author">Author</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="motion-btn" id="motion-toggle" type="button" aria-pressed="false" title="Pause or resume decorative animations">
+          <svg class="icon-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          <svg class="icon-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span id="motion-label">Pause motion</span>
+        </button>
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <a class="release-pill" id="nav-release-link" href="https://github.com/IbraHepishy/CarbonDock/releases/latest" target="_blank" rel="noopener">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span id="nav-release-version">v1.4.0</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Band 1: Hero -->
+    <section class="hero">
+      <canvas id="mol-canvas" aria-hidden="true"></canvas>
+      <div class="container hero-inner">
+        <div class="hero-copy reveal">
+          <h1>One Pipeline. Two Interfaces.<br />Reproducible Docking.</h1>
+          <p class="hero-lead">
+            CarbonDock docks ligand series with AutoDock Vina, AutoDock4/AutoDock4Zn, Smina, and GNINA from one desktop app or <code>carbondock-cli</code>. It prepares, docks, audits every pose, then analyzes interactions, ADMET, and SAR inside a single local <code>.cdock</code> file. Structures are never uploaded.
+          </p>
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="./docs/">Read the docs</a>
+            <a class="btn btn-secondary" href="https://github.com/IbraHepishy/CarbonDock" target="_blank" rel="noopener">Source on GitHub</a>
+          </div>
+          <p class="hero-meta-line">Python 3.10+ &middot; GPLv3 &middot; Windows / Linux / macOS &middot; <a id="hero-dl-link" href="https://github.com/IbraHepishy/CarbonDock/releases/latest" target="_blank" rel="noopener">Download <span id="hero-dl-ver">v1.4.0</span></a></p>
+        </div>
+
+        <div class="hero-shot reveal">
+          <div class="window-frame" role="button" tabindex="0" id="hero-lightbox-trigger" data-lightbox="./assets/workbench_results_3d_2d.png" data-caption="4ASD VEGFR-2 docking results with 5-layer Pose Audit, live 3Dmol.js pose, and 2D interaction diagram">
+            <div class="window-bar">
+              <span class="dot red"></span><span class="dot amber"></span><span class="dot green"></span>
+              <span class="window-title">CarbonDock — 4ASD VEGFR-2 Results (Advanced Workbench)</span>
+            </div>
+            <img id="hero-img" src="./assets/workbench_results_3d_2d.png" alt="CarbonDock desktop workbench displaying 4ASD VEGFR-2 docking results, Pose Audit, 3Dmol.js pose, and 2D interaction diagram" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 2: Visual Thesis Strip -->
+    <section class="section section-alt thesis-band" id="pipeline">
+      <div class="container">
+        <div class="pipeline-track reveal">
+          <div class="pipeline-rail" aria-hidden="true"><span class="pipeline-pulse"></span></div>
+
+          <article class="pipe-step" style="--step-i: 0;">
+            <div class="pipe-node-row">
+              <span class="pipe-node">
+                <svg class="pipe-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.31"/><path d="M14 9.3V2"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></svg>
+                <span class="pipe-num">01</span>
+              </span>
+              <span class="pipe-arrow" aria-hidden="true">&rsaquo;</span>
+            </div>
+            <div class="pipe-card">
+              <h3>Prep &amp; QC</h3>
+              <p>PROPKA titration, PDBFixer, Dimorphite-DL &amp; Meeko.</p>
+            </div>
+          </article>
+
+          <article class="pipe-step" style="--step-i: 1;">
+            <div class="pipe-node-row">
+              <span class="pipe-node">
+                <svg class="pipe-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+                <span class="pipe-num">02</span>
+              </span>
+              <span class="pipe-arrow" aria-hidden="true">&rsaquo;</span>
+            </div>
+            <div class="pipe-card">
+              <h3>Multi-Engine Dock</h3>
+              <p>Vina, AD4/4Zn (parallel), Smina &amp; GNINA.</p>
+            </div>
+          </article>
+
+          <article class="pipe-step" style="--step-i: 2;">
+            <div class="pipe-node-row">
+              <span class="pipe-node">
+                <svg class="pipe-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span class="pipe-num">03</span>
+              </span>
+              <span class="pipe-arrow" aria-hidden="true">&rsaquo;</span>
+            </div>
+            <div class="pipe-card">
+              <h3>5-Layer Pose Audit</h3>
+              <p>Bond orders, clashes, PoseBusters &amp; MMFF94s strain.</p>
+            </div>
+          </article>
+
+          <article class="pipe-step" style="--step-i: 3;">
+            <div class="pipe-node-row">
+              <span class="pipe-node">
+                <svg class="pipe-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                <span class="pipe-num">04</span>
+              </span>
+              <span class="pipe-arrow" aria-hidden="true">&rsaquo;</span>
+            </div>
+            <div class="pipe-card">
+              <h3>PLIP/ProLIF &amp; ADMET</h3>
+              <p>2D/3D contacts, BOILED-Egg &amp; developability rules.</p>
+            </div>
+          </article>
+
+          <article class="pipe-step" style="--step-i: 4;">
+            <div class="pipe-node-row">
+              <span class="pipe-node">
+                <svg class="pipe-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                <span class="pipe-num">05</span>
+              </span>
+            </div>
+            <div class="pipe-card">
+              <h3>SAR &amp; .cdock</h3>
+              <p>Pareto MPO, IFP, assays &amp; SHA-256 bundles.</p>
+            </div>
+          </article>
+        </div>
+        <p class="thesis-caption reveal">
+          Basic Autopilot, the 8-step Advanced Workbench, and <code>carbondock-cli</code> all execute the exact same headless pipeline and store everything in one local SQLite file.
+        </p>
+      </div>
+    </section>
+
+    <!-- Band 3: Interactive Dual-UI Showcase -->
+    <section class="section" id="dual-ui">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">Dual Interface</span>
+          <h2>Guided simplicity or full solver control</h2>
+          <p>Switch seamlessly between Basic Autopilot, the 8-step Advanced Workbench, and dedicated analysis tabs on the same project.</p>
+        </div>
+
+        <div class="switcher-wrap reveal">
+          <div class="segmented" role="tablist" aria-label="CarbonDock workspace views">
+            <div class="segmented-indicator" id="ui-tab-indicator" aria-hidden="true"></div>
+            <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-view="basic-gif">Basic Walkthrough</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-view="advanced-gif">Advanced Walkthrough</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-view="results">Results &amp; 3D/2D</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-view="pocket">Pocket &amp; Box</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-view="admet">ADMET</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-view="sar">SAR &amp; MedChem</button>
+          </div>
+        </div>
+
+        <div class="showcase-grid reveal">
+          <div class="showcase-frame window-frame" role="button" tabindex="0" id="showcase-lightbox-trigger" data-lightbox="./assets/workflow_basic_autopilot.gif" data-caption="Basic Mode — 3-Screen Autopilot Walkthrough (4ASD VEGFR-2)">
+            <div class="window-bar">
+              <span class="dot red"></span><span class="dot amber"></span><span class="dot green"></span>
+              <span class="window-title" id="showcase-win-title">Basic Mode — 3-Screen Autopilot Walkthrough</span>
+            </div>
+            <img id="showcase-img" src="./assets/workflow_basic_autopilot.gif" alt="Animated walkthrough of CarbonDock Basic Autopilot running the 4ASD VEGFR-2 example" />
+          </div>
+          <div class="showcase-info">
+            <span class="showcase-tag" id="showcase-tag">Bench-Chemist Mode</span>
+            <h3 id="showcase-heading">Basic Autopilot Walkthrough</h3>
+            <p id="showcase-desc">Watch the full 3-screen guided flow from the Start Lobby through receptor loading, pocket detection, Vina docking, and synchronized 3Dmol.js + 2D interaction review.</p>
+            <ul class="check-list" id="showcase-bullets">
+              <li>Three presets: <code>Quick Screen</code>, <code>Balanced</code>, and <code>Protocol-Validated</code> (unlocks after a passing redock).</li>
+              <li>Async RCSB CCD co-crystal ligand lookup with automatic pocket centering.</li>
+              <li>Toggleable 3Dmol.js and 2D interaction diagrams on the results screen.</li>
+            </ul>
+            <a class="text-link" id="showcase-link" href="./docs/interfaces/basic-mode/">Open Basic Mode guide &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 4: Symmetrical 4x2 Capability Grid -->
+    <section class="section section-alt" id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">Capabilities</span>
+          <h2>Built for defensible medicinal chemistry</h2>
+          <p>Every calculation favors chemical integrity, transparent labels, and offline reproducibility.</p>
+        </div>
+
+        <div class="cap-grid reveal">
+          <article class="cap-card">
+            <h3>Bond-Order Fidelity</h3>
+            <p>Docked PDBQT coordinates map back onto the authoritative prepared SDF with <code>CONECT</code> records before any analysis runs.</p>
+          </article>
+          <article class="cap-card">
+            <h3>Multi-Engine &amp; Consensus</h3>
+            <p>Run Vina, Smina, GNINA, or parallel AutoDock4/4Zn individually or combine rankings live via ECR, Mean-Rank, or Z-Score.</p>
+          </article>
+          <article class="cap-card">
+            <h3>5-Layer Pose Audit</h3>
+            <p>Every pose is checked for chemical identity, clashes, optional PoseBusters validity, tethered MMFF94s strain, and RMSD.</p>
+          </article>
+          <article class="cap-card">
+            <h3>Receptor Health &amp; PROPKA</h3>
+            <p>Pocket-proximity checks flag nearby missing atoms with selective PDBFixer repair and a full PROPKA titration table.</p>
+          </article>
+          <article class="cap-card">
+            <h3>PLIP &amp; ProLIF Profiles</h3>
+            <p>Compare native PLIP and optional ProLIF fingerprints alongside synchronized 3Dmol.js poses and vector 2D diagrams.</p>
+          </article>
+          <article class="cap-card">
+            <h3>ADMET &amp; Developability</h3>
+            <p>Evaluate 12 endpoints with optional ADMET-AI or built-in RDKit rules, BOILED-Egg, bioavailability radar, and editable notes.</p>
+          </article>
+          <article class="cap-card">
+            <h3>SAR &amp; MedChem Analytics</h3>
+            <p>Explore 2&times;2 SVG charts, full-series IFP matrices, Pareto MPO, activity cliffs, R-groups, and imported assay tables.</p>
+          </article>
+          <article class="cap-card">
+            <h3>Reproducible CLI &amp; Cache</h3>
+            <p>Reuse unchanged jobs via SHA-256 caching and export verifiable <code>.carbondock.zip</code> bundles from the 19-subcommand CLI.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 5: Benchmark Snapshot + 2-Column Docs & Releases Split -->
+    <section class="section" id="benchmark">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">v1.4.0 Benchmark</span>
+          <h2>Transparent self-redocking snapshot</h2>
+          <p>15 holo complexes: 9 Astex Diverse, 4 post-2021 PoseBusters (<code>7L11</code>, <code>7PRI</code>, <code>7QPP</code>, <code>7VNR</code>), and 2 bundled examples (<code>4ASD</code>, <code>4UWH</code>) &mdash; 5 protein kinases, 1 lipid kinase, 1 glucokinase, 3 proteases, 2 nuclear receptors, 2 zinc metalloenzymes, and 1 ion channel.</p>
+        </div>
+
+        <div class="bench-controls reveal">
+          <div class="segmented segmented-sm" role="tablist" aria-label="Benchmark subset">
+            <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-bench="all">All 15 Complexes</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-bench="pre2021">Pre-2021 (n=11)</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-bench="holdout">PoseBusters (n=4)</button>
+          </div>
+          <a class="text-link" href="./docs/guides/benchmark/">Full benchmark notes &rarr;</a>
+        </div>
+
+        <div class="table-card reveal">
+          <div class="table-scroll">
+            <table class="bench-table" id="bench-table">
+              <thead id="bench-thead"></thead>
+              <tbody id="bench-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <p class="bench-footnote reveal">
+          Holo self-redocking only (<code>n=15</code>; 1 complex = 6.7 pts). Docking scores are not binding affinities (~2&ndash;3 kcal/mol error). GNINA solved 11/11 pre-2021 and 2/4 PoseBusters complexes (misses: <code>7PRI</code>, <code>7VNR</code>); direct training overlap was not checked. Warm cache: <code>3.0 s</code> vs. <code>7,505.4 s</code>.
+        </p>
+
+        <div class="split-hub reveal">
+          <article class="hub-card">
+            <span class="section-kicker">Documentation</span>
+            <h3>Guides &amp; Tutorials</h3>
+            <p>Short, non-verbose manuals mirroring the desktop workspace, paired with local sample datasets and CLI recipes.</p>
+            <div class="hub-links">
+              <a href="./docs/">Getting Started &rarr;</a>
+              <a href="./docs/tutorials/">Tutorials (01&ndash;04) &rarr;</a>
+              <a href="./docs/METHODOLOGY_AND_RULES/">Methodology &amp; Rules &rarr;</a>
+              <a href="./docs/CLI_GUIDE/">CLI Reference &rarr;</a>
+            </div>
+          </article>
+          <article class="hub-card">
+            <span class="section-kicker">Install</span>
+            <h3>Desktop Releases &amp; Source</h3>
+            <div class="install-tabs" role="tablist" aria-label="Operating system install commands">
+              <button class="inst-tab is-active" type="button" role="tab" aria-selected="true" data-os="linux">Linux</button>
+              <button class="inst-tab" type="button" role="tab" aria-selected="false" data-os="windows">Windows</button>
+              <button class="inst-tab" type="button" role="tab" aria-selected="false" data-os="macos">macOS</button>
+            </div>
+            <p class="install-note" id="install-note"></p>
+            <div class="code-box">
+              <pre><code id="install-code"></code></pre>
+              <button class="copy-btn" id="copy-install-btn" type="button" aria-label="Copy install commands">
+                <span id="copy-install-label">Copy</span>
+              </button>
+            </div>
+            <div class="hub-links">
+              <a href="https://github.com/IbraHepishy/CarbonDock/releases" target="_blank" rel="noopener">GitHub Releases &rarr;</a>
+              <a href="./docs/BUILD_INSTALLER/">Build &amp; Verify Installers &rarr;</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Band 6: Citation & Author -->
+    <section class="section section-alt" id="cite">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker">Cite</span>
+          <h2>Reference CarbonDock in your manuscript</h2>
+          <p>Hepishy IM. <em>CarbonDock (version 1.4.0): Local-First Medicinal Chemistry Docking &amp; Analysis Workbench.</em> <a href="https://github.com/IbraHepishy/CarbonDock" target="_blank" rel="noopener">github.com/IbraHepishy/CarbonDock</a></p>
+        </div>
+
+        <div class="cite-card reveal">
+          <div class="code-box">
+            <pre><code id="bibtex-code">@software{hepishy2026carbondock,
+  author       = {Hepishy, Ibrahim Mohammed},
+  title        = {CarbonDock: Local-First Medicinal Chemistry Docking and Analysis Workbench},
+  version      = {1.4.0},
+  year         = {2026},
+  license      = {GPL-3.0-or-later},
+  url          = {https://github.com/IbraHepishy/CarbonDock},
+  note         = {ORCID: 0009-0006-2175-3409}
+}</code></pre>
+            <button class="copy-btn" id="copy-bib-btn" type="button" aria-label="Copy BibTeX citation">
+              <span id="copy-bib-label">Copy BibTeX</span>
+            </button>
+          </div>
+          <div class="cite-downloads">
+            <a class="btn btn-secondary btn-sm" href="./carbondock.bib" download="carbondock.bib">Download .bib</a>
+            <a class="btn btn-secondary btn-sm" href="./carbondock.ris" download="carbondock.ris">Download .ris</a>
+            <a class="btn btn-ghost btn-sm" href="https://github.com/IbraHepishy/CarbonDock/blob/main/CITATION.cff" target="_blank" rel="noopener">View CITATION.cff &rarr;</a>
+          </div>
+        </div>
+
+        <div class="author-wrap reveal" id="author">
+          <span class="section-kicker">Author</span>
+          <article class="author-card">
+            <div class="author-avatar" aria-hidden="true">IH</div>
+            <div class="author-body">
+              <h3>Ibrahim Mohammed Hepishy</h3>
+              <p class="author-role">Developer &amp; Maintainer</p>
+              <p class="author-affil">Department of Medicinal Chemistry, Faculty of Pharmacy, Galala University, New Galala, 43713, Egypt</p>
+              <div class="author-links">
+                <a href="https://orcid.org/0009-0006-2175-3409" target="_blank" rel="noopener">ORCID</a>
+                <a href="https://scholar.google.com/citations?user=NeYaqlIAAAAJ&amp;hl=en&amp;oi=ao" target="_blank" rel="noopener">Google Scholar</a>
+                <a href="https://www.researchgate.net/profile/Ibrahim-Hepishy" target="_blank" rel="noopener">ResearchGate</a>
+                <a href="https://www.linkedin.com/in/ibrahim-hepishy/" target="_blank" rel="noopener">LinkedIn</a>
+                <a href="https://github.com/IbraHepishy" target="_blank" rel="noopener">GitHub</a>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/carbondock_icon.png" alt="CarbonDock logo" width="22" height="22" />
+        <span><strong>CarbonDock</strong> &middot; GPLv3</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/IbraHepishy/CarbonDock" target="_blank" rel="noopener">GitHub</a>
+        <a href="./docs/">Docs</a>
+        <a href="https://github.com/IbraHepishy/CarbonDock/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot preview" hidden>
+    <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+    <div class="lightbox-dialog">
+      <button class="lightbox-close" id="lightbox-close" type="button" aria-label="Close preview">&times;</button>
+      <img id="lightbox-img" src="" alt="Expanded CarbonDock screenshot" />
+      <p id="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

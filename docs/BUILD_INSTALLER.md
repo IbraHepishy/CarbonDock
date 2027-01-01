@@ -1,3 +1,7 @@
+---
+icon: lucide/package
+---
+
 # Building & Verifying CarbonDock Installers from Source
 
 You do **not** have to trust pre-built `.exe`, `.pkg`, or `.sh` binaries. Every official release installer is built openly on GitHub Actions from the exact public files in this repository:

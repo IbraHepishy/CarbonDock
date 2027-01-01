@@ -1,3 +1,7 @@
+---
+icon: lucide/flask-conical
+---
+
 # Example Run: `4ASD` VEGFR-2 Kinase (Sorafenib Redock + 6 Approved Inhibitors)
 
 This folder holds a complete, offline-reproducible **AutoDock Vina** run on human VEGFR-2 kinase (`PDB: 4ASD`, DFG-out conformation; McTigue et al. 2012) with its co-crystallized inhibitor **sorafenib (`BAX`)** and five other clinically approved VEGFR-2 inhibitors using the `v1.4.0` optimized settings: `exhaustiveness = 8` (adaptive scaling up to `16` for `7–10` rotatable bonds), `num_poses = 9`, `seed = 42`, `pH = 7.4` (`PDB2PQR + PROPKA`: `HID=8`, `HIE=2`), heavy-atom-tethered in-pocket `MMFF94s` (`ε=4r`) refinement (`≤ 0.20 Å`), PLIP top pose, live `PoseBusters`, and 5-layer Pose Audit.

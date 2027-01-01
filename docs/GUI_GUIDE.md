@@ -1,19 +1,23 @@
+---
+icon: lucide/monitor
+---
+
 # CarbonDock Desktop GUI User Guide
 
 A comprehensive, step-by-step manual for using the **CarbonDock** desktop application (`v1.4.0`) across **Start Lobby**, **Basic (Autopilot)**, and **Advanced (8-Step Workbench)**. See [`METHODOLOGY_AND_RULES.md`](METHODOLOGY_AND_RULES.md) for preset parameters, validation thresholds, and metric formulas, and [`BUILD_INSTALLER.md`](BUILD_INSTALLER.md) to build installers from source.
 
 ## Contents
-1. [Installing & Launching](#1-installing--launching)
-2. [Start Lobby & Switching Modes](#2-start-lobby--switching-modes)
-3. [Basic Mode — Autopilot (3-Screen Guided Workflow)](#3-basic-mode--autopilot-3-screen-guided-workflow)
-4. [Shell Controls, 3D+2D Inspector & Activity Log](#4-shell-controls-3d2d-inspector--activity-log)
-5. [Environment Manager, Plugins & Settings](#5-environment-manager-plugins--settings)
-6. [Advanced Mode — 8-Step Workbench Walkthrough](#6-advanced-mode--8-step-workbench-walkthrough)
-7. [Practical Tips & Troubleshooting](#7-practical-tips--troubleshooting)
+1. [Installing and Launching](#1-installing-and-launching)
+2. [Start Lobby and Switching Modes](#2-start-lobby-and-switching-modes)
+3. [Basic Mode: Autopilot (3-Screen Guided Workflow)](#3-basic-mode-autopilot-3-screen-guided-workflow)
+4. [Shell Controls, 3D and 2D Inspector and Activity Log](#4-shell-controls-3d-and-2d-inspector-and-activity-log)
+5. [Environment Manager, Plugins and Settings](#5-environment-manager-plugins-and-settings)
+6. [Advanced Mode: 8-Step Workbench Walkthrough](#6-advanced-mode-8-step-workbench-walkthrough)
+7. [Practical Tips and Troubleshooting](#7-practical-tips-and-troubleshooting)
 
 ---
 
-## 1. Installing & Launching
+## 1. Installing and Launching
 
 ### Pre-Built Native Installers (End Users)
 Download the installer for your OS from **[GitHub Releases](https://github.com/IbraHepishy/CarbonDock/releases)**:
@@ -49,7 +53,7 @@ User structures and docking results are never uploaded. Outbound read-only GET r
 
 ---
 
-## 2. Start Lobby & Switching Modes
+## 2. Start Lobby and Switching Modes
 
 Every launch opens the **Start Lobby**, designed to keep project selection and workflow mode choice clear before docking starts:
 
@@ -72,7 +76,7 @@ Every launch opens the **Start Lobby**, designed to keep project selection and w
 
 ---
 
-## 3. Basic Mode — Autopilot (3-Screen Guided Workflow)
+## 3. Basic Mode: Autopilot (3-Screen Guided Workflow)
 
 Basic mode is built for fast, publication-credible bench-chemist runs with minimal configuration:
 
@@ -101,7 +105,7 @@ Displays the exact same Step 8 **Results Analysis** widget used in Advanced mode
 
 ---
 
-## 4. Shell Controls, 3D+2D Inspector & Activity Log
+## 4. Shell Controls, 3D and 2D Inspector and Activity Log
 
 ### Slim Top Header Bar (`42px`)
 - **`Lobby` button** — returns to Start Lobby.
@@ -144,7 +148,7 @@ Context adapts automatically per step:
 
 ---
 
-## 5. Environment Manager, Plugins & Settings
+## 5. Environment Manager, Plugins and Settings
 
 ### First-Start Setup & Tool Readiness Guide (4 Tabs)
 On first launch (or anytime from **Settings → Run Startup Library Check…** / header info menu), CarbonDock opens a 4-tab Setup Guide categorizing every dependency by tier:
@@ -168,7 +172,7 @@ Features: **Browse...** custom binary paths, **Install... / Reinstall** with res
 
 ---
 
-## 6. Advanced Mode — 8-Step Workbench Walkthrough
+## 6. Advanced Mode: 8-Step Workbench Walkthrough
 
 ### Step 1 — Project
 Create a new project folder (`project.carbondock.json` + `<project>.cdock` SQLite store + `input/` + `results/`), open an existing project, or pick from Recent Projects.
@@ -254,7 +258,7 @@ Hover any **Pose Audit** badge (`Evidence Consistent`, `Review Required`, or `QC
 
 ---
 
-## 7. Practical Tips & Troubleshooting
+## 7. Practical Tips and Troubleshooting
 
 | Issue | Resolution |
 | :--- | :--- |

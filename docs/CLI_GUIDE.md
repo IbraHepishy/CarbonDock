@@ -1,17 +1,21 @@
+---
+icon: lucide/terminal
+---
+
 # CarbonDock CLI User Guide (`carbondock-cli`)
 
 Complete command-line manual for headless batch docking, automation, HPC execution, structure preparation, pocket detection, pose auditing, reporting, benchmarking, and maintainer commands (`v1.4.0`). See [`METHODOLOGY_AND_RULES.md`](METHODOLOGY_AND_RULES.md) for equations and validation thresholds, and [`BUILD_INSTALLER.md`](BUILD_INSTALLER.md) for building native installers from source.
 
 ## Contents
-1. [Setup, Entry Points & Logging](#1-setup-entry-points--logging)
+1. [Setup, Entry Points and Logging](#1-setup-entry-points-and-logging)
 2. [End-to-End Practical Recipes](#2-end-to-end-practical-recipes)
 3. [Subcommand Reference (19 Commands)](#3-subcommand-reference-19-commands)
 4. [Headless `workflow.json` Reference](#4-headless-workflowjson-reference)
-5. [HPC Execution, Benchmarking & Maintainer Commands](#5-hpc-execution-benchmarking--maintainer-commands)
+5. [HPC Execution, Benchmarking and Maintainer Commands](#5-hpc-execution-benchmarking-and-maintainer-commands)
 
 ---
 
-## 1. Setup, Entry Points & Logging
+## 1. Setup, Entry Points and Logging
 
 Activate the `carbondock` environment (or install via `pip install -e .`):
 ```bash
@@ -293,7 +297,7 @@ carbondock-cli reproduce Kinase_Series.carbondock.zip --verify-only
 
 ---
 
-## 5. HPC Execution, Benchmarking & Maintainer Commands
+## 5. HPC Execution, Benchmarking and Maintainer Commands
 
 ### Headless Linux / HPC Environment Variables
 ```bash

@@ -1,0 +1,126 @@
+/* CarbonDock Precision Instrument — Zensical Docs Brand Bridge (.agents/docs/DESIGN.md) */
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #167E73;
+  --md-primary-fg-color--light: #26B8A8;
+  --md-primary-fg-color--dark: #154D47;
+  --md-accent-fg-color: #167E73;
+  --md-default-bg-color: #F7FAFD;
+  --md-default-fg-color: #181C1E;
+  --md-default-fg-color--light: #474D54;
+  --md-code-bg-color: #EBEEF1;
+  --md-typeset-a-color: #167E73;
+  --cd-border: #C9CFD6;
+  --cd-surface: #FFFFFF;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #26B8A8;
+  --md-primary-fg-color--light: #5CD6C8;
+  --md-primary-fg-color--dark: #16736B;
+  --md-accent-fg-color: #26B8A8;
+  --md-default-bg-color: #111315;
+  --md-default-fg-color: #E4E7EA;
+  --md-default-fg-color--light: #A8B0B8;
+  --md-code-bg-color: #16191C;
+  --md-typeset-a-color: #26B8A8;
+  --cd-border: #2D3339;
+  --cd-surface: #1C2024;
+}
+
+/* Header logo crisp sizing */
+.md-header__button.md-logo img {
+  border-radius: 6px;
+}
+
+/* Crisp precision table formatting with tabular numerals */
+.md-typeset table:not([class]) {
+  font-size: 0.78rem;
+  border: 1px solid var(--cd-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: var(--cd-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-typeset table:not([class]) th {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Screenshots & SVG figures framed like desktop surfaces */
+.md-typeset img {
+  border-radius: 8px;
+  border: 1px solid var(--cd-border);
+  box-shadow: 0 4px 16px rgba(15, 20, 25, 0.08);
+}
+
+.md-header__button.md-logo img,
+.md-typeset img[src*="shields.io"] {
+  border: none;
+  box-shadow: none;
+}
+
+/* Clean monospace sizing */
+.md-typeset code,
+.md-typeset pre code {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Left sidebar: categorized sections & crisp Lucide icons */
+.md-nav--primary > .md-nav__list > .md-nav__item--section {
+  margin-top: 0.52rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid color-mix(in srgb, var(--cd-border) 65%, transparent);
+}
+
+.md-nav--primary > .md-nav__list > .md-nav__item--section:first-child {
+  margin-top: 0.1rem;
+  padding-top: 0;
+  border-top: none;
+}
+
+.md-nav--primary > .md-nav__list > .md-nav__item--section > .md-nav__link {
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--md-default-fg-color--light);
+  margin-bottom: 0.16rem;
+}
+
+.md-nav--primary .md-nav__link {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  border-radius: 6px;
+  padding-block: 0.19rem;
+  padding-inline: 0.32rem;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.md-nav--primary .md-nav__link svg.lucide {
+  width: 0.96rem;
+  height: 0.96rem;
+  flex: 0 0 0.96rem;
+  color: var(--md-default-fg-color--light);
+  opacity: 0.82;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.md-nav--primary .md-nav__link:hover {
+  color: var(--md-primary-fg-color);
+  background-color: color-mix(in srgb, var(--md-primary-fg-color) 8%, transparent);
+}
+
+.md-nav--primary .md-nav__link:hover svg.lucide,
+.md-nav--primary .md-nav__link--active svg.lucide {
+  color: var(--md-primary-fg-color);
+  opacity: 1;
+}
+
+.md-nav--primary .md-nav__link--active {
+  font-weight: 600;
+  color: var(--md-primary-fg-color);
+  background-color: color-mix(in srgb, var(--md-primary-fg-color) 11%, transparent);
+}
